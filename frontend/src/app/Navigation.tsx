@@ -7,6 +7,7 @@ import {
   KeyRound,
   LayoutDashboard,
   LogOut,
+  SlidersHorizontal,
   UsersRound,
   X,
   type LucideIcon,
@@ -72,7 +73,10 @@ const GROUPS: { label: MessageKey; items: Item[] }[] = [
  */
 const ADMINISTRATION: { label: MessageKey; items: Item[] } = {
   label: 'nav.administration',
-  items: [{ id: 'accounts', label: 'accounts.title', icon: UsersRound }],
+  items: [
+    { id: 'accounts', label: 'accounts.title', icon: UsersRound },
+    { id: 'deployment', label: 'deployment.title', icon: SlidersHorizontal },
+  ],
 };
 
 export type NavProps = {

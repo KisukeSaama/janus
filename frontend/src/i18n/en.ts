@@ -79,7 +79,7 @@ export const en = {
     stalledConnectionsHint: 'Open it: it names the record that is switched off.',
     'staleKeys#one': 'One key is older than {days} days',
     'staleKeys#other': '{count} keys are older than {days} days',
-    staleKeysHint: 'Rotate it and hand the new value to the service.',
+    staleKeysHint: 'Rotate, then hand the new value to the service.',
     'idleApplications#one': 'One service holds a key it never uses',
     'idleApplications#other': '{count} services hold keys they never use',
     idleApplicationsHint: 'Connect it to an API or delete it.',
@@ -925,6 +925,16 @@ export const en = {
     stored: 'I stored the key',
   },
   /* ── Who may sign in ─────────────────────────────────────────────────── */
+  deployment: {
+    title: 'Deployment',
+    intro: 'Settings shared by every account.',
+    rotationLabel: 'API key rotation reminder',
+    rotationHint: 'Age at which the console asks to rotate a service key. Nothing is blocked.',
+    never: 'Never',
+    'days#one': '{count} day',
+    'days#other': '{count} days',
+    saved: 'Saved',
+  },
   accounts: {
     title: 'Accounts',
     intro: 'Who may sign in, and with what rights.',
@@ -1033,6 +1043,7 @@ export const en = {
     GATEWAY_CACHE_PURGED: 'gateway cache purged',
     MCP_CLIENT_AUTHORIZED: 'AI assistant authorised',
     MCP_CLIENT_REVOKED: 'AI assistant disconnected',
+    SETTINGS_UPDATED: 'settings updated',
   },
 } as const;
 

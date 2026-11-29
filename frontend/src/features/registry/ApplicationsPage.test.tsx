@@ -35,6 +35,7 @@ beforeEach(() => {
   fetchMock.mockImplementation((path: string, init?: RequestInit) => {
     const url = String(path);
     if ((init?.method ?? 'GET') === 'GET') {
+      if (url.includes('/settings')) return Promise.resolve(answer(200, { keyRotationDays: 90 }));
       if (url.includes('/applications')) return Promise.resolve(answer(200, APPLICATIONS));
       if (url.includes('/providers')) return Promise.resolve(answer(200, { content: PROVIDERS, totalPages: 1 }));
       if (url.includes('/credentials')) return Promise.resolve(answer(200, CREDENTIALS));

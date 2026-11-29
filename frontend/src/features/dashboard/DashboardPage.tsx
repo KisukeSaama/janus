@@ -3,6 +3,7 @@ import { AlertTriangle, ChevronRight, Info, Plus, ShieldCheck } from 'lucide-rea
 
 import {
   useApplications,
+  useSettings,
   useAudit,
   useCredentials,
   useGrants,
@@ -12,7 +13,7 @@ import {
 } from '../../api';
 import { Blank, Empty, ExpiryState, LiveState, Outcome, PageHead, SectionHead, SkeletonRows } from '../../components';
 import { useI18n } from '../../i18n';
-import { assess, KEY_MAX_AGE_DAYS, type Attention, type AttentionTarget } from '../../lib/attention';
+import { assess, type Attention, type AttentionTarget } from '../../lib/attention';
 import { buildConnections, sortConnections, type Connection } from '../../lib/connections';
 import { NOTICE_DAYS, upcoming } from '../../lib/expiry';
 import { AUDIT_PAGE_SIZE } from '../activity/AuditLog';
@@ -53,6 +54,8 @@ export function DashboardPage({
 
   const grants = useGrants();
   const applications = useApplications();
+  // Until it answers, no key is called stale: a reminder that flashes and vanishes is worse than none.
+  const keyRotationDays = useSettings().data?.keyRotationDays ?? 0;
   const providers = useProviders();
   const credentials = useCredentials();
   // The same page of the log the activity view reads, so moving between them costs no request.
@@ -79,7 +82,7 @@ export function DashboardPage({
   const apps = applications.data ?? [];
   const secrets = credentials.data ?? [];
 
-  const findings = loading ? [] : assess({ apps, credentials: secrets, connections });
+  const findings = loading ? [] : assess({ apps, credentials: secrets, connections, keyRotationDays });
   const due = loading ? [] : upcoming(secrets);
   const live = connections.filter((c) => c.live).length;
   const visible = focus ? connections.filter((c) => focus.includes(c.id)) : connections;
@@ -143,7 +146,7 @@ export function DashboardPage({
           </div>
         </div>
       ) : (
-        <NeedsAttention items={findings} onReview={review} />
+        <NeedsAttention items={findings} keyRotationDays={keyRotationDays} onReview={review} />
       )}
 
       <section className="mb-10">
@@ -323,7 +326,15 @@ function RecentDecision({ event }: { event: Audit }) {
 
 /* ── The work, before the inventory ────────────────────────────────────── */
 
-function NeedsAttention({ items, onReview }: { items: Attention[]; onReview: (item: Attention) => void }) {
+function NeedsAttention({
+  items,
+  keyRotationDays,
+  onReview,
+}: {
+  items: Attention[];
+  keyRotationDays: number;
+  onReview: (item: Attention) => void;
+}) {
   const { t, tc } = useI18n();
 
   if (items.length === 0) {
@@ -353,7 +364,7 @@ function NeedsAttention({ items, onReview }: { items: Attention[]; onReview: (it
               />
               <div className="min-w-0 flex-1">
                 <p className="font-medium">
-                  {tc(`attention.${item.kind}`, item.names.length, { days: KEY_MAX_AGE_DAYS })}
+                  {tc(`attention.${item.kind}`, item.names.length, { days: keyRotationDays })}
                 </p>
                 <p className="mt-1 max-w-[72ch] text-sm text-text-2">
                   {t(`attention.${item.kind}Hint` as 'attention.staleKeysHint')}

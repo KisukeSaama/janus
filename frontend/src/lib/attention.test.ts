@@ -1,9 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { Application, Credential } from '../api';
-import { assess, isKeyStale, KEY_MAX_AGE_DAYS } from './attention';
+import { assess as assessWith, isKeyStale } from './attention';
 import { buildConnections, type Connection } from './connections';
 
 const DAY = 86_400_000;
+const KEY_MAX_AGE_DAYS = 90;
+
+/** The default deployment threshold, so each case only states the records it is about. */
+const assess = (input: Omit<Parameters<typeof assessWith>[0], 'keyRotationDays'>, now?: number) =>
+  assessWith({ ...input, keyRotationDays: KEY_MAX_AGE_DAYS }, now);
 const NOW = new Date('2026-06-15T12:00:00Z').getTime();
 const daysAgo = (days: number) => new Date(NOW - days * DAY).toISOString();
 const inDays = (days: number) => new Date(NOW + days * DAY).toISOString();
@@ -159,7 +164,16 @@ describe('assess', () => {
 
 describe('isKeyStale', () => {
   it('turns stale on the far side of the rotation cadence and not before', () => {
-    expect(isKeyStale(app({ apiKeyRotatedAt: daysAgo(KEY_MAX_AGE_DAYS - 1) }), NOW)).toBe(false);
-    expect(isKeyStale(app({ apiKeyRotatedAt: daysAgo(KEY_MAX_AGE_DAYS + 1) }), NOW)).toBe(true);
+    expect(isKeyStale(app({ apiKeyRotatedAt: daysAgo(KEY_MAX_AGE_DAYS - 1) }), KEY_MAX_AGE_DAYS, NOW)).toBe(false);
+    expect(isKeyStale(app({ apiKeyRotatedAt: daysAgo(KEY_MAX_AGE_DAYS + 1) }), KEY_MAX_AGE_DAYS, NOW)).toBe(true);
+  });
+
+  it('never flags a key when the deployment turned the reminder off', () => {
+    expect(isKeyStale(app({ apiKeyRotatedAt: daysAgo(3650) }), 0, NOW)).toBe(false);
+    const findings = assessWith(
+      { apps: [app({ apiKeyRotatedAt: daysAgo(3650) })], credentials: [credential()], connections: [connection()], keyRotationDays: 0 },
+      NOW,
+    );
+    expect(kinds(findings)).not.toContain('staleKeys');
   });
 });
