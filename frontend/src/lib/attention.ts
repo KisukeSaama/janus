@@ -8,9 +8,6 @@ import type { Connection } from './connections';
  * answer it. These checks do, and each one names a record you can act on.
  */
 
-/** Ninety days is the common rotation cadence for machine credentials. */
-export const KEY_MAX_AGE_DAYS = 90;
-
 const DAY = 86_400_000;
 
 /**
@@ -42,8 +39,12 @@ export type Attention = {
   ids: string[];
 };
 
-export const isKeyStale = (application: Application, now = Date.now()) =>
-  now - new Date(application.apiKeyRotatedAt).getTime() > KEY_MAX_AGE_DAYS * DAY;
+/**
+ * The threshold is the deployment's setting, chosen by an administrator on the Deployment page: a
+ * homelab turns it off with zero, and then no key is ever reported as due.
+ */
+export const isKeyStale = (application: Application, keyRotationDays: number, now = Date.now()) =>
+  keyRotationDays > 0 && now - new Date(application.apiKeyRotatedAt).getTime() > keyRotationDays * DAY;
 
 const label = (connection: Connection) =>
   `${connection.grant.applicationName} → ${connection.grant.providerName}`;
@@ -53,10 +54,12 @@ export function assess(
     apps,
     credentials,
     connections,
+    keyRotationDays,
   }: {
     apps: Application[];
     credentials: Credential[];
     connections: Connection[];
+    keyRotationDays: number;
   },
   now = Date.now(),
 ): Attention[] {
@@ -65,7 +68,7 @@ export function assess(
   const usedCredentials = new Set(live.map((c) => c.grant.credentialId));
 
   const stalled = connections.filter((c) => c.grant.enabled && !c.live);
-  const stale = apps.filter((a) => a.enabled && isKeyStale(a, now));
+  const stale = apps.filter((a) => a.enabled && isKeyStale(a, keyRotationDays, now));
   const idleApps = apps.filter((a) => a.enabled && !reachedApps.has(a.id));
   const unused = credentials.filter((c) => c.enabled && !usedCredentials.has(c.id));
   // An open API stores no value, so "delete it to remove the secret" names something that does not

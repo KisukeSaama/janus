@@ -76,7 +76,7 @@ export const fr: Messages = {
     stalledConnectionsHint: 'Ouvrez-la : elle nomme l’enregistrement désactivé.',
     'staleKeys#one': 'Une clé a plus de {days} jours',
     'staleKeys#other': '{count} clés ont plus de {days} jours',
-    staleKeysHint: 'Renouvelez-la et transmettez la nouvelle valeur au service.',
+    staleKeysHint: 'Renouvelez, puis transmettez la nouvelle valeur au service.',
     'idleApplications#one': 'Un service détient une clé qu’il n’utilise jamais',
     'idleApplications#other': '{count} services détiennent des clés qu’ils n’utilisent jamais',
     idleApplicationsHint: 'Connectez-le à une API ou supprimez-le.',
@@ -921,6 +921,16 @@ export const fr: Messages = {
     stored: 'J’ai enregistré la clé',
   },
   /* ── Qui peut se connecter ───────────────────────────────────────────── */
+  deployment: {
+    title: 'Déploiement',
+    intro: 'Réglages communs à tous les comptes.',
+    rotationLabel: 'Rappel de rotation des clés API',
+    rotationHint: 'Âge à partir duquel la console demande de renouveler la clé d’un service. Rien n’est bloqué.',
+    never: 'Jamais',
+    'days#one': '{count} jour',
+    'days#other': '{count} jours',
+    saved: 'Enregistré',
+  },
   accounts: {
     title: 'Comptes',
     intro: 'Qui peut se connecter, et avec quels droits.',
@@ -1029,5 +1039,6 @@ export const fr: Messages = {
     GATEWAY_CACHE_PURGED: 'cache de la passerelle vidé',
     MCP_CLIENT_AUTHORIZED: 'assistant IA autorisé',
     MCP_CLIENT_REVOKED: 'assistant IA déconnecté',
+    SETTINGS_UPDATED: 'réglages modifiés',
   },
 };

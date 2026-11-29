@@ -295,6 +295,17 @@ export type ProviderCapabilities = {
   privateDestinations: boolean;
 };
 
+/**
+ * Deployment-wide settings, edited from the console by an administrator and read by everyone.
+ * `keyRotationDays` is the age past which an application's key is flagged; zero never flags one.
+ */
+export type Settings = {
+  keyRotationDays: number;
+  updatedAt: string;
+};
+
+export type SettingsInput = Pick<Settings, 'keyRotationDays'>;
+
 export type ProviderInput = {
   name: string;
   slug: string;

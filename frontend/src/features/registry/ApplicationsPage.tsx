@@ -3,6 +3,7 @@ import { Plus } from 'lucide-react';
 
 import {
   useApplications,
+  useSettings,
   useCreateGrant,
   useCreateApplication,
   useDeleteApplication,
@@ -61,6 +62,7 @@ export function ApplicationsPage() {
   const [, navigate] = useLocation();
 
   const applications = useApplications();
+  const keyRotationDays = useSettings().data?.keyRotationDays ?? 0;
   const grants = useGrants();
   const providers = useProviders();
   const credentials = useCredentials();
@@ -299,10 +301,10 @@ export function ApplicationsPage() {
       nowrap: true,
       cell: (r) => (
         <span className="inline-flex items-center gap-2">
-          <span className={isKeyStale(r) ? 'text-warn' : undefined} title={formatDate(r.apiKeyRotatedAt)}>
+          <span className={isKeyStale(r, keyRotationDays) ? 'text-warn' : undefined} title={formatDate(r.apiKeyRotatedAt)}>
             {formatAge(r.apiKeyRotatedAt)}
           </span>
-          {isKeyStale(r) && (
+          {isKeyStale(r, keyRotationDays) && (
             <span className="stamp rounded-[3px] border border-warn/55 px-1.5 py-1 text-warn">{t('keys.stale')}</span>
           )}
         </span>
@@ -347,7 +349,7 @@ export function ApplicationsPage() {
                  * there, and a recommendation nobody can see is not one.
                  */
                 actions={(r) => {
-                  const stale = isKeyStale(r);
+                  const stale = isKeyStale(r, keyRotationDays);
                   const rotateKey = () =>
                     act(async () => {
                       const issued = await rotate.mutateAsync(r.id);

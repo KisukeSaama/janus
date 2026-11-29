@@ -251,6 +251,10 @@ public class SecurityConfig {
                         .hasAnyRole("SUPER_ADMIN", "ADMIN")
                         .requestMatchers(HttpMethod.DELETE, "/api/admin/providers/**")
                         .hasAnyRole("SUPER_ADMIN", "ADMIN")
+                        // Settings decide what the console tells every account, so everyone reads them
+                        // and only administrators change them.
+                        .requestMatchers(HttpMethod.PUT, "/api/admin/settings")
+                        .hasAnyRole("SUPER_ADMIN", "ADMIN")
                         // Remaining reads are either personal records scoped by AccessScope or the
                         // shared, non-secret API catalogue. Authentication is the common boundary.
                         .requestMatchers("/api/admin/**")

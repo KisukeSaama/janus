@@ -43,6 +43,10 @@ const AccountsPage = lazy(() =>
   import('../features/accounts/AccountsPage').then((m) => ({ default: m.AccountsPage })),
 );
 
+const DeploymentPage = lazy(() =>
+  import('../features/deployment/DeploymentPage').then((m) => ({ default: m.DeploymentPage })),
+);
+
 export function Console({ identity }: { identity: Identity }) {
   const { t } = useI18n();
   const signOut = useSignOut();
@@ -170,6 +174,7 @@ export function Console({ identity }: { identity: Identity }) {
             {location.page === 'applications' && <ApplicationsPage />}
             {location.page === 'credentials' && <CredentialsPage identity={identity} />}
             {location.page === 'accounts' && <AccountsPage identity={identity} />}
+            {location.page === 'deployment' && <DeploymentPage />}
             {location.page === 'documentation' && <DocsPage />}
             {location.page === 'agents' && <AgentsPage identity={identity} />}
           </Suspense>

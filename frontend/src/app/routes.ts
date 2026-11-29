@@ -16,6 +16,7 @@ export type Page =
   | 'applications'
   | 'credentials'
   | 'accounts'
+  | 'deployment'
   | 'documentation'
   | 'agents';
 
@@ -30,6 +31,7 @@ const PATHS: Record<Page, string> = {
   applications: '/registry/applications',
   credentials: '/registry/credentials',
   accounts: '/accounts',
+  deployment: '/deployment',
   documentation: '/documentation',
   agents: '/documentation/ai-coding',
 };
@@ -41,6 +43,7 @@ export const PAGE_TITLE: Record<Page, MessageKey> = {
   applications: 'applications.title',
   credentials: 'credentials.title',
   accounts: 'accounts.title',
+  deployment: 'deployment.title',
   documentation: 'docs.title',
   agents: 'agents.title',
 };
@@ -51,6 +54,7 @@ export const PAGE_SECTION: Record<Page, MessageKey> = {
   applications: 'nav.registry',
   credentials: 'nav.registry',
   accounts: 'nav.administration',
+  deployment: 'nav.administration',
   documentation: 'nav.reference',
   agents: 'nav.reference',
 };
@@ -69,6 +73,7 @@ export function parsePath(pathname: string): Location {
   if (segments[0] === 'connections') return { page: 'dashboard', id: segments[1] };
   if (segments[0] === 'activity') return { page: 'activity' };
   if (segments[0] === 'accounts') return { page: 'accounts' };
+  if (segments[0] === 'deployment') return { page: 'deployment' };
   if (segments[0] === 'documentation') {
     // `/documentation/mcp` was a page of its own; the assistant is now the second half of AI coding.
     if (segments[1] === 'ai-coding' || segments[1] === 'mcp') return { page: 'agents' };

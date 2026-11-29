@@ -21,6 +21,8 @@ import type {
   NotificationFeed,
   Provider,
   ProviderCapabilities,
+  Settings,
+  SettingsInput,
   ProviderPage,
   ProviderPing,
   ProviderInput,
@@ -48,6 +50,7 @@ export const keys = {
   // Deliberately outside the `providers` key: an edit to a destination cannot change what the
   // deployment allows, and invalidating the catalogue must not refetch this.
   providerCapabilities: ['provider-capabilities'] as const,
+  settings: ['settings'] as const,
   credentials: ['credentials'] as const,
   grants: ['grants'] as const,
   notifications: ['notifications'] as const,
@@ -127,6 +130,23 @@ export function useProviderCapabilities() {
     queryKey: keys.providerCapabilities,
     queryFn: () => api<ProviderCapabilities>('/providers/capabilities'),
     staleTime: Infinity,
+  });
+}
+
+/** Changes only when an administrator saves them, and saving invalidates this. */
+export function useSettings() {
+  return useQuery({
+    queryKey: keys.settings,
+    queryFn: () => api<Settings>('/settings'),
+    staleTime: Infinity,
+  });
+}
+
+export function useUpdateSettings() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: SettingsInput) => put<Settings>('/settings', input),
+    onSuccess: (saved) => client.setQueryData(keys.settings, saved),
   });
 }
 
