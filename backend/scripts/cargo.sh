@@ -5,10 +5,10 @@
 #   backend/scripts/cargo.sh clippy --all-targets -- -D warnings
 #   backend/scripts/cargo.sh test
 #
-# The repository is mounted at /work (the crate embeds ../src/main/resources/db/migration and
-# ../frontend/dist), the registry lives in the named volume janus-cargo-registry, and target/ stays
-# in backend/target. When the throwaway database from test-db.sh is running, the container joins its
-# network and JANUS_TEST_DATABASE_URL is set automatically (an explicit value wins).
+# The repository is mounted at /work (the server crate embeds ../frontend/dist), the registry lives
+# in the named volume janus-cargo-registry, and target/ stays in backend/target. When the throwaway
+# database from test-db.sh is running, the container joins its network and JANUS_TEST_DATABASE_URL
+# is set automatically (an explicit value wins).
 #
 # Extra docker arguments (published ports, -e for the binary): JANUS_CARGO_DOCKER_ARGS="-p 18080:8080".
 # Never more than 4 build jobs: the host also runs GitLab and is short on RAM.

@@ -1,11 +1,11 @@
 # One image for all of Janus: the administration API, the gateway, OAuth/MCP and the console. The
-# console is built here and embedded in the binary, which serves it the way frontend/nginx.conf did,
-# so there is no nginx container any more.
+# console is built here and embedded in the binary, which serves it itself, so no web server sits
+# beside it.
 #
 # Build context is the repository root:  docker build -f backend/Dockerfile .
-# The binary embeds three things from outside backend/ at compile time: the console
-# (frontend/dist), the Flyway migrations (src/main/resources/db/migration) and the MCP tool
-# catalogue (src/main/resources/mcp). The Java tree stays the single source of the last two.
+# The root is needed for one thing: the console (frontend/dist), the only file the binary embeds
+# from outside backend/. The migrations (backend/migrations) and the MCP tool catalogue
+# (backend/crates/oauth/tools.json) come in with backend/.
 
 FROM node:24-alpine AS console
 WORKDIR /app
@@ -20,8 +20,6 @@ FROM rust:1.99-bookworm AS server
 ARG CARGO_BUILD_JOBS=4
 ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS} CARGO_TERM_COLOR=never
 WORKDIR /work/backend
-COPY src/main/resources/db/migration /work/src/main/resources/db/migration
-COPY src/main/resources/mcp /work/src/main/resources/mcp
 COPY backend/ /work/backend/
 COPY --from=console /app/dist /work/frontend/dist
 # Dependencies are cached by the target directory living in a BuildKit cache mount rather than by

@@ -1,7 +1,7 @@
 //! A Flyway-compatible migration runner.
 //!
-//! The SQL files are the ones Flyway applied (`src/main/resources/db/migration/V<n>__<words>.sql`),
-//! embedded at build time, and the history is Flyway's own `flyway_schema_history` table, so a
+//! The SQL files are the ones Flyway applied (`backend/migrations/V<n>__<words>.sql`, moved
+//! byte for byte from the Java tree so their checksums still match), embedded at build time, and the history is Flyway's own `flyway_schema_history` table, so a
 //! database migrated by the Java application is picked up as it is: nothing already recorded is run
 //! again, and a database migrated here can still be handed back to Flyway.
 //!
@@ -22,7 +22,7 @@ use anyhow::{Context, bail};
 use include_dir::{Dir, include_dir};
 use sqlx::{Connection, PgConnection, PgPool, Row};
 
-static MIGRATIONS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../../src/main/resources/db/migration");
+static MIGRATIONS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../migrations");
 
 /// Arbitrary but fixed: the advisory lock every Janus instance takes while migrating.
 const LOCK_KEY: i64 = 0x4a61_6e75_734d_6967;
@@ -266,4 +266,5 @@ mod tests {
         h.update(b"CREATE TABLE a();SELECT 1;");
         assert_eq!(lf, h.finalize() as i32);
     }
+
 }

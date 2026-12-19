@@ -282,7 +282,7 @@ Outermost first (`http::app`):
 
 ## Database and migrations
 
-The SQL files are not copied. `crates/core` embeds `src/main/resources/db/migration` (`V1__...` to `V29__...`) at compile time, and the Java tree stays the single source.
+`crates/core` embeds `backend/migrations` (`V1__...` to `V29__...`) at compile time. The files were moved there from the Java tree byte for byte, because deployed databases recorded Flyway's checksum of each one.
 
 `db::migrate::run` behaves as Flyway did:
 

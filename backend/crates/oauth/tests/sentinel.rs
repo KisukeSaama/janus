@@ -693,7 +693,7 @@ async fn no_mcp_answer_ever_carries_a_secret() {
 /// Runs without a database: a tool added to the catalogue fails the build until this suite drives it.
 #[test]
 fn every_tool_in_the_catalogue_is_driven_by_this_suite() {
-    let catalogue: Value = serde_json::from_str(include_str!("../../../../src/main/resources/mcp/tools.json")).unwrap();
+    let catalogue: Value = serde_json::from_str(include_str!("../tools.json")).unwrap();
     let declared: BTreeSet<&str> = catalogue["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     let covered: BTreeSet<&str> = COVERED.into_iter().collect();
     assert_eq!(declared, covered, "add the new tool to the sentinel suite, with its refusals");

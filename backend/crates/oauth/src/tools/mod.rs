@@ -120,8 +120,8 @@ const GRANT: Spec = &[
     ("graphqlRootFields", Kind::StrList),
 ];
 
-/// The catalogue, embedded from the Java tree so the two never drift.
-const CATALOGUE: &str = include_str!("../../../../../src/main/resources/mcp/tools.json");
+/// The catalogue (`crates/oauth/tools.json`), embedded at build time.
+const CATALOGUE: &str = include_str!("../../tools.json");
 
 /// Every tool a handler exists for.
 const HANDLERS: &[&str] = &[
