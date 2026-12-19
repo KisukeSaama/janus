@@ -123,6 +123,18 @@ pub struct GrantResponse {
     pub updated_at: DateTime<Utc>,
 }
 
+/// A grant in the console's list: the record, and when it was last used.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListedGrant {
+    #[serde(flatten)]
+    pub grant: GrantResponse,
+    /// The service's latest call to this API that the journal still holds; null when it holds
+    /// none.
+    #[serde(with = "janus_core::json::instant_opt")]
+    pub last_call_at: Option<DateTime<Utc>>,
+}
+
 #[derive(Debug, Clone, sqlx::FromRow)]
 struct GrantRow {
     id: Uuid,
@@ -260,8 +272,8 @@ async fn resolve(conn: &mut PgConnection, owner: Uuid, request: &GrantRequest) -
     Ok(Resolved { application, provider, per_minute, burst, scope })
 }
 
-async fn list_route(State(state): State<AppState>, user: ConsoleUser) -> ApiResult<ApiJson<Vec<GrantResponse>>> {
-    Ok(ApiJson(list(&state, &user).await?))
+async fn list_route(State(state): State<AppState>, user: ConsoleUser) -> ApiResult<ApiJson<Vec<ListedGrant>>> {
+    Ok(ApiJson(list_with_last_calls(&state, &user).await?))
 }
 
 async fn create_route(
@@ -297,6 +309,32 @@ pub async fn list(state: &AppState, user: &ConsoleUser) -> ApiResult<Vec<GrantRe
         .fetch_all(&state.db)
         .await?;
     rows.into_iter().map(GrantRow::response).collect()
+}
+
+/// The latest gateway event of each service and API an owner's grants tie together, from the
+/// owner's own events: one index probe per grant, never a read of the service's history.
+const LAST_CALLS: &str = "SELECT g.id, \
+     (SELECT e.occurred_at FROM audit_events e \
+       WHERE e.owner_id = a.owner_id AND e.actor_id = g.application_id::text AND e.provider_id = g.provider_id \
+         AND e.action = 'GATEWAY_REQUEST' \
+       ORDER BY e.occurred_at DESC LIMIT 1) AS last_call_at \
+     FROM grants g JOIN applications a ON a.id = g.application_id WHERE a.owner_id = $1";
+
+/// The caller's own grants as the console lists them: each with its latest call. Kept apart from
+/// [`list`], which other callers (the MCP tools) answer from as it is.
+pub async fn list_with_last_calls(state: &AppState, user: &ConsoleUser) -> ApiResult<Vec<ListedGrant>> {
+    let grants = list(state, user).await?;
+    let last_calls: std::collections::HashMap<Uuid, Option<DateTime<Utc>>> =
+        sqlx::query_as::<_, (Uuid, Option<DateTime<Utc>>)>(LAST_CALLS)
+            .bind(user.owner_filter())
+            .fetch_all(&state.db)
+            .await?
+            .into_iter()
+            .collect();
+    Ok(grants
+        .into_iter()
+        .map(|grant| ListedGrant { last_call_at: last_calls.get(&grant.id).copied().flatten(), grant })
+        .collect())
 }
 
 /// `GrantService.create`: validated here, as the controller's `@Valid` did.

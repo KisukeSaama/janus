@@ -86,6 +86,18 @@ pub struct ApplicationResponse {
     pub created_via: String,
 }
 
+/// A machine identity in the console's list: the record, and when the service last used it.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListedApplication {
+    #[serde(flatten)]
+    pub application: ApplicationResponse,
+    /// The service's latest call through the gateway that the journal still holds; null when it
+    /// holds none.
+    #[serde(with = "janus_core::json::instant_opt")]
+    pub last_call_at: Option<DateTime<Utc>>,
+}
+
 /// The only two responses that ever carry an API key (`IssuedApplication.java`).
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -164,8 +176,8 @@ fn is_origin(value: &str) -> bool {
     host_ok && port_ok
 }
 
-async fn list_route(State(state): State<AppState>, user: ConsoleUser) -> ApiResult<ApiJson<Vec<ApplicationResponse>>> {
-    Ok(ApiJson(list(&state, &user).await?))
+async fn list_route(State(state): State<AppState>, user: ConsoleUser) -> ApiResult<ApiJson<Vec<ListedApplication>>> {
+    Ok(ApiJson(list_with_last_calls(&state, &user).await?))
 }
 
 async fn create_route(
@@ -209,6 +221,58 @@ pub async fn list(state: &AppState, user: &ConsoleUser) -> ApiResult<Vec<Applica
         .fetch_all(&state.db)
         .await?;
     Ok(rows.into_iter().map(Into::into).collect())
+}
+
+/// The latest gateway event of each of an owner's services, from the owner's own events.
+///
+/// The journal is indexed by owner, service, API and time, so the latest call of a service is the
+/// latest of its latest calls per API. Read backwards, that index gives the calls that reached no
+/// API first, then each API in turn, newest call first: the first row is one probe, and each step
+/// jumps to the next API with another. A service's history is never read, however long it is.
+///
+/// Every `ORDER BY` names the API before the time, which only that index can answer: ordered by
+/// time alone, the planner may walk the whole journal backwards hoping to meet the service soon,
+/// and never meets one that has not called.
+const LAST_CALLS: &str = "SELECT a.id, ( \
+       WITH RECURSIVE latest AS ( \
+         (SELECT e.provider_id, e.occurred_at FROM audit_events e \
+           WHERE e.owner_id = a.owner_id AND e.actor_id = a.id::text AND e.action = 'GATEWAY_REQUEST' \
+           ORDER BY e.provider_id DESC NULLS FIRST, e.occurred_at DESC LIMIT 1) \
+         UNION ALL \
+         SELECT next.provider_id, next.occurred_at FROM latest CROSS JOIN LATERAL ( \
+           (SELECT e.provider_id, e.occurred_at FROM audit_events e \
+             WHERE latest.provider_id IS NULL AND e.provider_id IS NOT NULL \
+               AND e.owner_id = a.owner_id AND e.actor_id = a.id::text AND e.action = 'GATEWAY_REQUEST' \
+             ORDER BY e.provider_id DESC NULLS FIRST, e.occurred_at DESC LIMIT 1) \
+           UNION ALL \
+           (SELECT e.provider_id, e.occurred_at FROM audit_events e \
+             WHERE e.provider_id < latest.provider_id \
+               AND e.owner_id = a.owner_id AND e.actor_id = a.id::text AND e.action = 'GATEWAY_REQUEST' \
+             ORDER BY e.provider_id DESC NULLS FIRST, e.occurred_at DESC LIMIT 1) \
+         ) next \
+       ) \
+       SELECT max(latest.occurred_at) FROM latest \
+     ) AS last_call_at \
+     FROM applications a WHERE a.owner_id = $1";
+
+/// The caller's own services as the console lists them: each with its latest call. Kept apart
+/// from [`list`], which other callers (the MCP tools) answer from as it is.
+pub async fn list_with_last_calls(state: &AppState, user: &ConsoleUser) -> ApiResult<Vec<ListedApplication>> {
+    let applications = list(state, user).await?;
+    let last_calls: std::collections::HashMap<Uuid, Option<DateTime<Utc>>> =
+        sqlx::query_as::<_, (Uuid, Option<DateTime<Utc>>)>(LAST_CALLS)
+            .bind(user.owner_filter())
+            .fetch_all(&state.db)
+            .await?
+            .into_iter()
+            .collect();
+    Ok(applications
+        .into_iter()
+        .map(|application| ListedApplication {
+            last_call_at: last_calls.get(&application.id).copied().flatten(),
+            application,
+        })
+        .collect())
 }
 
 /// `ApplicationService.create`: validated here, as the controller's `@Valid` did. The issued key
