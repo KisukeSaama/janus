@@ -17,7 +17,7 @@
   --border-strong: #d3d7de; /* inputs */
   --text: #14161a;
   --text-muted: #5e6470;
-  --text-subtle: #9299a5;
+  --text-subtle: #6b7280;
 
   --success: #17804a;
   --success-soft: #e7f6ee;
@@ -60,7 +60,7 @@
   --border-strong: #353942;
   --text: #eceef1;
   --text-muted: #a0a6b1;
-  --text-subtle: #6b717c;
+  --text-subtle: #8b919c;
   --accent-soft: color-mix(in srgb, var(--accent) 18%, transparent);
   --success-soft: rgba(23, 128, 74, 0.18);
   --danger-soft: rgba(200, 50, 43, 0.18);
