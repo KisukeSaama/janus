@@ -274,22 +274,41 @@ export type Traffic = {
 export type ExpiryStage = 'NOTICE' | 'WARNING' | 'EXPIRED';
 
 /**
- * One announcement raised by the daily expiry sweep. It carries the stage and the deadline rather
- * than a countdown, so a console left open overnight cannot keep claiming seven days when there are
- * six: the days are worked out where they are drawn.
+ * One announcement. Most are raised by the daily expiry sweep, and carry the stage and the deadline
+ * rather than a countdown, so a console left open overnight cannot keep claiming seven days when
+ * there are six: the days are worked out where they are drawn.
+ *
+ * The others are alerts the onboarding flow raises about the owner's own records — a service asking
+ * for a key again, a key delivered, a request for a secret that lapsed. They have no stage and no
+ * deadline; they name the service or the credential concerned, and at most a non-secret detail such
+ * as the address a key was delivered to.
  */
 export type Notification = {
   id: string;
-  stage: ExpiryStage;
-  /** INFO, WARN, CRITICAL — the backend's own reading of the stage. */
+  /** Absent from a server that only ever raised expiries, which reads as one. */
+  kind?: NotificationKind | (string & {});
+  stage?: ExpiryStage;
+  /** INFO, WARN, CRITICAL — the backend's own reading of the stage or the alert. */
   severity: string;
-  credentialId: string;
-  credentialName: string;
-  providerName: string;
-  expiresAt: string;
+  credentialId?: string;
+  credentialName?: string;
+  providerName?: string;
+  applicationId?: string;
+  applicationName?: string;
+  detail?: string;
+  expiresAt?: string;
   createdAt: string;
   readAt?: string;
 };
+
+export type NotificationKind =
+  | 'CREDENTIAL_EXPIRY'
+  | 'ENROLLMENT_REQUESTED_AGAIN'
+  | 'ENROLLMENT_REPLAYED'
+  | 'ENROLLMENT_DELIVERED'
+  | 'ENROLLMENT_CONTESTED'
+  | 'CREDENTIAL_REQUEST_EXPIRED'
+  | 'MCP_GRANT_CEILING';
 
 /** The feed carries its own unread count, so a badge costs no second request. */
 export type NotificationFeed = { items: Notification[]; unread: number };

@@ -115,7 +115,7 @@ export const fr: Messages = {
   notifications: {
     label: 'Notifications',
     title: 'Notifications',
-    lead: 'Émises une fois par palier.',
+    lead: 'Échéances une fois par palier, alertes dès qu’elles surviennent.',
     unread: '{count} non lues',
     empty: 'Aucune notification',
     emptyHint: 'Ce qui arrive à échéance est au tableau de bord.',
@@ -124,6 +124,24 @@ export const fr: Messages = {
     dismissLabel: 'Écarter l’avis concernant {name}',
     go: 'Ouvrir le secret',
     raised: 'Émise {age}',
+    alert: {
+      requestedAgainTitle: '{name} a redemandé une clé',
+      requestedAgainBody: 'Il en a déjà une. Si vous ne l’avez pas réinstallé, quelqu’un essaie peut-être de prendre sa place : refusez la demande.',
+      contestedTitle: 'Plusieurs demandes se disputent la clé de {name}',
+      contestedBody: 'L’approbation a été refusée tant qu’elles attendaient. Refusez celles que vous ne reconnaissez pas, puis redémarrez le service.',
+      replayedTitle: 'Un code déjà utilisé pour {name} a été présenté de nouveau',
+      replayedBody: 'Quelque chose en détient une copie. Vérifiez le service, et renouvelez sa clé au moindre doute.',
+      deliveredTitle: '{name} a reçu sa clé',
+      deliveredBody: 'Le service l’a récupérée lui-même. Si l’adresse ci-dessous n’est pas l’une des vôtres, renouvelez sa clé.',
+      requestExpiredTitle: 'La demande pour {name} a expiré',
+      requestExpiredBody: 'Personne n’a fourni le secret, la demande a donc été supprimée. Redemandez à l’assistant s’il en a encore besoin.',
+      ceilingTitle: 'Un assistant a atteint sa limite quotidienne de nouveaux accès',
+      ceilingBody: 'Aujourd’hui, relier d’autres services à des API se fait dans la console, pas par l’assistant.',
+      goEnroll: 'Examiner une demande de clé',
+      goApplication: 'Ouvrir vos applications',
+      goApis: 'Ouvrir vos API',
+      goAssistants: 'Ouvrir Codage par IA',
+    },
   },
   /* ── La mise en place d’une connexion ────────────────────────────────── */
   connect: {

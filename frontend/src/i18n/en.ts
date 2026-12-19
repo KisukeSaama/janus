@@ -118,7 +118,7 @@ export const en = {
   notifications: {
     label: 'Notifications',
     title: 'Notifications',
-    lead: 'Raised once per stage.',
+    lead: 'Deadlines once per stage, alerts as they happen.',
     unread: '{count} unread',
     empty: 'No notifications',
     emptyHint: 'What is coming due is on the dashboard.',
@@ -127,6 +127,24 @@ export const en = {
     dismissLabel: 'Dismiss the notice for {name}',
     go: 'Open the secret',
     raised: 'Raised {age}',
+    alert: {
+      requestedAgainTitle: '{name} asked for a key again',
+      requestedAgainBody: 'It already has one. If you did not reinstall it, somebody may be trying to take its place: deny the request.',
+      contestedTitle: 'Several requests raced for {name}’s key',
+      contestedBody: 'Approval was refused while they waited. Deny any you do not recognise, then restart the service.',
+      replayedTitle: 'A used code for {name} was presented again',
+      replayedBody: 'Something holds a copy of it. Check the service, and rotate its key if in doubt.',
+      deliveredTitle: '{name} received its key',
+      deliveredBody: 'The service fetched it itself. If the address below is not one of yours, rotate its key.',
+      requestExpiredTitle: 'The request for {name} lapsed',
+      requestExpiredBody: 'Nobody provided the secret, so the request was removed. Ask the assistant again if it is still needed.',
+      ceilingTitle: 'An assistant reached its daily limit on new access',
+      ceilingBody: 'Further services can be connected to APIs in the console today, not by the assistant.',
+      goEnroll: 'Review a key request',
+      goApplication: 'Open your applications',
+      goApis: 'Open your APIs',
+      goAssistants: 'Open AI coding',
+    },
   },
   /* ── The connection wizard ───────────────────────────────────────────── */
   connect: {

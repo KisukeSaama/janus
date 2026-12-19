@@ -1,10 +1,11 @@
 import { useRef, useState } from 'react';
-import { AlertTriangle, Bell, Check, Info, X } from 'lucide-react';
+import { AlertTriangle, Bell, Check, Info, ShieldAlert, X } from 'lucide-react';
 
 import { useDismissNotification, useMarkNotificationsRead, useNotifications, type Notification } from '../../api';
+import { ENROLL_PATH, openPath, type Page } from '../../app/routes';
 import { ExpiryState } from '../../components';
 import { useDismiss } from '../../hooks/useDismiss';
-import { useI18n } from '../../i18n';
+import { useI18n, type MessageKey } from '../../i18n';
 import { STAGE_TONE } from '../../lib/expiry';
 
 /**
@@ -17,6 +18,11 @@ import { STAGE_TONE } from '../../lib/expiry';
  * It is not the deadline list, which is a section of the dashboard. An announcement is raised once
  * per stage and is answered by being read; a deadline stays true until a new date is stored. With
  * nothing announced this says so and points at the page that holds the standing state.
+ *
+ * Beside the deadlines it carries what the onboarding flow has to tell an owner about their own
+ * records: a service asking for a key it already has, a used code presented again, a key delivered
+ * and where to, a request for a secret that nobody answered. Each says what it means and offers the
+ * one page where it is acted on, since several of them are the first sign of somebody else at work.
  */
 
 const TONE_TEXT: Record<'bad' | 'warn' | 'info', string> = {
@@ -25,13 +31,77 @@ const TONE_TEXT: Record<'bad' | 'warn' | 'info', string> = {
   info: 'text-text-3',
 };
 
+const SEVERITY_TONE: Record<string, 'bad' | 'warn' | 'info'> = { CRITICAL: 'bad', WARN: 'warn', INFO: 'info' };
+
+/** An expiry is the one kind with a stage and a deadline; a server that names no kind only raises those. */
+function isExpiry(notification: Notification): boolean {
+  return !notification.kind || notification.kind === 'CREDENTIAL_EXPIRY';
+}
+
+function toneOf(notification: Notification): 'bad' | 'warn' | 'info' {
+  if (isExpiry(notification) && notification.stage) return STAGE_TONE[notification.stage];
+  return SEVERITY_TONE[notification.severity] ?? 'info';
+}
+
 function StageIcon({ notification }: { notification: Notification }) {
-  const tone = STAGE_TONE[notification.stage];
-  const Icon = tone === 'info' ? Info : AlertTriangle;
+  const tone = toneOf(notification);
+  // A replayed code is the one alert that means something holds a copy of what it should not.
+  const Icon = tone === 'info' ? Info : notification.kind === 'ENROLLMENT_REPLAYED' ? ShieldAlert : AlertTriangle;
   return <Icon size={16} strokeWidth={2.25} className={`mt-0.5 shrink-0 ${TONE_TEXT[tone]}`} />;
 }
 
-export function NotificationsMenu({ onNavigate }: { onNavigate?: () => void }) {
+/**
+ * What each alert says, and where it sends the reader. The title names the record; the line under
+ * it says what it means and what to do, because an alert that only reports an event leaves the
+ * reader to work out whether it is the good kind.
+ */
+type Alert = { title: MessageKey; body: MessageKey; go: MessageKey; to: Page | 'enroll' };
+
+const ALERTS: Record<string, Alert> = {
+  ENROLLMENT_REQUESTED_AGAIN: {
+    title: 'notifications.alert.requestedAgainTitle',
+    body: 'notifications.alert.requestedAgainBody',
+    go: 'notifications.alert.goEnroll',
+    to: 'enroll',
+  },
+  ENROLLMENT_CONTESTED: {
+    title: 'notifications.alert.contestedTitle',
+    body: 'notifications.alert.contestedBody',
+    go: 'notifications.alert.goEnroll',
+    to: 'enroll',
+  },
+  ENROLLMENT_REPLAYED: {
+    title: 'notifications.alert.replayedTitle',
+    body: 'notifications.alert.replayedBody',
+    go: 'notifications.alert.goApplication',
+    to: 'applications',
+  },
+  ENROLLMENT_DELIVERED: {
+    title: 'notifications.alert.deliveredTitle',
+    body: 'notifications.alert.deliveredBody',
+    go: 'notifications.alert.goApplication',
+    to: 'applications',
+  },
+  CREDENTIAL_REQUEST_EXPIRED: {
+    title: 'notifications.alert.requestExpiredTitle',
+    body: 'notifications.alert.requestExpiredBody',
+    go: 'notifications.alert.goApis',
+    to: 'credentials',
+  },
+  MCP_GRANT_CEILING: {
+    title: 'notifications.alert.ceilingTitle',
+    body: 'notifications.alert.ceilingBody',
+    go: 'notifications.alert.goAssistants',
+    to: 'agents',
+  },
+};
+
+/** The record an announcement is about, by the name it had when it was raised. */
+function subjectOf(notification: Notification): string {
+  return notification.applicationName ?? notification.credentialName ?? notification.providerName ?? '';
+}
+
+export function NotificationsMenu({ onNavigate }: { onNavigate?: (page: Page) => void }) {
   const { t, tc, formatAge } = useI18n();
   const feed = useNotifications();
   const markAllRead = useMarkNotificationsRead();
@@ -48,6 +118,13 @@ export function NotificationsMenu({ onNavigate }: { onNavigate?: () => void }) {
   const items = feed.data?.items ?? [];
   const unread = feed.data?.unread ?? 0;
   const busy = markAllRead.isPending || dismiss.isPending;
+  const expiries = items.some(isExpiry);
+
+  function go(to: Page | 'enroll') {
+    setOpen(false);
+    if (to === 'enroll') openPath(ENROLL_PATH);
+    else onNavigate?.(to);
+  }
 
   return (
     <div className="relative" ref={wrapRef}>
@@ -104,43 +181,66 @@ export function NotificationsMenu({ onNavigate }: { onNavigate?: () => void }) {
             </div>
           ) : (
             <ul className="max-h-[min(26rem,calc(100svh-13rem))] divide-y divide-line overflow-y-auto">
-              {items.map((item) => (
-                <li key={item.id} className="flex items-start gap-3 px-4 py-3">
-                  <StageIcon notification={item} />
-                  <div className="min-w-0 flex-1">
-                    <p className={`truncate text-sm ${item.readAt ? 'text-text-2' : 'font-medium'}`}>
-                      {item.credentialName}
-                    </p>
-                    <p className="mt-0.5 truncate text-xs text-text-2">{item.providerName}</p>
-                    <div className="mt-1.5">
-                      <ExpiryState expiresAt={item.expiresAt} />
+              {items.map((item) => {
+                const alert = isExpiry(item) ? undefined : ALERTS[item.kind ?? ''];
+                const subject = subjectOf(item);
+                return (
+                  <li key={item.id} className="flex items-start gap-3 px-4 py-3">
+                    <StageIcon notification={item} />
+                    <div className="min-w-0 flex-1">
+                      {alert ? (
+                        <>
+                          <p className={`text-sm ${item.readAt ? 'text-text-2' : 'font-medium'}`}>
+                            {t(alert.title, { name: subject })}
+                          </p>
+                          <p className="mt-0.5 text-xs text-text-2">{t(alert.body)}</p>
+                          {item.detail && <p className="data mt-1 break-all text-xs text-text-2">{item.detail}</p>}
+                          {onNavigate && (
+                            <button className="btn btn-sm btn-quiet -ml-2 mt-1" onClick={() => go(alert.to)}>
+                              {t(alert.go)}
+                            </button>
+                          )}
+                        </>
+                      ) : isExpiry(item) ? (
+                        <>
+                          <p className={`truncate text-sm ${item.readAt ? 'text-text-2' : 'font-medium'}`}>
+                            {item.credentialName}
+                          </p>
+                          <p className="mt-0.5 truncate text-xs text-text-2">{item.providerName}</p>
+                          <div className="mt-1.5">
+                            <ExpiryState expiresAt={item.expiresAt} />
+                          </div>
+                        </>
+                      ) : (
+                        // A kind this console does not know yet: said in the backend's own words.
+                        <>
+                          <p className={`text-sm ${item.readAt ? 'text-text-2' : 'font-medium'}`}>
+                            {item.kind?.replaceAll('_', ' ').toLowerCase()}
+                          </p>
+                          {subject && <p className="mt-0.5 truncate text-xs text-text-2">{subject}</p>}
+                        </>
+                      )}
+                      <p className="mt-1 text-2xs text-text-3">
+                        {t('notifications.raised', { age: formatAge(item.createdAt) })}
+                      </p>
                     </div>
-                    <p className="mt-1 text-2xs text-text-3">
-                      {t('notifications.raised', { age: formatAge(item.createdAt) })}
-                    </p>
-                  </div>
-                  <button
-                    className="btn btn-sm btn-quiet -mr-2 aspect-square shrink-0 px-0"
-                    disabled={busy}
-                    aria-label={t('notifications.dismissLabel', { name: item.credentialName })}
-                    onClick={() => dismiss.mutate(item.id)}
-                  >
-                    <X size={15} />
-                  </button>
-                </li>
-              ))}
+                    <button
+                      className="btn btn-sm btn-quiet -mr-2 aspect-square shrink-0 px-0"
+                      disabled={busy}
+                      aria-label={t('notifications.dismissLabel', { name: subject })}
+                      onClick={() => dismiss.mutate(item.id)}
+                    >
+                      <X size={15} />
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           )}
 
-          {items.length > 0 && onNavigate && (
+          {expiries && onNavigate && (
             <div className="border-t border-line px-4 py-3">
-              <button
-                className="btn btn-sm btn-secondary w-full"
-                onClick={() => {
-                  setOpen(false);
-                  onNavigate();
-                }}
-              >
+              <button className="btn btn-sm btn-secondary w-full" onClick={() => go('credentials')}>
                 {t('notifications.go')}
               </button>
             </div>
