@@ -306,3 +306,29 @@ mod tests {
         assert_eq!(ApiError::from(err).code(), Some(crate::error::ErrorCode::SecretStoreUnavailable));
     }
 }
+
+/// Every path a credential may hold values under, from its base `secret_path`: the value itself,
+/// the OAuth client of an account connection when it has one of its own (`/connection`), and the
+/// connected account's refresh token (`/refresh`).
+///
+/// Removing a credential, or the API it belongs to, queues all three. KV v2 paths are independent
+/// keys rather than a tree, so destroying the base leaves the other two behind; and a metadata
+/// delete of a path that never held anything succeeds, so queuing one that was never written is
+/// harmless. Java queued the base alone, which left a connection's client secret and the person's
+/// refresh token in the vault after the record that named them was gone.
+pub fn credential_secret_paths(base: &str) -> [String; 3] {
+    [base.to_string(), format!("{base}/connection"), format!("{base}/refresh")]
+}
+
+#[cfg(test)]
+mod credential_paths_tests {
+    use super::credential_secret_paths;
+
+    #[test]
+    fn a_credential_owns_its_value_its_connection_client_and_its_refresh_token() {
+        assert_eq!(
+            credential_secret_paths("janus/api/123"),
+            ["janus/api/123", "janus/api/123/connection", "janus/api/123/refresh"].map(String::from)
+        );
+    }
+}
