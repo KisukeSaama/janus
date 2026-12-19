@@ -1,0 +1,25 @@
+/* A path can be 500 characters long: the row keeps its height and the drawer shows it whole. */
+.activity-request {
+  display: block;
+  max-width: 44ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.activity-request b {
+  font-weight: 600;
+}
+.activity-clip {
+  display: block;
+  max-width: 48ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+.activity-nowrap {
+  white-space: nowrap;
+}
+.activity-wrap {
+  overflow-wrap: anywhere;
+}
