@@ -130,7 +130,7 @@ pub struct ConsoleUser { pub id: Uuid, pub username: String, pub display_name: S
                          pub role: AccountRole, pub assistant: Option<ActingAssistant>, pub session_id: Option<String> }
 // Extractor: `user: ConsoleUser` -> 401 not_signed_in when absent; `Option<ConsoleUser>` never fails.
 user.require_role(&[AccountRole::SuperAdmin])?;  user.require_administrator()?;  user.require_super_admin()?;
-user.owner_filter() -> Option<Uuid>    // AccessScope: None for administrators, Some(own id) for USER
+user.owner_filter() -> Uuid            // AccessScope.ownerFilter(): always the caller's own id, whatever the role
 user.administers() -> bool
 user.audit_detail(stated) -> Option<String>   // appends "(via MCP: <client>)" when an assistant acts
 pub enum AccountRole { SuperAdmin, Admin, User }   // "SUPER_ADMIN" ... in JSON and in the DB
