@@ -982,6 +982,36 @@ async fn a_value_typed_while_its_request_is_swept_goes_nowhere() {
 }
 
 #[tokio::test]
+async fn two_requests_for_one_api_at_once_make_one_credential() {
+    use janus_registry::credentials::provision::{self, CredentialAsk};
+    let Some(e) = env().await else { return };
+    let provider = e.provider("billing", "BASIC", false, false).await;
+    let ana = e.user(e.ana, "ana");
+    // The first request has inserted its row and not committed yet when the second looks.
+    let mut first = e.db.pool.begin().await.unwrap();
+    let id = Uuid::new_v4();
+    sqlx::query("INSERT INTO credentials (id, name, provider_id, auth_type, secret_path, owner_id) VALUES ($1, 'billing', $2, 'BASIC', $3, $4)")
+        .bind(id)
+        .bind(provider)
+        .bind(format!("janus/billing/{id}"))
+        .bind(e.ana)
+        .execute(&mut *first)
+        .await
+        .unwrap();
+    let second = provision::request(&e.state, &ana, CredentialAsk { provider_id: provider, enabled: true, ..Default::default() });
+    let commit = async {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        first.commit().await.unwrap();
+    };
+    let (second, ()) = tokio::join!(second, commit);
+    // The unique (owner, provider) decides, and the loser reads what it would have read a moment later.
+    assert_eq!(second.unwrap_err().detail(), Some("This API is already active on your account"));
+    let held: i64 = sqlx::query_scalar("SELECT count(*) FROM credentials WHERE provider_id = $1").bind(provider).fetch_one(&e.db.pool).await.unwrap();
+    assert_eq!(held, 1);
+    e.db.drop().await;
+}
+
+#[tokio::test]
 async fn an_open_api_needs_nothing_and_a_connection_is_answered_by_consent() {
     use janus_registry::credentials::provision::{self, CredentialAsk};
     let Some(e) = env().await else { return };

@@ -85,7 +85,14 @@ pub async fn request(state: &AppState, user: &ConsoleUser, ask: CredentialAsk) -
         credential.request_expires_at =
             Some(at + chrono::Duration::from_std(state.config.onboarding.credential_request_ttl).unwrap_or(chrono::Duration::days(7)));
     }
-    super::insert(&mut tx, &credential).await?;
+    // Two requests at once both find nothing above; the unique (owner, provider) decides, and the
+    // second is told what it would have been told a moment later.
+    if let Err(err) = super::insert(&mut tx, &credential).await {
+        if janus_core::error::constraint_violation(&err).and_then(|(_, c)| c).as_deref() == Some("uq_credential_owner_provider") {
+            return Err(ApiError::bad_request("This API is already active on your account"));
+        }
+        return Err(err.into());
+    }
     state
         .audit
         .record_admin(Some(user), AuditAction::CredentialRequested, Some(provider.id), Some(&credential.id.to_string()))
