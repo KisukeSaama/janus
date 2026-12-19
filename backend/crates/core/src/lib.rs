@@ -15,6 +15,7 @@ pub mod json;
 pub mod logging;
 pub mod module;
 pub mod openbao;
+pub mod provider_cache;
 pub mod scheduler;
 pub mod state;
 pub mod testing;
