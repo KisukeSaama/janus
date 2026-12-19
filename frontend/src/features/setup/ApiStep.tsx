@@ -90,7 +90,10 @@ function Catalogue({ apis, search, onSearch, picked, onPick, secret, signInClien
 
   return (
     <>
-      <SearchInput className="max-w-none" value={search} onChange={onSearch} label={t('setup.api.search')} placeholder={t('setup.api.searchPlaceholder')} />
+      {/* In a block of its own: the search grows along a toolbar's row, which here would be the column. */}
+      <div>
+        <SearchInput className="max-w-none" value={search} onChange={onSearch} label={t('setup.api.search')} placeholder={t('setup.api.searchPlaceholder')} />
+      </div>
 
       {shown.length === 0 ? (
         <p className="t-muted">{t('setup.api.none')}</p>

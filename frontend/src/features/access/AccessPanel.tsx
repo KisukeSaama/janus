@@ -287,7 +287,7 @@ function AccessForm({
 
           <fieldset className="field">
             <legend className="field-label">{t('access.methods')}</legend>
-            <div className="flex flex-wrap gap-x-4 gap-y-2">
+            <div className="grid grid-cols-3 gap-2">
               {HTTP_METHODS.map((method) => (
                 <Checkbox key={method} label={method} checked={methods.includes(method)} onChange={() => setMethods((held) => toggle(held, method))} />
               ))}
