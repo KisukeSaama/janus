@@ -204,7 +204,9 @@ These are known, accepted for this milestone, and listed in the README's next st
   secret. They cannot complete one without an approval, but they can make approvals fail: two
   enrolments waiting at once are refused as contested. Pending enrolments per service are capped, the
   endpoint is throttled per address, the console shows each requester's address and client, and the
-  owner denies the ones they do not recognise.
+  owner denies the ones they do not recognise. The alerts such a caller can provoke (a keyed service
+  asked for again, a code replayed, a contest) are raised once an hour per service, so a flood
+  cannot bury the feed; the journal keeps every event.
 - **A user code carries about 34 bits** (twenty consonants, eight characters). It is short so a person
   can read it from a log; it is guessable only through the owner's own console session, expires in
   `JANUS_ENROLLMENT_TTL`, and the console shows which service and requester it belongs to before

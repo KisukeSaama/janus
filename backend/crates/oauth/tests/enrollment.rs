@@ -324,3 +324,38 @@ async fn a_key_is_still_handed_over_when_its_journal_line_cannot_be_written() {
     assert_eq!(signed_in.status, StatusCode::OK, "{}", signed_in.text);
     w.done().await;
 }
+
+#[tokio::test]
+async fn somebody_hammering_a_service_identifier_raises_one_alert_an_hour() {
+    let Some(w) = world(VARS).await else { return };
+    let ana = w.console_account(AccountRole::User).await;
+    let app = w.application_of(ana.id, "orders").await;
+    let other = w.application_of(ana.id, "billing").await;
+    sqlx::query("UPDATE applications SET enrolled_at = now() WHERE id IN ($1, $2)").bind(app).bind(other).execute(&w.db.pool).await.unwrap();
+
+    // Anybody who knows the identifier can ask; nobody has to be told five times.
+    let mut codes = Vec::new();
+    for _ in 0..3 {
+        codes.push(asked(&w, app).await.1);
+    }
+    assert_eq!(notifications(&w, ana.id, "ENROLLMENT_REQUESTED_AGAIN").await.len(), 1);
+    assert_eq!(w.count("SELECT count(*) FROM audit_events WHERE owner_id = $1 AND action = 'ENROLLMENT_REQUESTED'", ana.id).await, 3);
+    for code in &codes {
+        let refused = w.console(&ana, Method::POST, &format!("/api/admin/enrollments/{code}/approve"), None).await;
+        assert_eq!(refused.status, StatusCode::CONFLICT);
+    }
+    assert_eq!(notifications(&w, ana.id, "ENROLLMENT_CONTESTED").await.len(), 1);
+    assert_eq!(
+        w.count("SELECT count(*) FROM audit_events WHERE owner_id = $1 AND action = 'ENROLLMENT_APPROVED' AND outcome = 'DENIED'", ana.id)
+            .await,
+        3
+    );
+
+    // Another service is another alert, and so is the same one an hour later.
+    asked(&w, other).await;
+    assert_eq!(notifications(&w, ana.id, "ENROLLMENT_REQUESTED_AGAIN").await.len(), 2);
+    sqlx::query("UPDATE notifications SET created_at = now() - interval '61 minutes' WHERE owner_id = $1").bind(ana.id).execute(&w.db.pool).await.unwrap();
+    asked(&w, app).await;
+    assert_eq!(notifications(&w, ana.id, "ENROLLMENT_REQUESTED_AGAIN").await.len(), 3);
+    w.done().await;
+}

@@ -5,6 +5,11 @@
 //! An alert is a row of `notifications` with a `kind`. It names records by copy, as an expiry does,
 //! so it stays readable after a rename, and it never carries a secret: an address, a client name, a
 //! credential's name are the most it says.
+//!
+//! The kinds somebody outside can cause, by knowing an application's identifier and nothing else,
+//! are raised at most once an hour per owner and application ([`AlertKind::deduplicated`]): one
+//! unread "somebody is asking for this service's key" says what a hundred would, and a hundred
+//! would bury everything else in the feed. The journal still records every event.
 
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
@@ -53,6 +58,13 @@ impl AlertKind {
 
     pub fn parse(raw: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|k| k.as_str() == raw)
+    }
+
+    /// Raised at most once per [`DEDUPLICATION_WINDOW`] for the same owner and application: what an
+    /// unauthenticated caller can provoke at will. A delivery, a lapsed request and a ceiling are
+    /// each caused by somebody already trusted and each say something the previous one did not.
+    pub fn deduplicated(self) -> bool {
+        matches!(self, Self::EnrollmentRequestedAgain | Self::EnrollmentReplayed | Self::EnrollmentContested)
     }
 
     /// The tone the console renders it in, on the expiry stages' scale.
@@ -114,16 +126,26 @@ fn now() -> DateTime<Utc> {
     DateTime::from_timestamp_micros(now.timestamp_micros()).unwrap_or(now)
 }
 
-/// Writes the announcement. A failure is the caller's to decide about: most raise an alert beside
+/// How long an alert of a [deduplicated](AlertKind::deduplicated) kind stands for the next ones.
+pub const DEDUPLICATION_WINDOW: chrono::Duration = chrono::Duration::hours(1);
+
+/// Writes the announcement, or nothing when the same one was raised within the window: the id of
+/// the row written, if any. A failure is the caller's to decide about: most raise an alert beside
 /// something that already happened, and log rather than undo it.
-pub async fn raise<'e, E>(db: E, alert: &Alert) -> Result<Uuid, sqlx::Error>
+///
+/// The check and the write are one statement, not one lock: two raised at the same instant may both
+/// be written, which is the most a flood gets through.
+pub async fn raise<'e, E>(db: E, alert: &Alert) -> Result<Option<Uuid>, sqlx::Error>
 where
     E: sqlx::PgExecutor<'e>,
 {
     let id = Uuid::new_v4();
-    sqlx::query(
+    let at = now();
+    let written = sqlx::query(
         "INSERT INTO notifications (id, kind, owner_id, application_id, application_name, credential_name, \
-         provider_name, detail, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+         provider_name, detail, created_at) SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9 \
+         WHERE NOT $10 OR NOT EXISTS (SELECT 1 FROM notifications WHERE owner_id = $3 AND kind = $2 \
+           AND application_id IS NOT DISTINCT FROM $4 AND created_at > $11)",
     )
     .bind(id)
     .bind(alert.kind.as_str())
@@ -133,10 +155,13 @@ where
     .bind(truncate(alert.credential_name.clone(), 120))
     .bind(truncate(alert.provider_name.clone(), 120))
     .bind(truncate(alert.detail.clone(), 500))
-    .bind(now())
+    .bind(at)
+    .bind(alert.kind.deduplicated())
+    .bind(at - DEDUPLICATION_WINDOW)
     .execute(db)
-    .await?;
-    Ok(id)
+    .await?
+    .rows_affected();
+    Ok((written == 1).then_some(id))
 }
 
 /// [`raise`], logging instead of failing: for an alert beside a change that has already committed.
