@@ -16,7 +16,10 @@ export type Column<Row> = {
   cell: (row: Row) => ReactNode;
   /** Right-aligned, tabular figures: counts, durations, amounts. */
   numeric?: boolean;
-  /** A column of row actions: right-aligned, as narrow as its content, never triggers the row. */
+  /**
+   * A column of row actions: right-aligned, as narrow as its content, never triggers the row. A row
+   * with no action of its own returns nothing and the cell stays blank: that is not a missing value.
+   */
   actions?: boolean;
 };
 
@@ -90,7 +93,7 @@ export function Table<Row>({ label, columns, rows, rowKey, onRowClick, compact, 
                     const content = column.cell(row);
                     return (
                       <td key={column.key} className={cx(column.numeric && 'num', column.actions && 'cell-actions')}>
-                        {isEmpty(content) ? <Dash /> : content}
+                        {isEmpty(content) ? column.actions ? null : <Dash /> : content}
                       </td>
                     );
                   })}

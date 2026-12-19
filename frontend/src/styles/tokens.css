@@ -48,6 +48,8 @@
   --ease: 140ms ease-out;
   /* The dimmer behind a modal: the text colour, thinned. */
   --scrim: color-mix(in srgb, var(--text) 40%, transparent);
+  /* Danger as the colour of text on a surface: the hue itself in light, lifted in dark (below). */
+  --danger-text: var(--danger);
 
   color-scheme: light;
 }
@@ -67,6 +69,8 @@
   --warning-soft: rgba(168, 100, 0, 0.2);
   --shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.5);
   --scrim: rgba(0, 0, 0, 0.6);
+  /* #c8322b on the dark surface is 3.4:1; mixed toward the text colour it clears 4.5:1. */
+  --danger-text: color-mix(in srgb, var(--danger) 55%, var(--text));
 
   color-scheme: dark;
 }

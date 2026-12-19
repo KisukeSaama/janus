@@ -4,7 +4,8 @@ import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { renderWithProviders } from '../test/render';
-import { Checkbox, Field, Input, SearchInput, Select, Textarea } from './Field';
+import { Badge } from './Display';
+import { Checkbox, Field, Input, RadioList, SearchInput, Select, Textarea } from './Field';
 
 describe('Field', () => {
   it('ties its label and its help to the control inside it', () => {
@@ -76,6 +77,20 @@ describe('Field', () => {
   });
 });
 
+describe('Field readOnly', () => {
+  it('names a value that is shown rather than typed, as a group and not a label without a control', () => {
+    const { container } = renderWithProviders(
+      <Field readOnly label="Gateway URL" help="Services call it here.">
+        <code>https://janus.example.net/gateway/stripe</code>
+      </Field>,
+    );
+    const group = screen.getByRole('group', { name: 'Gateway URL' });
+    expect(group).toHaveTextContent('https://janus.example.net/gateway/stripe');
+    expect(group).toHaveAccessibleDescription('Services call it here.');
+    expect(container.querySelector('label')).toBeNull();
+  });
+});
+
 describe('Checkbox', () => {
   it('is named by its label, described by its help, and off unless told otherwise', async () => {
     renderWithProviders(<Checkbox label="Hand keys" help="Only for a fresh service." />);
@@ -98,5 +113,29 @@ describe('SearchInput', () => {
     await userEvent.setup().type(input, 'bill');
     expect(input).toHaveValue('bill');
     expect(input).toHaveAttribute('placeholder', 'Search services by name');
+  });
+});
+
+describe('SearchInput block', () => {
+  it('fills its container when it is not in a toolbar', () => {
+    const { container } = renderWithProviders(<SearchInput block value="" onChange={vi.fn()} label="Search the catalogue" placeholder="Search by name" />);
+    expect(container.querySelector('.search')).toHaveClass('search-block');
+  });
+});
+
+describe('RadioList', () => {
+  const options = [
+    { value: 'p1', title: 'Stripe', meta: '/gateway/stripe', badge: <Badge tone="success">Ready</Badge> },
+    { value: 'p2', title: 'GitHub', meta: '/gateway/github', badge: <Badge tone="warning">Secret missing</Badge> },
+  ];
+
+  it('is one named group of radios, each named by its title, its address and its state', async () => {
+    const onChange = vi.fn();
+    renderWithProviders(<RadioList label="APIs" name="api" options={options} value="p1" onChange={onChange} />);
+    const group = screen.getByRole('radiogroup', { name: 'APIs' });
+    expect(group).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: /Stripe.*Ready/ })).toBeChecked();
+    await userEvent.setup().click(screen.getByRole('radio', { name: /GitHub.*Secret missing/ }));
+    expect(onChange).toHaveBeenCalledWith('p2');
   });
 });

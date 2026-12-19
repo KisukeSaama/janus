@@ -27,6 +27,7 @@ import {
   Page,
   PageHeader,
   Pagination,
+  RadioList,
   SearchInput,
   SecretField,
   Section,
@@ -64,6 +65,7 @@ const TONE = { Active: 'success', 'Never seen': 'neutral', Paused: 'neutral' } a
 function Gallery() {
   const toast = useToast();
   const [search, setSearch] = useState('');
+  const [picked, setPicked] = useState('stripe');
   const [period, setPeriod] = useState<'24h' | '7d' | '30d'>('24h');
   const [tab, setTab] = useState<'accounts' | 'assistants' | 'deployment'>('accounts');
   const [page, setPage] = useState(0);
@@ -225,6 +227,17 @@ function Gallery() {
               </Field>
               <Checkbox label="Let it act as the signed-in account" help="Off: it calls as the service only." defaultChecked />
               <Checkbox label="Disabled option" disabled />
+              <SearchInput block value={search} onChange={setSearch} label="Search the catalogue" placeholder="Search an API by name" />
+              <RadioList
+                label="APIs"
+                name="kit-api"
+                value={picked}
+                onChange={setPicked}
+                options={[
+                  { value: 'stripe', title: 'Stripe', meta: '/gateway/stripe', badge: <Badge tone="success">Ready</Badge> },
+                  { value: 'github', title: 'GitHub', meta: '/gateway/github', badge: <Badge tone="warning">Secret missing</Badge> },
+                ]}
+              />
               <Disclosure summary="Limits">
                 <Field label="Calls per minute" optional>
                   <Input inputMode="numeric" placeholder="60" />
@@ -260,7 +273,7 @@ function Gallery() {
           </Card>
           <Card title="Copy and code" actions={<Button icon={KeyRound}>Rotate</Button>}>
             <div className="stack">
-              <Field label="Gateway URL">
+              <Field readOnly label="Gateway URL">
                 <CopyField value="https://janus.example.net/gateway/stripe" />
               </Field>
               <CodeBlock

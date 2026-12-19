@@ -32,15 +32,35 @@ export type FieldProps = {
   /** Appends "optional" to the label. */
   optional?: boolean;
   className?: string;
-  /** One control: Input, Select, Textarea. */
+  /**
+   * The label names a value that is read, not a control that is filled: a `CopyField`, a
+   * `CodeBlock`. It is then a group's name rather than a `<label>`, which needs a control to point at.
+   */
+  readOnly?: boolean;
+  /** One control: Input, Select, Textarea. Or, with `readOnly`, the value shown. */
   children: ReactNode;
 };
 
-export function Field({ label, help, error, optional, className, children }: FieldProps) {
+export function Field({ label, help, error, optional, className, readOnly, children }: FieldProps) {
   const { t } = useI18n();
   const id = useId();
   const noteId = useId();
   const note = error || help;
+  if (readOnly) {
+    return (
+      <div className={cx('field', className)} role="group" aria-labelledby={id} aria-describedby={note ? noteId : undefined}>
+        <span id={id} className="field-label">
+          {label}
+        </span>
+        {children}
+        {note && (
+          <p id={noteId} className="field-help">
+            {note}
+          </p>
+        )}
+      </div>
+    );
+  }
   return (
     <div className={cx('field', className)}>
       <label htmlFor={id} className="field-label">
@@ -130,12 +150,14 @@ export type SearchInputProps = {
   label: string;
   /** Specific: "Search services by name", never "Search…". */
   placeholder: string;
+  /** The full width of its container, for a search that heads a column rather than a toolbar. */
+  block?: boolean;
   className?: string;
 };
 
-export function SearchInput({ value, onChange, label, placeholder, className }: SearchInputProps) {
+export function SearchInput({ value, onChange, label, placeholder, block, className }: SearchInputProps) {
   return (
-    <div className={cx('search', className)}>
+    <div className={cx('search', block && 'search-block', className)}>
       <Search size={ICON_SIZE} strokeWidth={ICON_STROKE} aria-hidden="true" />
       <input
         className="input"
@@ -145,6 +167,45 @@ export function SearchInput({ value, onChange, label, placeholder, className }: 
         placeholder={placeholder}
         aria-label={label}
       />
+    </div>
+  );
+}
+
+export type RadioOption = {
+  value: string;
+  /** 13px/500: the name of the thing. */
+  title: string;
+  /** 12px, under the title: an address, a hint. */
+  meta?: ReactNode;
+  /** Right of the row: a state badge. */
+  badge?: ReactNode;
+};
+
+export type RadioListProps = {
+  /** Names the group for assistive technology. */
+  label: string;
+  /** The form name the radios share. */
+  name: string;
+  options: RadioOption[];
+  value: string;
+  onChange: (value: string) => void;
+  className?: string;
+};
+
+/** One of several records, picked from a bordered list that scrolls past eight rows or so. */
+export function RadioList({ label, name, options, value, onChange, className }: RadioListProps) {
+  return (
+    <div className={cx('radiolist', className)} role="radiogroup" aria-label={label}>
+      {options.map((option) => (
+        <label key={option.value} className="radiolist-row">
+          <input type="radio" name={name} value={option.value} checked={option.value === value} onChange={() => onChange(option.value)} />
+          <span className="radiolist-text">
+            <span className="t-strong">{option.title}</span>
+            {option.meta && <span className="t-meta">{option.meta}</span>}
+          </span>
+          {option.badge}
+        </label>
+      ))}
     </div>
   );
 }

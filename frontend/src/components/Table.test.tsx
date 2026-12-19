@@ -37,6 +37,18 @@ describe('Table', () => {
     expect(within(row).getByRole('cell', { name: '0' })).toBeInTheDocument();
   });
 
+  it('draws nothing, not a dash, where a row has no action to offer', () => {
+    const cols: Column<Row>[] = [
+      { key: 'name', header: 'Name', cell: (row) => row.name },
+      { key: 'actions', header: '', label: 'Actions', actions: true, cell: (row) => row.calls > 0 && <button>More</button> },
+    ];
+    renderWithProviders(<Table label="Services" columns={cols} rows={ROWS} rowKey={(row) => row.id} />);
+    const quiet = screen.getByRole('row', { name: /media-indexer/ });
+    expect(within(quiet).queryByRole('img', { name: 'None' })).not.toBeInTheDocument();
+    expect(within(quiet).queryByRole('button')).not.toBeInTheDocument();
+    expect(within(screen.getByRole('row', { name: /billing-worker/ })).getByRole('button', { name: 'More' })).toBeInTheDocument();
+  });
+
   it('opens a row on click and on Enter, but not when the click was on a control inside it', async () => {
     const onRowClick = vi.fn();
     const onAction = vi.fn();
