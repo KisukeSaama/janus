@@ -1,6 +1,7 @@
 import { useState } from 'react';
 
 import { useCreateCredential, type Credential, type Provider } from '../../api';
+import { useSecretInput } from '../../hooks/useSecretInput';
 import { useErrorMessage } from '../../lib/errors';
 
 /**
@@ -23,20 +24,21 @@ export function useApiActivation() {
   const [minted, setMinted] = useState<Credential[]>([]);
   /** The row whose secret is being asked for, if any. */
   const [activating, setActivating] = useState<string | null>(null);
-  const [secret, setSecret] = useState('');
+  /** The value, held out of render state so it never reaches the markup: see `useSecretInput`. */
+  const secret = useSecretInput();
   /** Which row is being written, rather than merely that one is: the button that says so is on it. */
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState('');
 
   function ask(provider: Provider) {
     setActivating(provider.id);
-    setSecret('');
+    secret.clear();
     setError('');
   }
 
   function cancel() {
     setActivating(null);
-    setSecret('');
+    secret.clear();
   }
 
   /** Writes the credential, or reports why it was refused. Null means nothing was written. */
@@ -64,7 +66,7 @@ export function useApiActivation() {
         signatureParameter: provider.signatureParameter ?? null,
         timestampHeader: provider.timestampHeader ?? null,
         timestampParameter: provider.timestampParameter ?? null,
-        secret: open ? null : secret,
+        secret: open ? null : secret.read(),
         // Not asked for here: a deadline is an edit on a record that now exists, and these lists are
         // about getting one written at all.
         expiresAt: null,
@@ -72,7 +74,7 @@ export function useApiActivation() {
       });
       setMinted((current) => [...current, credential]);
       setActivating(null);
-      setSecret('');
+      secret.clear();
       return credential;
     } catch (x) {
       setError(describe(x));
@@ -82,7 +84,7 @@ export function useApiActivation() {
     }
   }
 
-  return { minted, activating, secret, setSecret, busy, error, ask, cancel, activate };
+  return { minted, activating, secret, busy, error, ask, cancel, activate };
 }
 
 export type ApiActivation = ReturnType<typeof useApiActivation>;

@@ -140,6 +140,36 @@ describe('ServiceFlow', () => {
     expect(JSON.parse(writes()[2][1].body)).toMatchObject({ providerId: 'p2', credentialId: 'c-p2' });
   });
 
+  it('never writes the value typed on a row into the page’s markup, and clears it once written', async () => {
+    const SENTINEL = 'ntn_SENTINEL_row';
+    renderFlow();
+    const user = await nameService();
+
+    await user.click(await activateFor(/notion/i));
+    const field = screen.getByLabelText(/the secret itself|le secret lui-même/i);
+    expect(field).toHaveAttribute('autocomplete', 'off');
+    await user.type(field, SENTINEL);
+    expect(document.body.innerHTML).not.toContain(SENTINEL);
+    await user.click(await activateFor(/notion/i));
+
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: /notion/i })).toBeChecked());
+    expect(JSON.parse(writes()[0][1].body)).toMatchObject({ providerId: 'p2', secret: SENTINEL });
+    expect(document.body.innerHTML).not.toContain(SENTINEL);
+  });
+
+  it('forgets a value typed on a row that was cancelled', async () => {
+    renderFlow();
+    const user = await nameService();
+
+    await user.click(await activateFor(/notion/i));
+    await user.type(screen.getByLabelText(/the secret itself|le secret lui-même/i), 'ntn_SENTINEL_cancelled');
+    await user.click(screen.getByRole('button', { name: /^cancel$|^annuler$/i }));
+    await user.click(await activateFor(/notion/i));
+
+    expect(screen.getByLabelText(/the secret itself|le secret lui-même/i)).toHaveValue('');
+    expect(document.body.innerHTML).not.toContain('ntn_SENTINEL_cancelled');
+  });
+
   it('writes the service, then one access rule per API ticked', async () => {
     renderFlow();
     const user = await nameService();

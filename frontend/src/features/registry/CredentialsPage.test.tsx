@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -20,6 +20,7 @@ const PROVIDERS = [
   { id: 'p2', name: 'Spotify', slug: 'spotify', baseUrl: 'https://api.spotify.com', authType: 'BEARER', enabled: true },
   { id: 'p3', name: 'Twitch', slug: 'twitch', baseUrl: 'https://api.twitch.tv', authType: 'BEARER', enabled: true },
   { id: 'p4', name: 'GitHub', slug: 'github', baseUrl: 'https://api.github.com', authType: 'BEARER', enabled: true },
+  { id: 'p5', name: 'Notion', slug: 'notion', baseUrl: 'https://api.notion.com', authType: 'BEARER', enabled: true },
 ];
 
 const CREDENTIALS = [
@@ -46,10 +47,11 @@ beforeEach(() => {
     vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
   );
   fetchMock.mockReset();
-  fetchMock.mockImplementation((path: string) => {
+  fetchMock.mockImplementation((path: string, init?: RequestInit) => {
     const url = String(path);
+    if ((init?.method ?? 'GET') !== 'GET') return Promise.resolve(answer(200, { ...CREDENTIALS[3], id: 'c-new' }));
     if (url.includes('/providers')) {
-      return Promise.resolve(answer(200, { content: PROVIDERS, page: 0, size: 20, totalElements: 4, totalPages: 1 }));
+      return Promise.resolve(answer(200, { content: PROVIDERS, page: 0, size: 20, totalElements: 5, totalPages: 1 }));
     }
     if (url.includes('/credentials')) return Promise.resolve(answer(200, CREDENTIALS));
     return Promise.resolve(answer(200, []));
@@ -92,5 +94,45 @@ describe('CredentialsPage', () => {
     // Nothing to provide once a request has lapsed, nor once it is ready.
     expect(screen.queryByRole('button', { name: /^(provide|fournir)\s*twitch$/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^(provide|fournir)\s*github$/i })).not.toBeInTheDocument();
+  });
+
+  it('never writes a new value into the page’s markup, and keeps password managers out', async () => {
+    const SENTINEL = 'ntn_SENTINEL_activate';
+    const user = userEvent.setup();
+    const { container } = render(<CredentialsPage identity={IDENTITY} />, { wrapper: Wrapper });
+
+    await user.click(await screen.findByRole('button', { name: /^(activate|activer)\s*notion$/i }));
+    const field = screen.getByLabelText(/the secret itself|le secret lui-même/i);
+    expect(field).toHaveAttribute('type', 'password');
+    expect(field).toHaveAttribute('autocomplete', 'off');
+    expect(field).toHaveAttribute('data-1p-ignore');
+    await user.type(field, SENTINEL);
+    expect(container.innerHTML).not.toContain(SENTINEL);
+    expect(document.body.innerHTML).not.toContain(SENTINEL);
+
+    await user.click(screen.getByRole('button', { name: /^(activate|activer)$/i }));
+
+    await waitFor(() => expect(screen.queryByLabelText(/the secret itself|le secret lui-même/i)).not.toBeInTheDocument());
+    const write = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST');
+    expect(JSON.parse(String(write?.[1].body))).toMatchObject({ providerId: 'p5', secret: SENTINEL });
+    expect(document.body.innerHTML).not.toContain(SENTINEL);
+  });
+
+  it('never writes a replacement value into the page’s markup either', async () => {
+    const SENTINEL = 'ghp_SENTINEL_replace';
+    const user = userEvent.setup();
+    render(<CredentialsPage identity={IDENTITY} />, { wrapper: Wrapper });
+
+    await user.click(await screen.findByRole('button', { name: /^credentials\s*github$/i }));
+    await user.type(screen.getByLabelText(/replacement value|nouvelle valeur/i), SENTINEL);
+    expect(document.body.innerHTML).not.toContain(SENTINEL);
+
+    await user.click(screen.getByRole('button', { name: /save changes|enregistrer/i }));
+
+    await waitFor(() => expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(true));
+    const write = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT');
+    expect(String(write?.[0])).toBe('/api/admin/credentials/c4');
+    expect(JSON.parse(String(write?.[1].body))).toMatchObject({ secret: SENTINEL });
+    expect(document.body.innerHTML).not.toContain(SENTINEL);
   });
 });

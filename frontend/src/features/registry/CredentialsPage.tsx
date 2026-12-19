@@ -29,6 +29,7 @@ import {
   RequestState,
   RowMenu,
   SearchField,
+  SecretField,
   SidePanel,
   SkeletonRows,
   type Column,
@@ -358,12 +359,11 @@ export function CredentialsPage({ identity }: { identity: Identity }) {
             </div>
             {panel.provider.authType !== 'NONE' && (
               <>
-                <Field
+                {/* Read from the form on submit, never held in state: see `SecretField`. */}
+                <SecretField
                   label={panel.kind === 'credential' ? t('credentials.replacementSecret') : t('credentials.fieldSecret')}
                   name="secret"
-                  type="password"
                   required={panel.kind === 'activate'}
-                  autoComplete="new-password"
                   placeholder={panel.provider.authType === 'BASIC' ? 'username:password' : panel.provider.authType === 'OAUTH2_CLIENT_CREDENTIALS' ? 'client_id:client_secret' : undefined}
                   hint={panel.kind === 'credential' ? t('credentials.replacementHint') : t('credentials.secretHint')}
                 />

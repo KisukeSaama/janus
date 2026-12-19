@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 
 import type { Credential, Provider } from '../../api';
-import { Field } from '../../components';
+import { SecretField } from '../../components';
 import { useI18n } from '../../i18n';
 import type { ApiActivation } from './activation';
 import { secretLabel, secretPlaceholder } from './secrets';
@@ -74,20 +74,17 @@ export function ApiRow({
 
       {asking && (
         <div className="mt-3 space-y-3 border-l-2 border-accent/40 pl-3.5">
-          <Field
+          <SecretField
             label={secretLabel(provider.authType, t)}
-            type="password"
             autoFocus
-            autoComplete="new-password"
             placeholder={secretPlaceholder(provider.authType, t)}
-            value={activation.secret}
-            onChange={(e) => activation.setSecret(e.target.value)}
+            {...activation.secret.field}
             // This field sits inside a form of its own list's, whose Enter submits the whole thing.
             // Here it activates the API, which is what the reader is looking at.
             onKeyDown={(e) => {
               if (e.key !== 'Enter') return;
               e.preventDefault();
-              if (activation.secret !== '' && activation.busy === null) void activate();
+              if (activation.secret.filled && activation.busy === null) void activate();
             }}
             hint={provider.connectionAuthorizationUrl ? t('service.activateConsent') : undefined}
           />
@@ -100,7 +97,7 @@ export function ApiRow({
             <button
               type="button"
               className="btn btn-sm btn-primary"
-              disabled={activation.secret === '' || activation.busy !== null}
+              disabled={!activation.secret.filled || activation.busy !== null}
               onClick={activate}
             >
               {activation.busy === provider.id ? t('common.working') : t('service.activate')}

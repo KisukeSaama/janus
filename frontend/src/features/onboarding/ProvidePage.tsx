@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { CheckCircle2, KeyRound } from 'lucide-react';
 
 import {
@@ -12,6 +12,8 @@ import {
   type Identity,
 } from '../../api';
 import { leaveFor, useLocation } from '../../app/routes';
+import { SecretField } from '../../components';
+import { useSecretInput } from '../../hooks/useSecretInput';
 import { Alert, DeadEnd, Frame, Loading, Title } from '../../app/Standalone';
 import { useI18n, type MessageKey } from '../../i18n';
 import { useErrorMessage } from '../../lib/errors';
@@ -181,10 +183,10 @@ const SECRET_SHAPE: Partial<Record<AuthType, string>> = {
 /**
  * The value, typed once.
  *
- * Deliberately not a controlled input. React mirrors a controlled value into the element's `value`
- * attribute, which puts the secret in the markup where anything that serialises the page — an
- * extension, a crash reporter, a saved copy — would find it. Uncontrolled, it lives only in the
- * field's own state, is read once on submit, and the field is emptied the moment Janus accepts it.
+ * Deliberately not a controlled input (`SecretField`, `useSecretInput`). React mirrors a controlled
+ * value into the element's `value` attribute, which puts the secret in the markup where anything that
+ * serialises the page — an extension, a crash reporter, a saved copy — would find it. Uncontrolled,
+ * it never reaches the markup, is read once on submit, and is emptied the moment Janus accepts it.
  * Nothing on this page — no echo, no toggle to reveal it, no success line that quotes it — renders
  * it. Autofill is refused because the value belongs to another company's API, not to this site, and
  * a password manager offering the console's own sign-in here is an invitation to paste the wrong
@@ -200,31 +202,27 @@ function SecretEntry({ credential, onProvided }: { credential: Credential; onPro
   const { t } = useI18n();
   const describe = useErrorMessage();
   const provide = useProvideSecret();
-  const fieldId = useId();
-  const hintId = useId();
-  const connectionId = useId();
-  const connectionHintId = useId();
-  const field = useRef<HTMLInputElement>(null);
-  const connectionField = useRef<HTMLInputElement>(null);
-  /** Whether anything is typed, which is all the page needs to know about the value. */
-  const [filled, setFilled] = useState(false);
+  const secret = useSecretInput();
+  const connectionSecret = useSecretInput();
   const [error, setError] = useState('');
   const needsConnection = credential.connectionAwaitingSecret === true;
 
   function clear() {
-    if (field.current) field.current.value = '';
-    if (connectionField.current) connectionField.current.value = '';
-    setFilled(false);
+    secret.clear();
+    connectionSecret.clear();
   }
 
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const secret = field.current?.value ?? '';
-    if (!secret) return;
-    const connectionSecret = needsConnection ? (connectionField.current?.value ?? '') : '';
+    const value = secret.read();
+    if (!value) return;
     setError('');
     try {
-      await provide.mutateAsync({ id: credential.id, secret, connectionSecret: connectionSecret || undefined });
+      await provide.mutateAsync({
+        id: credential.id,
+        secret: value,
+        connectionSecret: needsConnection ? connectionSecret.read() || undefined : undefined,
+      });
       clear();
       onProvided();
     } catch (x) {
@@ -243,66 +241,35 @@ function SecretEntry({ credential, onProvided }: { credential: Credential; onPro
 
   return (
     <form className="mt-5" onSubmit={(e) => void submit(e)} autoComplete="off">
-      <label htmlFor={fieldId} className="stamp mb-2 block text-text-2">
-        {t(SECRET_LABEL[credential.authType] ?? 'credentials.fieldSecret')}
-      </label>
-      <input
-        ref={field}
-        id={fieldId}
+      <SecretField
+        label={t(SECRET_LABEL[credential.authType] ?? 'credentials.fieldSecret')}
         name="secret"
-        type="password"
-        className="field data"
+        data
         required
-        autoComplete="off"
-        autoCorrect="off"
-        autoCapitalize="none"
-        spellCheck={false}
-        // Password managers that ignore `autocomplete` read these instead.
-        data-1p-ignore=""
-        data-lpignore="true"
-        data-bwignore=""
         placeholder={SECRET_SHAPE[credential.authType]}
-        aria-describedby={hintId}
         disabled={provide.isPending}
-        onInput={(e) => setFilled(e.currentTarget.value !== '')}
+        {...secret.field}
+        hint={`${hint ? `${t(hint)} ` : ''}${t('provide.secretHint')}`}
       />
-      <p id={hintId} className="mt-1.5 text-xs text-text-2">
-        {hint ? `${t(hint)} ` : ''}
-        {t('provide.secretHint')}
-      </p>
 
       {needsConnection && (
         <div className="mt-5">
-          <label htmlFor={connectionId} className="stamp mb-2 block text-text-2">
-            {t('connect.connectionSecret')}
-          </label>
-          <input
-            ref={connectionField}
-            id={connectionId}
+          <SecretField
+            label={t('connect.connectionSecret')}
             name="connectionSecret"
-            type="password"
-            className="field data"
-            autoComplete="off"
-            autoCorrect="off"
-            autoCapitalize="none"
-            spellCheck={false}
-            data-1p-ignore=""
-            data-lpignore="true"
-            data-bwignore=""
+            data
             placeholder="client_id:client_secret"
-            aria-describedby={connectionHintId}
             disabled={provide.isPending}
+            {...connectionSecret.field}
+            hint={t('provide.connectionSecretHint', { api: credential.providerName })}
           />
-          <p id={connectionHintId} className="mt-1.5 text-xs text-text-2">
-            {t('provide.connectionSecretHint', { api: credential.providerName })}
-          </p>
         </div>
       )}
 
       {error && <Alert>{error}</Alert>}
 
       <div className="mt-6 border-t border-line pt-5">
-        <button type="submit" className="btn btn-primary w-full" disabled={provide.isPending || !filled}>
+        <button type="submit" className="btn btn-primary w-full" disabled={provide.isPending || !secret.filled}>
           <KeyRound size={15} strokeWidth={2.25} />
           {provide.isPending ? t('common.working') : t('provide.submit')}
         </button>
