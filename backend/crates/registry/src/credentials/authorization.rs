@@ -268,6 +268,21 @@ pub async fn complete(state: &AppState, pending_state: &str, code: &str) -> ApiR
     // Endpoints learned while nobody was connected, held tokens and stored responses fetched as
     // somebody else all go.
     super::changed(state, &credential);
+    // After the invalidation above, so the fresh token is not dropped with the stale ones.
+    if let (Some(seeder), Some(access_token)) = (
+        state.extensions.get::<janus_core::upstream_tokens::UpstreamTokenSeeder>(),
+        text(&response, "access_token").filter(|t| !t.trim().is_empty()),
+    ) {
+        seeder.seed(janus_core::upstream_tokens::UpstreamTokenSeed {
+            credential_id: credential.id,
+            access_token,
+            expires_in: response
+                .get("expires_in")
+                .and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())))
+                .map(std::time::Duration::from_secs),
+            token_type: text(&response, "token_type"),
+        });
+    }
 
     let detail = match &subject {
         None => credential.name.clone(),
