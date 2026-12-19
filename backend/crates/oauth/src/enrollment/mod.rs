@@ -159,8 +159,9 @@ impl Enrollment {
     }
 }
 
-/// Somebody's own enrolment by the code their service printed: unknown, expired and somebody
-/// else's are the same `None`.
+/// Somebody's own enrolment by the code their service printed: unknown and somebody else's are the
+/// same `None`. An expired one is still found, for a week, so the page can say it expired rather
+/// than that the code was never real.
 pub async fn find(state: &AppState, owner: Uuid, user_code: &str) -> Result<Option<Enrollment>, sqlx::Error> {
     let Some(code) = normalise_user_code(user_code) else { return Ok(None) };
     let found = sqlx::query_as::<_, Enrollment>(&format!("SELECT {COLUMNS} WHERE e.user_code_hash = $1 AND a.owner_id = $2"))
@@ -168,7 +169,7 @@ pub async fn find(state: &AppState, owner: Uuid, user_code: &str) -> Result<Opti
         .bind(owner)
         .fetch_optional(&state.db)
         .await?;
-    Ok(found.filter(|e| !e.expired_at(Utc::now())))
+    Ok(found)
 }
 
 /// How many other enrolments for the same service are waiting beside this one.

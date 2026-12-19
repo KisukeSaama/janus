@@ -56,7 +56,7 @@ pub async fn view(state: &AppState, enrollment: &Enrollment) -> Result<Enrollmen
 }
 
 fn not_found() -> ApiError {
-    ApiError::not_found("This enrolment code is unknown or has expired")
+    ApiError::not_found("No enrolment of yours waits under this code")
 }
 
 async fn require(state: &AppState, user: &ConsoleUser, code: &str) -> ApiResult<Enrollment> {

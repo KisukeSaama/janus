@@ -167,8 +167,12 @@ async fn a_denied_or_expired_enrolment_is_answered_once() {
         .await
         .unwrap();
     let gone = w.console(&ana, Method::GET, &format!("/api/admin/enrollments/{user_code}"), None).await;
-    assert_eq!(gone.status, StatusCode::NOT_FOUND);
-    assert_eq!(gone.body["code"], "not_found");
+    assert_eq!(gone.status, StatusCode::OK, "{}", gone.text);
+    assert_eq!(gone.body["status"], "expired");
+    let late = w.console(&ana, Method::POST, &format!("/api/admin/enrollments/{user_code}/approve"), None).await;
+    assert_eq!(late.status, StatusCode::CONFLICT);
+    let unknown = w.console(&ana, Method::GET, "/api/admin/enrollments/BBBB-BBBB", None).await;
+    assert_eq!(unknown.body["code"], "not_found");
     assert_eq!(error(&poll(&w, app, &device_code).await), "expired_token");
     assert_eq!(error(&poll(&w, app, &device_code).await), "invalid_grant");
     let key_untouched: i64 = w.count("SELECT count(*) FROM applications WHERE id = $1 AND enrolled_at IS NULL", app).await;
