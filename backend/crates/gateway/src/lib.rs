@@ -3,6 +3,16 @@
 //! Ported from `io.janus.gateway (and security/ApiKeyAuthenticationFilter)`. Routes use the Spring controllers' absolute paths; the server merges
 //! this router with every other module's and applies the security chain by path.
 
+pub mod failure;
+pub mod graphql;
+pub mod headers;
+pub mod media;
+pub mod model;
+pub mod path;
+pub mod redact;
+pub mod signing;
+pub mod util;
+
 use axum::Router;
 use janus_core::module::ModuleContext;
 use janus_core::state::AppState;
