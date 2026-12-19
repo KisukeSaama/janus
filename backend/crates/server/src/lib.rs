@@ -1,6 +1,7 @@
 //! Wires every module, its jobs and the embedded console into one application.
 
 pub mod console;
+pub mod healthcheck;
 
 use std::net::SocketAddr;
 use std::time::Duration;

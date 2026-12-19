@@ -55,7 +55,10 @@ opt-level = 3
 [profile.dev.package.blowfish]
 opt-level = 3
 
+# Built only by the image build (backend/Dockerfile). `panic` stays `unwind`: the event bus catches
+# a subscriber's panic (`events.rs`), and tokio contains a panicking request or job to its own
+# task. With `abort`, either would take the whole process down.
 [profile.release]
 lto = "thin"
-codegen-units = 4
-strip = "debuginfo"
+codegen-units = 1
+strip = true

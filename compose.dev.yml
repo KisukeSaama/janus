@@ -29,9 +29,12 @@ services:
     command: server -dev
     ports: ["8200:8200"]
     healthcheck: {test: ["CMD", "bao", "status"], interval: 5s, timeout: 3s, retries: 20}
-  backend:
+  # API, gateway and the built console on :8080 (release build, so the first `up --build` takes a
+  # few minutes). For a faster loop, run the binary with backend/scripts/cargo.sh run (see
+  # backend/ARCHITECTURE.md) and the Vite server below against it.
+  janus:
     logging: *logging
-    build: .
+    build: {context: ., dockerfile: backend/Dockerfile}
     environment:
       JANUS_DATABASE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-janus}
       JANUS_DATABASE_USERNAME: ${POSTGRES_USER:-janus}
@@ -54,7 +57,7 @@ services:
     command: sh -c "npm ci && npm run dev -- --mode docker"
     volumes: ["./frontend:/app", "frontend_node_modules:/app/node_modules"]
     ports: ["5173:5173"]
-    depends_on: [backend]
+    depends_on: [janus]
 volumes:
   postgres_dev:
   frontend_node_modules:

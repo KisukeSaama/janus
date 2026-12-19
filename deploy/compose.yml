@@ -10,29 +10,63 @@ x-logging: &logging
     max-file: "3"
 
 services:
-  web:
-    image: ${CI_REGISTRY_IMAGE}/web:${IMAGE_TAG}
+  # The whole application in one container: administration API, gateway, OAuth/MCP and the console,
+  # which the binary embeds and serves itself. It replaces the former `backend` + nginx `web` pair.
+  janus:
+    image: ${CI_REGISTRY_IMAGE}/janus:${IMAGE_TAG}
     logging: *logging
+    environment:
+      # `prod` reads every secret from /run/secrets and refuses a weak bootstrap password.
+      JANUS_PROFILES: prod
+      JANUS_DATABASE_URL: jdbc:postgresql://postgres:5432/janus
+      JANUS_DATABASE_USERNAME: janus
+      OPENBAO_ADDR: http://openbao:8200
+      JANUS_ADMIN_EMAIL: ${JANUS_ADMIN_EMAIL:-admin@localhost}
+      JANUS_PRIVATE_DESTINATIONS_ENABLED: ${JANUS_PRIVATE_DESTINATIONS_ENABLED:-false}
+      JANUS_CORS_ORIGINS: https://${APP_HOST}
+      # The OAuth callback address is built from this, and it is registered with every
+      # provider, so it has to be the host a browser reaches rather than the port the
+      # process binds to. The console, the API and /oauth/ are all served on that one host.
+      JANUS_PUBLIC_URL: https://${APP_HOST}
+      JANUS_CONSOLE_URL: https://${APP_HOST}
+      # Who a client is (rate limits, the sign-in throttle, the audit trail) comes from
+      # X-Forwarded-For, believed only from a hop in JANUS_TRUSTED_PROXIES. Traefik is that hop
+      # now, on the shared `traefik` network (172.23.0.0/16), which the default list (loopback
+      # and the private ranges) covers, so it is left unset. What changed with the nginx
+      # container gone: this container is no longer on an internal network only, and every
+      # other container on `traefik` sits in a trusted range too, so one of them connecting
+      # straight to :8080 could name its own client address. Narrow the list (to Traefik's
+      # address, for example) if that ever matters more than surviving a Traefik restart that
+      # changes its address.
+      # JANUS_TRUSTED_PROXIES: 172.23.0.0/16
+    secrets:
+      - postgres_password
+      - openbao_token
+      - admin_password
     networks:
       - application
+      - egress
       - traefik
     depends_on:
-      backend:
+      postgres:
         condition: service_healthy
     expose:
       - "8080"
+    # The image has no shell: the binary probes its own /actuator/health, which also checks the
+    # database. Same check as the image's HEALTHCHECK, stated here so the compose file says it.
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/ >/dev/null 2>&1 || exit 1"]
-      interval: 30s
+      test: ["CMD", "/usr/local/bin/janus", "healthcheck"]
+      interval: 10s
       timeout: 5s
-      retries: 5
+      retries: 20
+      start_period: 30s
     restart: unless-stopped
-    # Same treatment as the backend, and easier to justify here: this container serves files it was
-    # built with and writes nothing. The unprivileged nginx keeps its pid and every temporary path
-    # under /tmp, which is what makes a read-only root filesystem possible at all.
+    # Nothing is written outside /tmp, and the process needs no capability to bind 8080.
     read_only: true
     tmpfs:
       - /tmp
+    cap_drop:
+      - ALL
     security_opt:
       - no-new-privileges:true
     labels:
@@ -43,45 +77,6 @@ services:
       - traefik.http.routers.${APP_SUBDOMAIN}-${DEPLOY_ENV}.tls=true
       - traefik.http.routers.${APP_SUBDOMAIN}-${DEPLOY_ENV}.service=${APP_SUBDOMAIN}-${DEPLOY_ENV}
       - traefik.http.services.${APP_SUBDOMAIN}-${DEPLOY_ENV}.loadbalancer.server.port=8080
-
-  backend:
-    image: ${CI_REGISTRY_IMAGE}/backend:${IMAGE_TAG}
-    logging: *logging
-    environment:
-      SPRING_PROFILES_ACTIVE: prod
-      JANUS_DATABASE_URL: jdbc:postgresql://postgres:5432/janus
-      JANUS_DATABASE_USERNAME: janus
-      OPENBAO_ADDR: http://openbao:8200
-      JANUS_ADMIN_EMAIL: ${JANUS_ADMIN_EMAIL:-admin@localhost}
-      JANUS_PRIVATE_DESTINATIONS_ENABLED: ${JANUS_PRIVATE_DESTINATIONS_ENABLED:-false}
-      JANUS_CORS_ORIGINS: https://${APP_HOST}
-      # The OAuth callback address is built from this, and it is registered with every
-      # provider, so it has to be the host a browser reaches rather than the port the
-      # process binds to. nginx sends /oauth/ to the backend, so the same host serves both.
-      JANUS_PUBLIC_URL: https://${APP_HOST}
-      JANUS_CONSOLE_URL: https://${APP_HOST}
-    secrets:
-      - postgres_password
-      - openbao_token
-      - admin_password
-    networks:
-      - application
-      - egress
-    depends_on:
-      postgres:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080'"]
-      interval: 10s
-      timeout: 5s
-      retries: 20
-      start_period: 30s
-    restart: unless-stopped
-    read_only: true
-    tmpfs:
-      - /tmp
-    security_opt:
-      - no-new-privileges:true
 
   postgres:
     image: postgres:17-alpine

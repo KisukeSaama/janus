@@ -3,8 +3,20 @@
 .env
 .env.*
 .secrets
+.claude/
 deploy/certs
+# Build output and dependencies: backend/target (Rust), target/ (Java), node_modules, the console
+# build (rebuilt inside the image) and test coverage.
+backend/target
+target
 **/target
 **/node_modules
 frontend/dist
+frontend/coverage
 *.log
+# CI caches
+.cargo
+.sccache
+.m2
+.trivycache
+frontend/.npm

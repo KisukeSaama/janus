@@ -1,7 +1,15 @@
 use std::process::ExitCode;
 
+fn main() -> ExitCode {
+    // `janus healthcheck` is the image's HEALTHCHECK: the runtime image has no shell or HTTP client.
+    if std::env::args().nth(1).as_deref() == Some("healthcheck") {
+        return janus_server::healthcheck::run();
+    }
+    serve()
+}
+
 #[tokio::main]
-async fn main() -> ExitCode {
+async fn serve() -> ExitCode {
     match janus_server::run().await {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {

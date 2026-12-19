@@ -19,32 +19,37 @@ services:
     security_opt: ["no-new-privileges:true"]
     networks: [public, private]
     depends_on:
-      backend: {condition: service_healthy}
+      janus: {condition: service_healthy}
     restart: unless-stopped
-  backend:
+  # API, gateway and console in one image; nginx above only terminates TLS and rate limits.
+  janus:
     logging: *logging
-    build: .
+    build: {context: ., dockerfile: backend/Dockerfile}
     environment:
-      SPRING_PROFILES_ACTIVE: prod
+      JANUS_PROFILES: prod
       JANUS_DATABASE_URL: jdbc:postgresql://postgres:5432/janus
       JANUS_DATABASE_USERNAME: janus
       OPENBAO_ADDR: http://openbao:8200
       JANUS_CORS_ORIGINS: https://${JANUS_PUBLIC_HOST:?Set JANUS_PUBLIC_HOST}
       # What the OAuth callback address is built from, and what every provider is asked to
-      # register. It must be the public host: nginx routes /oauth/ to the backend.
+      # register. It must be the public host, where nginx forwards everything to Janus.
       JANUS_PUBLIC_URL: https://${JANUS_PUBLIC_HOST}
       JANUS_CONSOLE_URL: https://${JANUS_PUBLIC_HOST}
       JANUS_ADMIN_EMAIL: ${JANUS_ADMIN_EMAIL:-admin@localhost}
       JANUS_PRIVATE_DESTINATIONS_ENABLED: ${JANUS_PRIVATE_DESTINATIONS_ENABLED:-false}
     secrets: [postgres_password, openbao_token, admin_password]
+    # Still reachable only through nginx: `private` is internal and no port is published, so what
+    # the default JANUS_TRUSTED_PROXIES (loopback and private ranges) trusts is nginx and the
+    # other services of this file.
     networks: [private, egress]
     depends_on:
       postgres: {condition: service_healthy}
       openbao: {condition: service_healthy}
-    healthcheck: {test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080'"], interval: 10s, timeout: 5s, retries: 20, start_period: 30s}
+    healthcheck: {test: ["CMD", "/usr/local/bin/janus", "healthcheck"], interval: 10s, timeout: 5s, retries: 20, start_period: 30s}
     restart: unless-stopped
     read_only: true
     tmpfs: ["/tmp"]
+    cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
   postgres:
     logging: *logging
