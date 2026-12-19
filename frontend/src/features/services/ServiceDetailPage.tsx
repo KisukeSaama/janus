@@ -66,6 +66,7 @@ import { useCalls } from './calls';
 import { KeyModal, type IssuedKey } from './KeyModal';
 import { parseOrigins } from './origins';
 import { LastCall, RecentCalls } from './RecentCalls';
+import { listOf } from './records';
 
 type Dialog = 'rename' | 'pause' | 'rotate' | 'delete' | null;
 
@@ -151,7 +152,7 @@ function Loaded({ service }: { service: Application }) {
     [service.id, grants.data],
   );
   const apis = useMemo(
-    () => new Map(buildApis(providers.data ?? [], credentials.data ?? [], grants.data ?? []).map((api) => [api.id, api])),
+    () => new Map(buildApis(listOf(providers.data), listOf(credentials.data), listOf(grants.data)).map((api) => [api.id, api])),
     [providers.data, credentials.data, grants.data],
   );
 

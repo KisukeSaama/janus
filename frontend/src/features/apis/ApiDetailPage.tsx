@@ -64,6 +64,7 @@ import { gatewayUrl } from '../../lib/gateway';
 import { useAccessActions } from '../services/accessActions';
 import { useCalls } from '../services/calls';
 import { LastCall, RecentCalls } from '../services/RecentCalls';
+import { listOf } from '../services/records';
 
 import { EditApiDrawer, RedirectAddress } from './ApiForm';
 import { signInNeedsClient } from './apiDraft';
@@ -82,7 +83,7 @@ export function ApiDetailPage({ identity, id }: PageProps & { id: string }) {
   const back = { label: t('apis.title'), to: paths.apis };
 
   const api = useMemo(
-    () => buildApis(providers.data ?? [], credentials.data ?? [], grants.data ?? []).find((candidate) => candidate.id === id),
+    () => buildApis(listOf(providers.data), listOf(credentials.data), listOf(grants.data)).find((candidate) => candidate.id === id),
     [providers.data, credentials.data, grants.data, id],
   );
 

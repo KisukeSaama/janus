@@ -24,6 +24,7 @@ import { useI18n } from '../../i18n';
 import { API_STATE_TONE, apiStateLabel, buildApis, needsSecret, type Api, type ApiState } from '../../lib/domain';
 import { useErrorMessage } from '../../lib/errors';
 import { gatewayPath } from '../../lib/gateway';
+import { listOf } from '../services/records';
 
 import { NewApiDrawer } from './ApiForm';
 import { SecretModal } from './SecretModal';
@@ -50,7 +51,7 @@ export function ApisPage({ identity }: PageProps) {
   const [creating, setCreating] = useState(false);
   const [secretFor, setSecretFor] = useState<string | null>(null);
 
-  const all = useMemo(() => buildApis(providers.data ?? [], credentials.data ?? [], grants.data ?? []), [providers.data, credentials.data, grants.data]);
+  const all = useMemo(() => buildApis(listOf(providers.data), listOf(credentials.data), listOf(grants.data)), [providers.data, credentials.data, grants.data]);
   const needle = query.trim().toLowerCase();
   const matching = all.filter(
     (api) => (!state || api.state === state) && (!needle || [api.provider.name, api.provider.slug, api.provider.baseUrl].some((value) => value.toLowerCase().includes(needle))),
