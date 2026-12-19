@@ -301,3 +301,26 @@ async fn of_two_approved_enrolments_only_the_first_collected_gets_a_key() {
     assert_eq!(error(&poll(&w, app, &second).await), "invalid_grant");
     w.done().await;
 }
+
+#[tokio::test]
+async fn a_key_is_still_handed_over_when_its_journal_line_cannot_be_written() {
+    let Some(w) = world(VARS).await else { return };
+    let ana = w.console_account(AccountRole::User).await;
+    let app = w.application_of(ana.id, "orders").await;
+    let (device_code, user_code) = asked(&w, app).await;
+    let approved = w.console(&ana, Method::POST, &format!("/api/admin/enrollments/{user_code}/approve"), None).await;
+    assert_eq!(approved.status, StatusCode::NO_CONTENT, "{}", approved.text);
+
+    // The journal is unreachable once the delivery has committed: the service must still get the key
+    // it will never be offered again.
+    sqlx::query("ALTER TABLE audit_events RENAME TO audit_events_away").execute(&w.db.pool).await.unwrap();
+    wait_interval(&w, &device_code).await;
+    let delivered = poll(&w, app, &device_code).await;
+    sqlx::query("ALTER TABLE audit_events_away RENAME TO audit_events").execute(&w.db.pool).await.unwrap();
+    assert_eq!(delivered.status, StatusCode::OK, "{}", delivered.text);
+    let key = delivered.body["client_secret"].as_str().unwrap().to_string();
+    assert!(delivered.body["access_token"].as_str().unwrap().starts_with("jnt_"));
+    let signed_in = w.form("/oauth/token", &format!("grant_type=client_credentials&client_id={app}&client_secret={key}")).await;
+    assert_eq!(signed_in.status, StatusCode::OK, "{}", signed_in.text);
+    w.done().await;
+}

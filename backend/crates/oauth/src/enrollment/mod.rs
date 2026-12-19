@@ -36,7 +36,7 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use crate::support::{Failure, OAuthError, digest, random_value, trim_slash};
-use crate::token::service::{TokenResponse, grant, parse_client_id};
+use crate::token::service::{TokenResponse, parse_client_id, prepare_grant};
 
 /// The grant type a device polls the token endpoint with.
 pub const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
@@ -543,18 +543,14 @@ async fn deliver(
     .bind(enrollment.application_id)
     .fetch_one(&mut *tx)
     .await?;
+    // Everything that can still fail happens before the commit: once the enrolment is recorded as
+    // delivered, the device is never answered again, so a key that did not reach it is lost for
+    // good and the service is stuck until a person re-keys it.
+    let prepared = prepare_grant(state, &mut tx, enrollment.application_id, Uuid::new_v4()).await?;
     tx.commit().await?;
-    // The previous key, its verified cache entry and every token it was exchanged for go now.
+    // The previous key, its verified cache entry and every token it was exchanged for go now,
+    // before the new access token exists, so the new one is not taken with them.
     janus_registry::applications::forget(state, enrollment.application_id);
-
-    let detail = format!("Key delivered to {address}");
-    journal(state, AuditAction::EnrollmentDelivered, AuditOutcome::Success, (enrollment.application_id, enrollment.owner_id), TOKEN_PATH, 200, detail.clone())
-        .await?;
-    let alert = Alert::new(AlertKind::EnrollmentDelivered, enrollment.owner_id)
-        .application(enrollment.application_id, &enrollment.application_name)
-        .detail(detail);
-    alerts::raise_or_log(&state.db, &alert).await;
-
     let principal = GatewayPrincipal {
         application_id: enrollment.application_id,
         application_name: principal.name,
@@ -562,8 +558,32 @@ async fn deliver(
         owner_username: principal.owner_username,
         allowed_origins: principal.allowed_origins.into_iter().collect(),
     };
-    let mut conn = state.db.acquire().await?;
-    let token = grant(state, &mut conn, principal, Uuid::new_v4()).await?;
+    let token = prepared.issue(state, principal).await;
+
+    // Beside a delivery that has happened: logged when it cannot be written, never in its way.
+    let detail = format!("Key delivered to {address}");
+    let journalled = journal(
+        state,
+        AuditAction::EnrollmentDelivered,
+        AuditOutcome::Success,
+        (enrollment.application_id, enrollment.owner_id),
+        TOKEN_PATH,
+        200,
+        detail.clone(),
+    )
+    .await;
+    if let Err(err) = journalled {
+        tracing::error!(
+            correlation_id = %janus_core::context::correlation_id(),
+            "Could not journal the key delivered to application {}: {err}",
+            enrollment.application_id
+        );
+    }
+    let alert = Alert::new(AlertKind::EnrollmentDelivered, enrollment.owner_id)
+        .application(enrollment.application_id, &enrollment.application_name)
+        .detail(detail);
+    alerts::raise_or_log(&state.db, &alert).await;
+
     Ok(DeviceTokenResponse { token, client_id: enrollment.application_id.to_string(), client_secret: key })
 }
 
