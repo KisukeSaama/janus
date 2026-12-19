@@ -29,7 +29,7 @@ export const apis = {
     name: 'Name',
     baseUrl: 'Base URL',
     slug: 'Gateway address',
-    slugHelp: 'Services call it at {path}.',
+    slugHelp: 'Services call it at {path}',
     authType: 'Authentication',
     headerName: 'Header name',
     keyHeader: 'Header for the key',

@@ -25,6 +25,8 @@ describe('APIs list', () => {
     expect(stripe.getByText(/^expires /)).toBeInTheDocument();
     expect(stripe.getByRole('cell', { name: '1' })).toBeInTheDocument();
     expect(stripe.queryByRole('button', { name: /Add secret/ })).not.toBeInTheDocument();
+    // A row with no action of its own shows nothing there, not the dash of a missing value.
+    expect(stripe.queryByRole('img', { name: 'None' })).not.toBeInTheDocument();
 
     const github = within(row('GitHub'));
     expect(github.getByText('Secret missing')).toBeInTheDocument();

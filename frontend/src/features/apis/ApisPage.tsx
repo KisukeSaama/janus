@@ -84,11 +84,14 @@ export function ApisPage({ identity }: PageProps) {
       header: '',
       label: t('apis.list.actions'),
       actions: true,
+      // An empty fragment rather than nothing: a row with no action of its own is not a missing value.
       cell: (api) =>
-        wantsSecret(api) && (
+        wantsSecret(api) ? (
           <Button onClick={() => setSecretFor(api.id)} aria-label={t('apis.list.addSecretFor', { name: api.provider.name })}>
             {t('apis.secret.add')}
           </Button>
+        ) : (
+          <></>
         ),
     },
   ];

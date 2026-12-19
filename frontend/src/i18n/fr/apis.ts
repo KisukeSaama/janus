@@ -31,7 +31,7 @@ export const apis: Messages<typeof en> = {
     name: 'Nom',
     baseUrl: 'URL de base',
     slug: 'Adresse sur la passerelle',
-    slugHelp: 'Les services l’appellent sur {path}.',
+    slugHelp: 'Les services l’appellent sur {path}',
     authType: 'Authentification',
     headerName: 'Nom de l’en-tête',
     keyHeader: 'En-tête de la clé',

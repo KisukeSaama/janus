@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from 'react';
+import { useId, useState, type FormEvent, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 
 import {
@@ -36,7 +36,7 @@ const number = (value: string) => (value === '' ? 0 : Number(value));
  * Everything a destination is, in one form: the four things every API has, the fields its way of
  * authenticating needs and no others, and the rest behind "Advanced".
  */
-function ApiFields({ draft, set, editing }: { draft: ApiDraft; set: SetDraft; editing: boolean }) {
+function ApiFields({ draft, set, editing, children }: { draft: ApiDraft; set: SetDraft; editing: boolean; /** Shown before "Advanced": the secret of a new API. */ children?: ReactNode }) {
   const { t, tEnum } = useI18n();
   const capabilities = useProviderCapabilities();
   const { authType } = draft;
@@ -62,7 +62,7 @@ function ApiFields({ draft, set, editing }: { draft: ApiDraft; set: SetDraft; ed
           placeholder="https://api.stripe.com"
         />
       </Field>
-      <Field label={t('apis.field.slug')} help={t('apis.field.slugHelp', { path: gatewayPath(draft.slug || '…') })}>
+      <Field label={t('apis.field.slug')} help={t('apis.field.slugHelp', { path: gatewayPath(draft.slug || '<name>') })}>
         <Input code value={draft.slug} onChange={(e) => set({ slug: e.target.value })} autoComplete="off" maxLength={60} placeholder="stripe" />
       </Field>
       <Field label={t('apis.field.authType')}>
@@ -105,6 +105,7 @@ function ApiFields({ draft, set, editing }: { draft: ApiDraft; set: SetDraft; ed
         </>
       )}
       {signs && <SigningFields value={draft.signing} onChange={(signing) => set({ signing })} />}
+      {children}
 
       <Disclosure summary={t('apis.advanced.title')} defaultOpen={advancedInUse}>
         <div className="flex flex-col gap-4">
@@ -402,26 +403,27 @@ function NewApi({ onClose, onCreated }: { onClose: () => void; onCreated: (api: 
       }
     >
       <form id={formId} noValidate onSubmit={(event) => void submit(event)} className="flex flex-col gap-4">
-        <ApiFields draft={effective} set={set} editing={false} />
-        {!open && (
-          <>
-            <SecretField
-              label={t(secretLabel(effective.authType))}
-              optional
-              help={t('apis.new.secretHelp')}
-              placeholder={secretPlaceholder(effective.authType)}
-              {...secret.field}
-            />
-            {secret.filled && (
-              <Field label={t('apis.secret.expires')} optional help={t('apis.secret.expiresHelp', { days: NOTICE_DAYS })}>
-                <Input type="date" value={expiresAt} onChange={(e) => setExpiresAt(e.target.value)} />
-              </Field>
-            )}
-            {needsClient && secret.filled && (
-              <SecretField label={t('apis.secret.signInClient')} optional placeholder="client_id:client_secret" {...signInClient.field} />
-            )}
-          </>
-        )}
+        <ApiFields draft={effective} set={set} editing={false}>
+          {!open && (
+            <>
+              <SecretField
+                label={t(secretLabel(effective.authType))}
+                optional
+                help={t('apis.new.secretHelp')}
+                placeholder={secretPlaceholder(effective.authType)}
+                {...secret.field}
+              />
+              {secret.filled && (
+                <Field label={t('apis.secret.expires')} optional help={t('apis.secret.expiresHelp', { days: NOTICE_DAYS })}>
+                  <Input type="date" value={expiresAt} onChange={(e) => setExpiresAt(e.target.value)} />
+                </Field>
+              )}
+              {needsClient && secret.filled && (
+                <SecretField label={t('apis.secret.signInClient')} optional placeholder="client_id:client_secret" {...signInClient.field} />
+              )}
+            </>
+          )}
+        </ApiFields>
         {error && <Note tone="danger">{error}</Note>}
       </form>
     </Drawer>

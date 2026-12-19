@@ -151,8 +151,10 @@ function Loaded({ api, administrator }: { api: Api; administrator: boolean }) {
   );
   const serviceById = useMemo(() => new Map((services.data ?? []).map((service) => [service.id, service])), [services.data]);
 
-  // One primary action on the screen: the secret while it is missing, giving access once it is there.
-  const secretIsNext = needsSecret(provider) && !holdsSecret(api) && credential?.status !== 'awaiting_connection';
+  // One primary action on the screen, the next thing to do: add the secret while it is missing, sign
+  // in while that is what is owed, give access once the API is usable.
+  const next: 'secret' | 'signIn' | 'allow' =
+    needsSecret(provider) && !holdsSecret(api) && credential?.status !== 'awaiting_connection' ? 'secret' : api.state === 'waitingSignIn' ? 'signIn' : 'allow';
 
   async function run(action: () => Promise<unknown>, done: string) {
     setDialogError('');
@@ -225,7 +227,7 @@ function Loaded({ api, administrator }: { api: Api; administrator: boolean }) {
       />
 
       <Section>
-        <SecretCard api={api} primary={secretIsNext} onEdit={() => setSecretOpen(true)} onSignOut={() => open('signOut')} />
+        <SecretCard api={api} primary={next} onEdit={() => setSecretOpen(true)} onSignOut={() => open('signOut')} />
         <DestinationCard provider={provider} administrator={administrator} onEdit={() => setEditing(true)} />
 
         <Card
@@ -233,7 +235,7 @@ function Loaded({ api, administrator }: { api: Api; administrator: boolean }) {
           count={grants.isSuccess ? accesses.length : undefined}
           flush
           actions={
-            <Button variant={secretIsNext ? 'secondary' : 'primary'} icon={Plus} onClick={access.add}>
+            <Button variant={next === 'allow' ? 'primary' : 'secondary'} icon={Plus} onClick={access.add}>
               {t('apis.services.allow')}
             </Button>
           }
@@ -334,7 +336,7 @@ function Loaded({ api, administrator }: { api: Api; administrator: boolean }) {
 }
 
 /** The secret: whether it is there, until when, and the one place it is added or replaced. */
-function SecretCard({ api, primary, onEdit, onSignOut }: { api: Api; primary: boolean; onEdit: () => void; onSignOut: () => void }) {
+function SecretCard({ api, primary, onEdit, onSignOut }: { api: Api; primary: 'secret' | 'signIn' | 'allow'; onEdit: () => void; onSignOut: () => void }) {
   const { t, tEnum, formatDate, formatRelative } = useI18n();
   const toast = useToast();
   const describe = useErrorMessage();
@@ -418,7 +420,7 @@ function SecretCard({ api, primary, onEdit, onSignOut }: { api: Api; primary: bo
             </Button>
           )}
           {stores && (
-            <Button variant={primary ? 'primary' : 'secondary'} onClick={onEdit}>
+            <Button variant={primary === 'secret' ? 'primary' : 'secondary'} onClick={onEdit}>
               {held ? t('common.action.replace') : t('apis.secret.add')}
             </Button>
           )}
@@ -444,7 +446,7 @@ function SecretCard({ api, primary, onEdit, onSignOut }: { api: Api; primary: bo
                   {t('apis.signIn.signOut')}
                 </Button>
               ) : (
-                <Button onClick={() => void signIn()} loading={leaving} disabled={signInBlocked}>
+                <Button variant={primary === 'signIn' && !signInBlocked ? 'primary' : 'secondary'} onClick={() => void signIn()} loading={leaving} disabled={signInBlocked}>
                   {t('apis.signIn.action', { name: provider.name })}
                 </Button>
               )}
@@ -531,20 +533,11 @@ function DestinationCard({ provider, administrator, onEdit }: { provider: Provid
   advanced.push(
     {
       term: t('apis.destination.cache'),
-      value: (
-        <span className="flex flex-wrap items-center gap-3">
-          {!provider.cacheEnabled
-            ? t('apis.destination.cacheOff')
-            : provider.cacheTtlSeconds > 0
-              ? t('apis.destination.cacheFor', { duration: formatDuration(provider.cacheTtlSeconds * 1000) })
-              : t('apis.destination.cacheUpstream')}
-          {administrator && provider.cacheEnabled && (
-            <Button variant="ghost" onClick={() => void clearCache()} loading={purge.isPending}>
-              {t('apis.destination.clearCache')}
-            </Button>
-          )}
-        </span>
-      ),
+      value: !provider.cacheEnabled
+        ? t('apis.destination.cacheOff')
+        : provider.cacheTtlSeconds > 0
+          ? t('apis.destination.cacheFor', { duration: formatDuration(provider.cacheTtlSeconds * 1000) })
+          : t('apis.destination.cacheUpstream'),
     },
     {
       term: t('apis.destination.json'),
@@ -599,7 +592,14 @@ function DestinationCard({ provider, administrator, onEdit }: { provider: Provid
       <div className="flex flex-col gap-4">
         <DefinitionList items={facts} />
         <Disclosure summary={t('apis.advanced.title')}>
-          <DefinitionList items={advanced} />
+          <div className="flex flex-col items-start gap-4">
+            <DefinitionList items={advanced} />
+            {administrator && provider.cacheEnabled && (
+              <Button onClick={() => void clearCache()} loading={purge.isPending}>
+                {t('apis.destination.clearCache')}
+              </Button>
+            )}
+          </div>
         </Disclosure>
       </div>
     </Card>

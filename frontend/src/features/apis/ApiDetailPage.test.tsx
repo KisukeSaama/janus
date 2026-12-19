@@ -173,6 +173,9 @@ describe('API page', () => {
     expect(screen.getAllByText('Waiting for sign-in').length).toBeGreaterThan(0);
     const secret = card('Secret');
     expect(await secret.findByText('https://janus.example.com/oauth/callback')).toBeInTheDocument();
+    // Signing in is what is owed, so it is the screen's one primary action.
+    expect(secret.getByRole('button', { name: 'Sign in at Stripe' })).toHaveClass('btn-primary');
+    expect(document.querySelectorAll('.btn-primary')).toHaveLength(1);
     await userEvent.click(secret.getByRole('button', { name: 'Sign in at Stripe' }));
     await waitFor(() => expect(leaveFor).toHaveBeenCalledWith('https://accounts.example.com/authorize?state=abc'));
     expect(server.sent).toEqual([{ method: 'POST', path: '/credentials/c-stripe/authorization', body: {} }]);
