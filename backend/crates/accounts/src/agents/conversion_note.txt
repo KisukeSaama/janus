@@ -1,0 +1,5 @@
+
+APIs marked **JSON** reach you as JSON whatever their own documentation shows: Janus converts XML,
+form-encoded and NDJSON responses on the way back. Parse JSON, add no XML parser and no new
+dependency for it. `X-Janus-Transform` names the conversion that ran, or says why none did — and
+sending `Accept: application/xml` returns the untouched original if you ever need it.
