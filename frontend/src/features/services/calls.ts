@@ -21,10 +21,9 @@ const WINDOW = 200;
 export function useCalls() {
   const audit = useAudit(0, WINDOW);
   return useMemo(() => {
-    const calls = ((audit.data?.content ?? []) as Call[])
-      .filter((event) => event.action === 'GATEWAY_REQUEST')
-      .sort((a, b) => b.occurredAt.localeCompare(a.occurredAt));
-    const complete = audit.data ? audit.data.totalElements <= audit.data.content.length : false;
+    const events = (audit.data?.content ?? []) as Call[];
+    const calls = events.filter((event) => event.action === 'GATEWAY_REQUEST').sort((a, b) => b.occurredAt.localeCompare(a.occurredAt));
+    const complete = audit.data ? (audit.data.totalElements ?? 0) <= events.length : false;
     const byService = new Map<string, string>();
     const byApi = new Map<string, string>();
     const byPair = new Map<string, string>();
