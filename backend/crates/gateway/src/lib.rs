@@ -11,6 +11,7 @@ pub mod model;
 pub mod path;
 pub mod redact;
 pub mod signing;
+pub mod transform;
 pub mod util;
 
 use axum::Router;
