@@ -133,7 +133,7 @@ export function Console({ identity }: { identity: Identity }) {
             )}
 
             <div className="ml-auto flex items-center gap-2">
-              <NotificationsMenu onNavigate={() => go('credentials')} />
+              <NotificationsMenu onNavigate={go} />
               <button
                 className="btn btn-secondary max-md:aspect-square max-md:px-0"
                 onClick={() => void client.invalidateQueries()}

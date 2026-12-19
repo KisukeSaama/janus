@@ -49,6 +49,14 @@ import { isKeyStale } from '../../lib/attention';
 import { useErrorMessage } from '../../lib/errors';
 
 /**
+ * A service registered by an assistant that has not yet run the device grant. It has a key hash on
+ * record, but nobody was ever shown that key, so what it is waiting for is its first boot.
+ */
+function awaitingFirstKey(application: Application): boolean {
+  return application.createdVia === 'mcp' && !application.enrolledAt;
+}
+
+/**
  * The machine identities allowed to approach the gateway, and the age of the key each one holds.
  *
  * Every one of them exists to be pasted into somebody's configuration, so the two values a caller
@@ -266,7 +274,21 @@ export function ApplicationsPage() {
       primary: true,
       grow: true,
       // Falls back to the identifier, set as machine data, when nobody wrote a description.
-      cell: (r) => <RecordCell name={r.name} note={r.description || r.id} mono={!r.description} />,
+      cell: (r) => (
+        <RecordCell
+          name={
+            <>
+              {r.name}
+              {/* Registered by an assistant: worth knowing when reading who may call what. */}
+              {r.createdVia === 'mcp' && (
+                <span className="stamp ml-2 align-[0.0625rem] text-text-3">{t('applications.viaMcp')}</span>
+              )}
+            </>
+          }
+          note={r.description || r.id}
+          mono={!r.description}
+        />
+      ),
     },
     {
       key: 'apis',
@@ -299,16 +321,29 @@ export function ApplicationsPage() {
       key: 'apiKey',
       label: t('keys.label'),
       nowrap: true,
-      cell: (r) => (
-        <span className="inline-flex items-center gap-2">
-          <span className={isKeyStale(r, keyRotationDays) ? 'text-warn' : undefined} title={formatDate(r.apiKeyRotatedAt)}>
-            {formatAge(r.apiKeyRotatedAt)}
+      cell: (r) =>
+        awaitingFirstKey(r) ? (
+          // Nobody was shown a key for it and it has not fetched one: its age would describe a value
+          // that is in nobody's hands.
+          <span className="inline-flex items-center gap-2 whitespace-nowrap text-xs text-text-2">
+            <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 bg-warn" />
+            {t('applications.awaitingFirstKey')}
           </span>
-          {isKeyStale(r, keyRotationDays) && (
-            <span className="stamp rounded-[3px] border border-warn/55 px-1.5 py-1 text-warn">{t('keys.stale')}</span>
-          )}
-        </span>
-      ),
+        ) : (
+          <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className={isKeyStale(r, keyRotationDays) ? 'text-warn' : undefined} title={formatDate(r.apiKeyRotatedAt)}>
+              {formatAge(r.apiKeyRotatedAt)}
+            </span>
+            {isKeyStale(r, keyRotationDays) && (
+              <span className="stamp rounded-[3px] border border-warn/55 px-1.5 py-1 text-warn">{t('keys.stale')}</span>
+            )}
+            {r.enrolledAt && (
+              <span className="text-2xs text-text-3" title={formatDate(r.enrolledAt)}>
+                {t('applications.enrolled', { age: formatAge(r.enrolledAt) })}
+              </span>
+            )}
+          </span>
+        ),
     },
   ];
 

@@ -60,6 +60,13 @@ export type Application = {
   allowedOrigins: string[];
   /** When the key currently in the application's hands was issued. Moves on every rotation. */
   apiKeyRotatedAt: string;
+  /**
+   * When the service last fetched its own key through the device grant. Null until it has: a service
+   * registered by an assistant holds no usable key before then, since nobody was ever shown one.
+   */
+  enrolledAt?: string | null;
+  /** Where it was registered: in this console, which showed its key once, or by an assistant over MCP. */
+  createdVia?: 'console' | 'mcp';
   createdAt: string;
   updatedAt?: string;
 };
@@ -158,10 +165,27 @@ export type Credential = {
   authorizedSubject?: string;
   /** When the upstream key stops working. Absent when no date was recorded for it. */
   expiresAt?: string;
+  /**
+   * Whether the gateway can use it. Anything but `ready` is a credential an assistant asked for and
+   * nobody has provided yet: a secret to type, or an account to connect, on the console's provide
+   * page. Absent from a server that predates requests, which only ever held ready ones.
+   */
+  status?: CredentialStatus;
+  /** When an assistant asked for it. Null on a credential nobody requested. */
+  requestedAt?: string | null;
+  /** When the request lapses. Null on one not requested, and once the request has been answered. */
+  requestExpiresAt?: string | null;
+  /**
+   * The name the assistant that asked calls itself. A claim, not an identity; omitted on anything an
+   * assistant did not request.
+   */
+  requestedBy?: string;
   createdAt: string;
   updatedAt?: string;
 } & SignatureFields &
   ConnectionFields;
+
+export type CredentialStatus = 'ready' | 'awaiting_secret' | 'awaiting_connection' | 'expired';
 
 export type Grant = {
   id: string;
@@ -254,28 +278,72 @@ export type Traffic = {
 export type ExpiryStage = 'NOTICE' | 'WARNING' | 'EXPIRED';
 
 /**
- * One announcement raised by the daily expiry sweep. It carries the stage and the deadline rather
- * than a countdown, so a console left open overnight cannot keep claiming seven days when there are
- * six: the days are worked out where they are drawn.
+ * One announcement. Most are raised by the daily expiry sweep, and carry the stage and the deadline
+ * rather than a countdown, so a console left open overnight cannot keep claiming seven days when
+ * there are six: the days are worked out where they are drawn.
+ *
+ * The others are alerts the onboarding flow raises about the owner's own records — a service asking
+ * for a key again, a key delivered, a request for a secret that lapsed. They have no stage and no
+ * deadline; they name the service or the credential concerned, and at most a non-secret detail such
+ * as the address a key was delivered to.
  */
 export type Notification = {
   id: string;
-  stage: ExpiryStage;
-  /** INFO, WARN, CRITICAL — the backend's own reading of the stage. */
-  severity: string;
-  credentialId: string;
-  credentialName: string;
-  providerName: string;
-  expiresAt: string;
+  /** Absent from a server that only ever raised expiries, which reads as one. */
+  kind?: NotificationKind | (string & {});
+  stage?: ExpiryStage;
+  /** The backend's own reading of the stage or the alert; set on every item. */
+  severity: NotificationSeverity | (string & {});
+  credentialId?: string;
+  credentialName?: string;
+  providerName?: string;
+  applicationId?: string;
+  applicationName?: string;
+  detail?: string;
+  expiresAt?: string;
   createdAt: string;
   readAt?: string;
 };
+
+export type NotificationSeverity = 'INFO' | 'WARN' | 'CRITICAL';
+
+export type NotificationKind =
+  | 'CREDENTIAL_EXPIRY'
+  | 'ENROLLMENT_REQUESTED_AGAIN'
+  | 'ENROLLMENT_REPLAYED'
+  | 'ENROLLMENT_DELIVERED'
+  | 'ENROLLMENT_CONTESTED'
+  | 'CREDENTIAL_REQUEST_EXPIRED'
+  | 'MCP_GRANT_CEILING';
 
 /** The feed carries its own unread count, so a badge costs no second request. */
 export type NotificationFeed = { items: Notification[]; unread: number };
 
 /** The one response that ever contains an API key, on registration and on rotation. */
 export type IssuedApplication = { application: Application; apiKey: string };
+
+/**
+ * A service asking for its key at first boot (RFC 8628's device grant), as the person who approves
+ * it reads it. Nothing here is a secret: the user code is what the service printed in its own log,
+ * and the device code that would redeem the key never leaves the server.
+ */
+export type Enrollment = {
+  id: string;
+  applicationId: string;
+  applicationName: string;
+  status: EnrollmentStatus;
+  requestedAt: string;
+  expiresAt: string;
+  /** Where the request came from and what it called itself: evidence, not identity. */
+  requesterAddress: string | null;
+  requesterAgent: string | null;
+  /** Other requests waiting for the same service. Anything above zero is a race, and approval is refused. */
+  otherPending: number;
+  /** Whether this service already received a key once, which makes this a re-key rather than a first boot. */
+  alreadyEnrolled: boolean;
+};
+
+export type EnrollmentStatus = 'pending' | 'approved' | 'denied' | 'delivered' | 'expired';
 
 /* ── What the console sends ────────────────────────────────────────────── */
 
@@ -441,7 +509,18 @@ export type McpAuthorization = {
   /** Whether the code goes back to a program on this machine rather than to a site somewhere else. */
   loopback: boolean;
   expiresAt: string;
+  /**
+   * What may be granted beyond the ordinary delegation, each one off unless the person ticks it.
+   * Absent from a server that offers none, which reads the same as an empty list.
+   */
+  capabilities?: { name: McpCapability }[];
 };
+
+/**
+ * A power an assistant holds only if the person said so at consent. `enroll` lets it approve a
+ * service it registered itself receiving its key, within the limits the server enforces.
+ */
+export type McpCapability = 'enroll';
 
 /** Where the browser goes next, approved or not: the client is owed an answer either way. */
 export type McpDecision = { redirectUrl: string };
@@ -454,6 +533,13 @@ export type McpConnection = {
   /** Null until it has made a call. */
   lastUsedAt: string | null;
   expiresAt: string;
+  /** What the person ticked at consent beyond the delegation itself, in the consent screen's shape. */
+  capabilities?: { name: McpCapability }[];
+  /**
+   * Whether its client said it can open a link for the person (MCP's URL elicitation), so a request
+   * for a secret opens the provide page by itself instead of being passed on as text in the chat.
+   */
+  urlElicitation?: boolean;
 };
 
 export type McpServer = { url: string };

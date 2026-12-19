@@ -26,14 +26,16 @@ import {
   Pager,
   PingState,
   RecordCell,
+  RequestState,
   RowMenu,
   SearchField,
+  SecretField,
   SidePanel,
   SkeletonRows,
   type Column,
   type RowAction,
 } from '../../components';
-import { useLocation } from '../../app/routes';
+import { openPath, providePath, useLocation } from '../../app/routes';
 import { useI18n } from '../../i18n';
 import { useErrorMessage } from '../../lib/errors';
 import { fromDateInput, NOTICE_DAYS, toDateInput, WARNING_DAYS } from '../../lib/expiry';
@@ -186,8 +188,13 @@ export function CredentialsPage({ identity }: { identity: Identity }) {
       key: 'activation',
       label: t('credentials.activation'),
       badge: true,
-      cell: (provider) =>
-        personal.has(provider.id) ? <EnabledState enabled={personal.get(provider.id)!.enabled} /> : t('credentials.available'),
+      cell: (provider) => {
+        const credential = personal.get(provider.id);
+        if (!credential) return t('credentials.available');
+        // Requested by an assistant and not provided yet: that, not "active", is what is true of it.
+        const status = credential.status ?? 'ready';
+        return status === 'ready' ? <EnabledState enabled={credential.enabled} /> : <RequestState status={status} />;
+      },
     },
     {
       key: 'expiry',
@@ -289,9 +296,18 @@ export function CredentialsPage({ identity }: { identity: Identity }) {
                   },
                 );
               }
+              // A request still waiting has one thing to do with it, on the page the assistant's
+              // link leads to; that is the row's verb until it is done.
+              const waiting =
+                credential?.status === 'awaiting_secret' || credential?.status === 'awaiting_connection';
               return (
                 <>
-                  {credential && provider.authType === 'NONE' ? (
+                  {credential && waiting ? (
+                    <button className="btn btn-sm btn-secondary" onClick={() => openPath(providePath(credential.id))}>
+                      {credential.status === 'awaiting_connection' ? t('credentials.connect') : t('credentials.provide')}
+                      <span className="sr-only"> {provider.name}</span>
+                    </button>
+                  ) : credential && provider.authType === 'NONE' ? (
                     <button className="btn btn-sm btn-quiet" onClick={() => toggle(provider, credential)}>
                       {credential.enabled ? t('credentials.turnOff') : t('credentials.turnOn')}
                       <span className="sr-only"> {provider.name}</span>
@@ -343,12 +359,11 @@ export function CredentialsPage({ identity }: { identity: Identity }) {
             </div>
             {panel.provider.authType !== 'NONE' && (
               <>
-                <Field
+                {/* Read from the form on submit, never held in state: see `SecretField`. */}
+                <SecretField
                   label={panel.kind === 'credential' ? t('credentials.replacementSecret') : t('credentials.fieldSecret')}
                   name="secret"
-                  type="password"
                   required={panel.kind === 'activate'}
-                  autoComplete="new-password"
                   placeholder={panel.provider.authType === 'BASIC' ? 'username:password' : panel.provider.authType === 'OAUTH2_CLIENT_CREDENTIALS' ? 'client_id:client_secret' : undefined}
                   hint={panel.kind === 'credential' ? t('credentials.replacementHint') : t('credentials.secretHint')}
                 />

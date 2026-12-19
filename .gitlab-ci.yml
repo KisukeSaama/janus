@@ -96,7 +96,7 @@ variables:
           exit 1
         fi
 
-        # Deployed instances run the production profile, whose PasswordPolicy refuses a weak
+        # Deployed instances run the production profile, whose password policy refuses a weak
         # bootstrap password. Restating the shape here is duplication, and worth it: caught at
         # startup instead, it is a container restarting behind a health check that can only say
         # "unhealthy", with the reason buried in a log the runner never reads.
@@ -194,7 +194,7 @@ variables:
       # cannot open a shell on. Print it here, or every failure costs a trip to the
       # server before anyone even knows which service refused to come up.
       # A fresh persistent vault starts knowing nothing: no KV mount, no policy, and
-      # no idea about the token the backend was handed. Reconciling on every deploy is what
+      # no idea about the token Janus was handed. Reconciling on every deploy is what
       # makes a fresh server work on the first pipeline; it is a no-op once it matches.
       bootstrap_openbao() {
         compose --profile bootstrap run --rm openbao-init
@@ -210,38 +210,72 @@ variables:
       }
 
 # ---- test -----------------------------------------------------------------
+# The Rust workspace (backend/): formatting, lint, then every test against a real PostgreSQL. Tests that need a
+# database create and drop their own inside the service, so they run in parallel; without
+# JANUS_TEST_DATABASE_URL they would skip, which is why it is set here and not left to chance.
+#
+# Formatting is checked first because it is the cheapest to fail on and needs no compilation. Its
+# settings are backend/rustfmt.toml; `backend/scripts/cargo.sh fmt --all` fixes what it reports.
+#
+# What is cached is what is expensive to fetch or compile, not target/: a debug target is several
+# gigabytes, and zipping it into the runner cache on every job costs more than it saves. The
+# registry spares crates.io a full download, and sccache (the official static build, fetched once
+# into the cache) spares recompiling dependencies that did not change.
 test_backend:
   stage: test
   tags: [devops]
-  image: maven:3.9.16-eclipse-temurin-25
+  image: rust:1.99-bookworm
+  services:
+    - name: postgres:17-alpine
+      alias: postgres
   variables:
-    MAVEN_OPTS: "-Dmaven.repo.local=$CI_PROJECT_DIR/.m2/repository"
+    POSTGRES_DB: janus
+    POSTGRES_USER: janus
+    POSTGRES_PASSWORD: janus
+    JANUS_TEST_DATABASE_URL: postgres://janus:janus@postgres:5432/janus
+    CARGO_HOME: $CI_PROJECT_DIR/.cargo
+    CARGO_TARGET_DIR: $CI_PROJECT_DIR/backend/target
+    # The host also runs GitLab and is short on RAM: the same ceiling as backend/scripts/cargo.sh.
+    CARGO_BUILD_JOBS: "4"
+    CARGO_INCREMENTAL: "0"
+    CARGO_TERM_COLOR: always
+    SCCACHE_DIR: $CI_PROJECT_DIR/.sccache
+    SCCACHE_CACHE_SIZE: 2G
+    SCCACHE_VERSION: 0.21.0
   cache:
-    key: janus-maven
+    key: janus-cargo
     paths:
-      - .m2/repository
+      - .cargo/bin/
+      - .cargo/registry/index/
+      - .cargo/registry/cache/
+      - .cargo/git/db/
+      - .sccache/
+  before_script:
+    - rustup component add clippy rustfmt
+    - command -v cargo-nextest >/dev/null || PATH="$CARGO_HOME/bin:$PATH" command -v cargo-nextest >/dev/null || cargo install --locked cargo-nextest
+    - |
+      # The image's own tools live in /usr/local/cargo/bin; CARGO_HOME moved for the cache.
+      export PATH="$CARGO_HOME/bin:$PATH"
+      name="sccache-v${SCCACHE_VERSION}-x86_64-unknown-linux-musl"
+      if [ ! -x "$CARGO_HOME/bin/sccache" ]; then
+        mkdir -p "$CARGO_HOME/bin"
+        curl -fsSL "https://github.com/mozilla/sccache/releases/download/v${SCCACHE_VERSION}/${name}.tar.gz" \
+          | tar -xz -C "$CARGO_HOME/bin" --strip-components=1 "${name}/sccache" || rm -f "$CARGO_HOME/bin/sccache"
+      fi
+      if [ -x "$CARGO_HOME/bin/sccache" ]; then export RUSTC_WRAPPER="$CARGO_HOME/bin/sccache"
+      else echo "sccache unavailable, building without it" >&2; fi
   script:
-    - mvn -B -ntp verify
-    - >-
-      awk -F, 'NR>1 {m+=$4; c+=$5} END {printf "Coverage: %.1f%%\n", 100*c/(m+c)}'
-      target/site/jacoco/jacoco.csv
-    # The resolved dependency tree, written here because this is the one job whose local
-    # repository is already warm. scan_dependencies reads it instead of pom.xml: reading a pom
-    # means resolving the Spring parent and its BOM imports over the network, and Maven Central
-    # answers a shared CI address with 429 and a half-hour block on the whole runner.
-    - >-
-      mvn -B -ntp org.cyclonedx:cyclonedx-maven-plugin:2.9.1:makeBom
-      -DoutputFormat=json -DoutputName=sbom -DincludeTestScope=false
-  coverage: '/Coverage: (\d+\.\d+)%/'
+    - cd backend
+    - cargo fmt --all -- --check
+    - cargo clippy --locked --workspace --all-targets -- -D warnings
+    # nextest writes the JUnit report GitLab shows on the pipeline.
+    - cargo nextest run --locked --workspace --profile ci
+    - '[ -z "${RUSTC_WRAPPER:-}" ] || sccache --show-stats'
   artifacts:
     when: always
     reports:
       junit:
-        - target/surefire-reports/TEST-*.xml
-        - target/failsafe-reports/TEST-*.xml
-    paths:
-      - target/site/jacoco
-      - target/sbom.json
+        - backend/target/nextest/ci/junit.xml
     expire_in: 1 week
   rules:
     - if: '$CI_COMMIT_BRANCH == "develop"'
@@ -271,15 +305,10 @@ test_frontend:
     - if: '$CI_COMMIT_TAG =~ /^v.*/'
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
 
-# Advisories against what the two dependency sets pin, before anything is built. Neither pass
-# reaches the network for anything but the vulnerability database, so this answers in a minute
-# and needs no NVD key.
-#
-# The backend side reads the SBOM test_backend wrote, not pom.xml. Trivy can only read a pom by
-# resolving the Spring parent and its BOM imports from Maven Central, which rate limits shared CI
-# addresses: one 429 blocks every request from the runner for the next half hour. The SBOM already
-# names every resolved coordinate, so there is nothing left to look up. npm lockfiles are
-# self-contained and stay a plain filesystem scan.
+# Advisories against what the two dependency sets pin, before anything is built. Both are
+# lockfiles that name every resolved package and version, so neither pass reaches the network for
+# anything but the vulnerability database: this answers in a minute, needs no NVD key and waits for
+# no other job.
 #
 # Two passes on purpose. The first reports everything at HIGH and above and never fails: a
 # pipeline that goes red on somebody else's disclosure, on a morning nobody changed anything,
@@ -291,15 +320,10 @@ scan_dependencies:
   image:
     name: aquasec/trivy:0.74.0
     entrypoint: [""]
-  needs:
-    - job: test_backend
-      artifacts: true
+  needs: []
   variables:
     TRIVY_CACHE_DIR: .trivycache
     TRIVY_NO_PROGRESS: "true"
-    # Belt and braces against the 429 above: no scanner here has a reason to call a package
-    # registry, so a pass that suddenly wants to is a bug, not a slow job.
-    TRIVY_OFFLINE_SCAN: "true"
   cache:
     key: janus-trivy
     paths:
@@ -308,11 +332,11 @@ scan_dependencies:
     # Created up front so a failure in the CRITICAL passes reports itself, instead of being
     # buried under an artifact collector complaining it has no files to upload.
     - touch critical-backend.txt critical-frontend.txt
-    - trivy sbom --scanners vuln --severity HIGH,CRITICAL --exit-code 0 target/sbom.json
+    - trivy fs --scanners vuln --severity HIGH,CRITICAL --exit-code 0 backend/Cargo.lock
     - trivy fs --scanners vuln --severity HIGH,CRITICAL --exit-code 0 frontend/package-lock.json
     - >-
-      trivy sbom --scanners vuln --severity CRITICAL --exit-code 1
-      --format table --output critical-backend.txt target/sbom.json
+      trivy fs --scanners vuln --severity CRITICAL --exit-code 1
+      --format table --output critical-backend.txt backend/Cargo.lock
     - >-
       trivy fs --scanners vuln --severity CRITICAL --exit-code 1
       --format table --output critical-frontend.txt frontend/package-lock.json
@@ -337,10 +361,12 @@ build:
     - job: test_frontend
       artifacts: false
   script:
-    - docker build --pull -t "${CI_REGISTRY_IMAGE}/backend:${IMAGE_TAG}" -f Dockerfile .
-    - docker build --pull -t "${CI_REGISTRY_IMAGE}/web:${IMAGE_TAG}" -f frontend/Dockerfile frontend
+    # One image: the binary serves the API, the gateway and the embedded console. Its Rust step
+    # keeps target/ in a BuildKit cache mount on the host daemon, so a pipeline recompiles only
+    # what changed (see backend/Dockerfile).
+    - docker build --pull -t "${CI_REGISTRY_IMAGE}/janus:${IMAGE_TAG}" -f backend/Dockerfile .
     # Scanned before it is pushed, so a base image with a critical advisory never becomes a tag
-    # anybody can deploy. The bill of materials is written for both, which is what makes the next
+    # anybody can deploy. The bill of materials is written too, which is what makes the next
     # disclosure answerable without rebuilding anything: it says what was actually shipped.
     - |
       # Nothing is bind-mounted out of these: this job runs in a container of its own, and its
@@ -356,15 +382,12 @@ build:
         trivy image --quiet --no-progress --format cyclonedx "$1" > "sbom-$2.json"
         trivy image --no-progress --scanners vuln --severity CRITICAL --exit-code 1 "$1"
       }
-    - scan "${CI_REGISTRY_IMAGE}/backend:${IMAGE_TAG}" backend
-    - scan "${CI_REGISTRY_IMAGE}/web:${IMAGE_TAG}" web
-    - docker push "${CI_REGISTRY_IMAGE}/backend:${IMAGE_TAG}"
-    - docker push "${CI_REGISTRY_IMAGE}/web:${IMAGE_TAG}"
+    - scan "${CI_REGISTRY_IMAGE}/janus:${IMAGE_TAG}" janus
+    - docker push "${CI_REGISTRY_IMAGE}/janus:${IMAGE_TAG}"
   artifacts:
     when: always
     paths:
-      - sbom-backend.json
-      - sbom-web.json
+      - sbom-janus.json
     expire_in: 1 month
   rules:
     - if: '$CI_COMMIT_BRANCH == "develop"'

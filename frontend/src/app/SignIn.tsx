@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 
 import { useSignIn } from '../api';
-import { Field, Wordmark } from '../components';
+import { Field, SecretField, Wordmark } from '../components';
 import { useI18n } from '../i18n';
 import { useErrorMessage } from '../lib/errors';
 
@@ -21,13 +21,17 @@ export function SignIn() {
 
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const form = new FormData(e.currentTarget);
+    const element = e.currentTarget;
+    const form = new FormData(element);
     setError('');
     try {
       await signIn.mutateAsync({
         username: String(form.get('username') ?? ''),
         password: String(form.get('password') ?? ''),
       });
+      // The console replaces this page, but not necessarily before something else reads it.
+      const password = element.elements.namedItem('password');
+      if (password instanceof HTMLInputElement) password.value = '';
     } catch (x) {
       // A refused password and an unknown username are the same answer, deliberately.
       setError(describe(x) === t('errors.throttled') ? describe(x) : t('signIn.rejected'));
@@ -51,10 +55,11 @@ export function SignIn() {
 
           <form onSubmit={submit} className="mt-6 space-y-4">
             <Field label={t('signIn.username')} name="username" autoComplete="username" required autoFocus />
-            <Field
+            {/* Uncontrolled, so the password is never in the markup; a manager may still fill it. */}
+            <SecretField
               label={t('signIn.password')}
               name="password"
-              type="password"
+              kind="password"
               autoComplete="current-password"
               required
             />

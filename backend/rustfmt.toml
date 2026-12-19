@@ -1,0 +1,6 @@
+# The width the workspace was written at, before rustfmt was enforced: nearly every line of code
+# fits in 120 columns, and short bodies stay on one line (`use_small_heuristics = "Max"`), which is
+# what kept the handlers readable at a glance. The default (100, with its smaller heuristics) would
+# have rewritten most of the workspace for no reader's benefit. Comments are wrapped at 100 by hand.
+max_width = 120
+use_small_heuristics = "Max"

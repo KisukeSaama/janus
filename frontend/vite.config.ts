@@ -8,7 +8,7 @@ import tailwindcss from '@tailwindcss/vite';
 // way a client service would, from the same origin, with no CORS exception to grant in development;
 // `/oauth` is proxied so the exchange the guide documents can be tried from the same address.
 export default defineConfig(({ mode }) => {
-  const target = mode === 'docker' ? 'http://backend:8080' : 'http://localhost:8080';
+  const target = mode === 'docker' ? 'http://janus:8080' : 'http://localhost:8080';
   return {
     plugins: [react(), tailwindcss()],
     server: {

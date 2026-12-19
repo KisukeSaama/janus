@@ -3,8 +3,18 @@
 .env
 .env.*
 .secrets
+.claude/
 deploy/certs
+# Build output and dependencies: backend/target, node_modules, the console build (rebuilt inside
+# the image) and test coverage.
+backend/target
 **/target
 **/node_modules
 frontend/dist
+frontend/coverage
 *.log
+# CI caches
+.cargo
+.sccache
+.trivycache
+frontend/.npm

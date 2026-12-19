@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 
-import { api, del, download, post, put } from './client';
+import { api, ApiError, del, download, post, put } from './client';
 import type {
   Account,
   AccountInput,
@@ -10,11 +10,13 @@ import type {
   AuditPage,
   Credential,
   CredentialInput,
+  Enrollment,
   Grant,
   GrantInput,
   Identity,
   IssuedApplication,
   McpAuthorization,
+  McpCapability,
   McpConnection,
   McpDecision,
   McpServer,
@@ -52,6 +54,8 @@ export const keys = {
   providerCapabilities: ['provider-capabilities'] as const,
   settings: ['settings'] as const,
   credentials: ['credentials'] as const,
+  /** One credential, read by the provide page. Under the collection key, so a write to either reaches both. */
+  credential: (id: string) => ['credentials', id] as const,
   grants: ['grants'] as const,
   notifications: ['notifications'] as const,
   traffic: ['traffic'] as const,
@@ -67,6 +71,7 @@ export const keys = {
   mcpServer: ['mcp-server'] as const,
   mcpConnections: ['mcp-connections'] as const,
   mcpAuthorization: (request: string) => ['mcp-authorization', request] as const,
+  enrollment: (userCode: string) => ['enrollment', userCode] as const,
   audit: (page: number, size: number, filter: AuditFilter) =>
     ['audit', page, size, filter.outcome ?? '', filter.from ?? '', filter.to ?? ''] as const,
 };
@@ -164,6 +169,20 @@ export function useCredentials() {
   return useQuery({
     queryKey: keys.credentials,
     queryFn: () => api<Credential[]>('/credentials'),
+    staleTime: RECORD_STALE_MS,
+  });
+}
+
+/**
+ * One credential, for the page an assistant's link leads to. A 404 is the answer for a request that
+ * does not exist, was swept, or belongs to somebody else — the server does not say which — so it is
+ * not retried.
+ */
+export function useCredential(id: string) {
+  return useQuery({
+    queryKey: keys.credential(id),
+    queryFn: () => api<Credential>(`/credentials/${encodeURIComponent(id)}`),
+    retry: false,
     staleTime: RECORD_STALE_MS,
   });
 }
@@ -335,6 +354,44 @@ export function useDeleteCredential() {
   return useMutation({
     mutationFn: (id: string) => del(`/credentials/${id}`),
     onSuccess: () => invalidate(client, keys.credentials, keys.grants, keys.notifications),
+  });
+}
+
+/**
+ * The secret an assistant asked for, typed by its owner. The answer is the credential, now ready,
+ * and never the value: it went to OpenBao and this console does not keep it anywhere either.
+ */
+export function useProvideSecret() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, secret, connectionSecret }: { id: string; secret: string; connectionSecret?: string }) =>
+      post<Credential>(
+        `/credentials/${encodeURIComponent(id)}/secret`,
+        // Left out rather than sent empty: absent is "no connection client yet", which is a choice.
+        connectionSecret ? { secret, connectionSecret } : { secret },
+      ),
+    onSuccess: (credential) => {
+      client.setQueryData(keys.credential(credential.id), credential);
+      invalidate(client, keys.credentials, keys.grants, keys.notifications, keys.traffic);
+    },
+    // A conflict means the credential stopped waiting — answered elsewhere, or lapsed — so what is
+    // on screen is out of date, and the page redraws as whatever it now is.
+    onError: (error, { id }) => {
+      if (error instanceof ApiError && error.status === 409) {
+        void client.invalidateQueries({ queryKey: keys.credential(id) });
+      }
+    },
+  });
+}
+
+/**
+ * Starts an account connection: the answer is the provider's consent page, which the browser is sent
+ * to whole. Nothing is stored until the person agrees there and the provider sends them back.
+ */
+export function useStartAuthorization() {
+  return useMutation({
+    mutationFn: (id: string) =>
+      post<{ authorizationUrl: string }>(`/credentials/${encodeURIComponent(id)}/authorization`, {}),
   });
 }
 
@@ -526,12 +583,25 @@ export function useMcpAuthorization(request: string) {
 /**
  * Approving or refusing a request. Both answer with the address the browser must go to next, because
  * the client is owed an answer either way; following it is the screen's job, not the cache's.
+ *
+ * An approval states the capabilities it grants in full, an empty list included: what the person
+ * left unticked is part of the answer, not something for the server to assume.
  */
 export function useDecideMcpAuthorization() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ request, approve }: { request: string; approve: boolean }) =>
-      post<McpDecision>(`/mcp/authorizations/${encodeURIComponent(request)}/${approve ? 'approve' : 'deny'}`),
+    mutationFn: ({
+      request,
+      approve,
+      capabilities = [],
+    }: {
+      request: string;
+      approve: boolean;
+      capabilities?: McpCapability[];
+    }) =>
+      approve
+        ? post<McpDecision>(`/mcp/authorizations/${encodeURIComponent(request)}/approve`, { capabilities })
+        : post<McpDecision>(`/mcp/authorizations/${encodeURIComponent(request)}/deny`),
     onSuccess: (_, { approve }) => {
       if (approve) void client.invalidateQueries({ queryKey: keys.mcpConnections });
     },
@@ -552,5 +622,39 @@ export function useRevokeMcpConnection() {
   return useMutation({
     mutationFn: (id: string) => del(`/mcp/connections/${encodeURIComponent(id)}`),
     onSuccess: () => invalidate(client, keys.mcpConnections),
+  });
+}
+
+/* ── A service asking for its key ──────────────────────────────────────── */
+
+/**
+ * One enrollment, by the code the service printed. A 404 is the server's one answer for a code that
+ * is unknown, expired, or for somebody else's service, so it is not retried. Never cached for long:
+ * a second request for the same service can arrive while the page is open, and that is exactly
+ * what the reader must see before approving.
+ */
+export function useEnrollment(userCode: string) {
+  return useQuery({
+    queryKey: keys.enrollment(userCode),
+    queryFn: () => api<Enrollment>(`/enrollments/${encodeURIComponent(userCode)}`),
+    enabled: userCode !== '',
+    retry: false,
+    staleTime: 0,
+  });
+}
+
+/**
+ * Approving or denying an enrollment. Approval hands the service a key on its next poll, and the
+ * key replaces any it had, so the applications list is stale with it.
+ */
+export function useDecideEnrollment() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ userCode, approve }: { userCode: string; approve: boolean }) =>
+      post<void>(`/enrollments/${encodeURIComponent(userCode)}/${approve ? 'approve' : 'deny'}`),
+    onSettled: (_, __, { userCode }) => {
+      void client.invalidateQueries({ queryKey: keys.enrollment(userCode) });
+      invalidate(client, keys.applications, keys.notifications);
+    },
   });
 }

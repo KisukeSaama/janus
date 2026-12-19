@@ -1,0 +1,275 @@
+{
+  "shapes": {
+    "api": {
+      "required": ["name", "slug", "baseUrl", "authType"],
+      "properties": {
+        "name": { "type": "string", "maxLength": 120, "description": "Display name, e.g. \"Spotify\"." },
+        "slug": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,78}[a-z0-9]$", "description": "Gateway path segment: callers reach the API at /gateway/<slug>/…. Lowercase letters, digits, hyphens; unique." },
+        "baseUrl": { "type": "string", "maxLength": 500, "description": "The upstream's base address, e.g. https://api.spotify.com. HTTPS, public address unless allowPrivateDestination." },
+        "enabled": { "type": "boolean", "description": "Whether the gateway forwards to it. Defaults to true on create." },
+        "authType": { "type": "string", "enum": ["NONE", "BEARER", "API_KEY_HEADER", "API_KEY_QUERY", "BASIC", "OAUTH2_CLIENT_CREDENTIALS", "HMAC_SIGNATURE"], "description": "How the upstream expects its secret. The secret value itself is never set here: it is stored by a person in the Janus console." },
+        "headerName": { "type": ["string", "null"], "maxLength": 100, "description": "Header carrying the key, for API_KEY_HEADER (required) or HMAC_SIGNATURE (optional key header)." },
+        "queryParameter": { "type": ["string", "null"], "maxLength": 100, "description": "Query parameter carrying the key, for API_KEY_QUERY." },
+        "tokenUrl": { "type": ["string", "null"], "maxLength": 500, "description": "Token endpoint, for OAUTH2_CLIENT_CREDENTIALS." },
+        "tokenScopes": { "type": ["string", "null"], "maxLength": 500, "description": "Space-separated scopes requested at the token endpoint." },
+        "tokenClientAuth": { "type": ["string", "null"], "enum": ["BASIC", "POST", null], "description": "How Janus presents its client credentials at the token endpoint. Default BASIC." },
+        "clientIdHeader": { "type": ["string", "null"], "maxLength": 100, "description": "Header that repeats the client id beside the token, for APIs such as Twitch (Client-Id)." },
+        "signatureAlgorithm": { "type": ["string", "null"], "enum": ["HMAC_SHA256", "HMAC_SHA512", null], "description": "HMAC_SIGNATURE only." },
+        "signatureTemplate": { "type": ["string", "null"], "maxLength": 500, "description": "HMAC_SIGNATURE only: what is signed, from {method} {path} {query} {body} {timestamp} {timestamp_ms}, e.g. {timestamp}{method}{path}{body}." },
+        "signatureEncoding": { "type": ["string", "null"], "enum": ["HEX", "BASE64", null], "description": "HMAC_SIGNATURE only." },
+        "signatureHeader": { "type": ["string", "null"], "maxLength": 100, "description": "HMAC_SIGNATURE: header the signature is sent in." },
+        "signatureParameter": { "type": ["string", "null"], "maxLength": 100, "description": "HMAC_SIGNATURE: query parameter the signature is sent in, instead of a header." },
+        "timestampHeader": { "type": ["string", "null"], "maxLength": 100, "description": "HMAC_SIGNATURE: header carrying the timestamp." },
+        "timestampParameter": { "type": ["string", "null"], "maxLength": 100, "description": "HMAC_SIGNATURE: query parameter carrying the timestamp." },
+        "cacheEnabled": { "type": "boolean", "description": "Reuse responses the upstream marks reusable. Default true." },
+        "cacheTtlSeconds": { "type": "integer", "minimum": 0, "maximum": 86400, "description": "Freshness assumed when the upstream states none; 0 leaves it to the upstream." },
+        "rateLimitPerMinute": { "type": "integer", "minimum": 0, "maximum": 1000000, "description": "Outbound ceiling for this API, all callers together; 0 is none." },
+        "rateLimitBurst": { "type": "integer", "minimum": 0, "maximum": 100000, "description": "How much of the allowance may be spent at once; 0 derives a tenth." },
+        "allowPrivateDestination": { "type": "boolean", "description": "Register a LAN service (media server, NAS…). Refused unless the deployment offers it: see whoami.privateDestinations." },
+        "normalizeJson": { "type": "boolean", "description": "Convert XML, form-encoded and NDJSON responses to JSON for callers." },
+        "jsonArrayPaths": { "type": ["string", "null"], "maxLength": 1000, "description": "With normalizeJson: comma-separated element names or dotted paths that must always be arrays." },
+        "connectionAuthorizationUrl": { "type": ["string", "null"], "maxLength": 500, "description": "Account connection (a person's OAuth consent): the provider's authorisation page. Set together with connectionTokenUrl, or neither." },
+        "connectionTokenUrl": { "type": ["string", "null"], "maxLength": 500, "description": "Account connection: the provider's token endpoint." },
+        "connectionScopes": { "type": ["string", "null"], "maxLength": 500, "description": "Account connection: space-separated scopes." },
+        "connectionClientAuth": { "type": ["string", "null"], "enum": ["BASIC", "POST", null], "description": "Account connection: how the client authenticates at the token endpoint." },
+        "graphqlPath": { "type": ["string", "null"], "maxLength": 200, "description": "For a GraphQL API: the endpoint path, e.g. /graphql. Null means not a GraphQL API." },
+        "graphqlMaxDepth": { "type": "integer", "minimum": 0, "maximum": 100, "description": "Deepest document accepted; 0 is no limit." },
+        "graphqlMaxAliases": { "type": "integer", "minimum": 0, "maximum": 10000, "description": "Most aliases accepted; 0 is no limit." }
+      }
+    },
+    "app": {
+      "required": ["name"],
+      "properties": {
+        "name": { "type": "string", "maxLength": 120, "description": "Name of the calling service, unique in your registry." },
+        "description": { "type": ["string", "null"], "maxLength": 500 },
+        "enabled": { "type": "boolean", "description": "Whether it may call the gateway. Defaults to true on create." },
+        "allowedOrigins": { "type": "array", "maxItems": 10, "items": { "type": "string", "maxLength": 255 }, "description": "Browser origins allowed to present this service's tokens, e.g. https://app.example.com. Empty means any." }
+      }
+    },
+    "grant": {
+      "required": ["applicationId", "providerId", "credentialId"],
+      "properties": {
+        "applicationId": { "type": "string", "format": "uuid", "description": "The app (calling service) being given access." },
+        "providerId": { "type": "string", "format": "uuid", "description": "The API it may call." },
+        "credentialId": { "type": "string", "format": "uuid", "description": "Which stored credential for that API the gateway presents. See list_credentials; it must belong to the same API." },
+        "enabled": { "type": "boolean", "description": "Defaults to true on create." },
+        "rateLimitPerMinute": { "type": "integer", "minimum": 0, "maximum": 1000000, "description": "What this app may ask of this API per minute; 0 is no ceiling." },
+        "rateLimitBurst": { "type": "integer", "minimum": 0, "maximum": 100000 },
+        "pathPrefix": { "type": ["string", "null"], "maxLength": 512, "description": "Only paths under this prefix, e.g. /v1/albums. Null or empty is the whole API." },
+        "methods": { "type": "array", "items": { "type": "string", "enum": ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"] }, "description": "Methods admitted; empty is all. [\"GET\",\"HEAD\"] makes a read-only grant." },
+        "allowAccountIdentity": { "type": "boolean", "description": "Whether the app may speak for the connected account (X-Janus-Identity: account). Default true." },
+        "graphqlOperations": { "type": "array", "maxItems": 3, "items": { "type": "string", "enum": ["QUERY", "MUTATION", "SUBSCRIPTION"] }, "description": "GraphQL APIs: operation types admitted; empty is all." },
+        "graphqlRootFields": { "type": "array", "maxItems": 50, "items": { "type": "string", "maxLength": 100 }, "description": "GraphQL APIs: root fields admitted; empty is all." }
+      }
+    }
+  },
+  "tools": [
+    {
+      "name": "whoami",
+      "title": "Who am I",
+      "description": "The Janus account this assistant acts as, its role (only SUPER_ADMIN and ADMIN may create, change or delete APIs; everyone manages their own apps and grants), and what this deployment allows. Call this first.",
+      "readOnly": true,
+      "inputSchema": { "type": "object", "properties": {} }
+    },
+    {
+      "name": "list_apis",
+      "title": "List APIs",
+      "description": "Search the API catalogue (the upstream destinations Janus proxies to, shared by the whole deployment). 'activated' says whether you hold a credential for it.",
+      "readOnly": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": { "type": "string", "description": "Matches name or slug." },
+          "page": { "type": "integer", "minimum": 0, "default": 0 },
+          "size": { "type": "integer", "minimum": 1, "maximum": 100, "default": 20 }
+        }
+      }
+    },
+    {
+      "name": "get_api",
+      "title": "Get an API",
+      "description": "One API's full configuration, by id or by slug.",
+      "readOnly": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "slug": { "type": "string" }
+        }
+      }
+    },
+    {
+      "name": "create_api",
+      "title": "Register an API",
+      "description": "Register an upstream API in the catalogue (administrators only). This declares where it is and how it expects its secret, not the secret: a person stores the secret in the Janus console afterwards, and no app can call the API until a grant exists.",
+      "shape": "api",
+      "mode": "create"
+    },
+    {
+      "name": "update_api",
+      "title": "Change an API",
+      "description": "Change an API (administrators only). Only the fields you pass change; pass null to clear an optional field. Once anyone holds a credential for the API, its slug, where its traffic goes and how the secret is presented (baseUrl, authType and the fields that place the secret, token and connection endpoints and their scopes, graphqlPath, allowPrivateDestination) cannot be changed here: the refusal carries a consoleUrl for an administrator.",
+      "shape": "api",
+      "mode": "update"
+    },
+    {
+      "name": "delete_api",
+      "title": "Delete an API",
+      "description": "Delete an API nobody holds a credential for, with the grants attached to it (administrators only). One that holds a credential is deleted in the console. Irreversible: confirm with the user first.",
+      "destructive": true,
+      "inputSchema": {
+        "type": "object",
+        "required": ["id"],
+        "properties": { "id": { "type": "string", "format": "uuid" } }
+      }
+    },
+    {
+      "name": "ping_api",
+      "title": "Ping an API",
+      "description": "Check whether an API's base address answers right now (administrators only). Makes one outbound request.",
+      "readOnly": true,
+      "openWorld": true,
+      "inputSchema": {
+        "type": "object",
+        "required": ["id"],
+        "properties": { "id": { "type": "string", "format": "uuid" } }
+      }
+    },
+    {
+      "name": "list_apps",
+      "title": "List apps",
+      "description": "Your apps: the calling services that present an application id and API key to the gateway.",
+      "readOnly": true,
+      "inputSchema": { "type": "object", "properties": {} }
+    },
+    {
+      "name": "create_app",
+      "title": "Register an app",
+      "description": "Register a calling service. Its API key is NEVER returned, here or by any tool: keys never pass through an assistant. The answer's 'enrollment' says how the service fetches its own key at first boot (it needs only JANUS_URL and JANUS_APPLICATION_ID, neither secret, and the Bootstrap section of its JANUS.md): it logs a user code, which you approve with approve_enrollment when this connection may, or which the user approves in the console.",
+      "shape": "app",
+      "mode": "create"
+    },
+    {
+      "name": "update_app",
+      "title": "Change an app",
+      "description": "Change an app. Only the fields you pass change. Disabling it refuses its calls immediately.",
+      "shape": "app",
+      "mode": "update"
+    },
+    {
+      "name": "delete_app",
+      "title": "Delete an app",
+      "description": "Delete an app and its grants; its key stops working immediately. Irreversible: confirm with the user first.",
+      "destructive": true,
+      "inputSchema": {
+        "type": "object",
+        "required": ["id"],
+        "properties": { "id": { "type": "string", "format": "uuid" } }
+      }
+    },
+    {
+      "name": "list_credentials",
+      "title": "List credentials",
+      "description": "Your stored credentials, as metadata only (which API, how it is sent, 'status': ready, awaiting_secret, awaiting_connection or expired, expiry). Secret values are never readable. A grant needs one of these for its API; if none exists, call request_credential.",
+      "readOnly": true,
+      "inputSchema": { "type": "object", "properties": {} }
+    },
+    {
+      "name": "list_grants",
+      "title": "List grants",
+      "description": "Your grants: which app may call which API, with which credential, and within which limits.",
+      "readOnly": true,
+      "inputSchema": { "type": "object", "properties": {} }
+    },
+    {
+      "name": "create_grant",
+      "title": "Grant an app access to an API",
+      "description": "Allow one of your apps to call one API through the gateway, presenting one of your credentials for it. Without a grant the gateway answers 403. A grant may point at a credential still being provided; the gateway refuses it (credential_not_provided) until it is. One connection creates a limited number of grants a day: past it, the refusal carries a consoleUrl where the user makes more.",
+      "shape": "grant",
+      "mode": "create"
+    },
+    {
+      "name": "update_grant",
+      "title": "Change a grant",
+      "description": "Change a grant's limits or scope. Only the fields you pass change. Its app, API and credential stay as they are: moving a grant to another one is done by the user in the console.",
+      "shape": "grant",
+      "mode": "update"
+    },
+    {
+      "name": "delete_grant",
+      "title": "Revoke a grant",
+      "description": "Remove an app's access to an API; its calls are refused immediately. Confirm with the user first.",
+      "destructive": true,
+      "inputSchema": {
+        "type": "object",
+        "required": ["id"],
+        "properties": { "id": { "type": "string", "format": "uuid" } }
+      }
+    },
+    {
+      "name": "get_janus_md",
+      "title": "Get JANUS.md",
+      "description": "The JANUS.md instruction file for a calling service: how its code must call APIs through the gateway, and which APIs it may call. Write the returned content verbatim to JANUS.md at the root of that service's repository, and reference it from CLAUDE.md or AGENTS.md (e.g. a line '@JANUS.md'). It never contains a secret. Fetch it again after grants change.",
+      "readOnly": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "applicationId": { "type": "string", "format": "uuid", "description": "The app whose repository this is. Omit for a generic template." }
+        }
+      }
+    },
+    {
+      "name": "request_credential",
+      "title": "Ask the user for a credential",
+      "description": "Create your credential for an API without its value, and get a console link where the user provides it: they type the secret, or connect their account at the provider, there. The secret never comes back to you, from this tool or any other. Give the user 'entryUrl' as it is (it works only for them, signed in), never ask them to paste a secret into the chat, and refuse one if they do. Then call await_credential. An API that needs no secret is ready at once. Grants may already point at the credential; the gateway refuses calls until it is provided.",
+      "inputSchema": {
+        "type": "object",
+        "required": ["api"],
+        "properties": {
+          "api": { "type": "string", "description": "The API's id or slug (see list_apis)." },
+          "name": { "type": "string", "maxLength": 120, "description": "A label for the credential. Defaults to the API's slug." },
+          "expiresAt": { "type": "string", "format": "date-time", "description": "When the secret itself expires, if the provider says, e.g. 2027-01-31T00:00:00Z. Janus reminds the user before." }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "await_credential",
+      "title": "Check a requested credential",
+      "description": "Whether the user has provided a credential you requested: 'status' is ready, awaiting_secret, awaiting_connection or expired. It answers at once. While it waits, a client that can open links is asked to open the console page for the user; otherwise you get 'entryUrl' to give them. Call it again once they say they are done. Never contains a secret. An expired request is gone: ask the user, then request_credential again.",
+      "readOnly": true,
+      "inputSchema": {
+        "type": "object",
+        "required": ["credential"],
+        "properties": { "credential": { "type": "string", "format": "uuid", "description": "The credential's id, from request_credential or list_credentials." } },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "connect_credential",
+      "title": "Ask the user to connect an account",
+      "description": "For a credential whose API connects a person's account (OAuth consent at the provider): the console page where the user connects it, opened for them when the client can, or returned as 'entryUrl'. Janus receives the provider's tokens directly; nothing comes back to you but the status. Also re-connects a credential whose consent lapsed.",
+      "readOnly": true,
+      "inputSchema": {
+        "type": "object",
+        "required": ["credential"],
+        "properties": { "credential": { "type": "string", "format": "uuid" } },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "approve_enrollment",
+      "title": "Approve a service's first key",
+      "description": "Approve the enrolment a service started at first boot, by the user code it logged (XXXX-XXXX), so it receives its own key. You never see the key or the service's device code. Allowed only when the user granted this connection 'enroll' at consent, for an app this connection created within the last day that never had a key, with exactly one enrolment waiting. Anything else is refused with a 'consoleUrl': give that link to the user, who approves there. Never approve a code you did not see the service log yourself.",
+      "inputSchema": {
+        "type": "object",
+        "required": ["app", "userCode"],
+        "properties": {
+          "app": { "type": "string", "format": "uuid", "description": "The app (JANUS_APPLICATION_ID) the service enrols as." },
+          "userCode": { "type": "string", "description": "The code the service logged, with or without its dash." }
+        },
+        "additionalProperties": false
+      }
+    }
+  ]
+}

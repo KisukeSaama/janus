@@ -1,0 +1,37 @@
+[package]
+name = "janus-oauth"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# The MCP tools call the console's own services, so this crate depends on the registry and the
+# providers crates (neither depends on it).
+[dependencies]
+janus-core.workspace = true
+janus-registry = { path = "../registry" }
+janus-providers = { path = "../providers" }
+axum.workspace = true
+tokio.workspace = true
+sqlx.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+thiserror.workspace = true
+anyhow.workspace = true
+http.workspace = true
+bytes.workspace = true
+rand.workspace = true
+sha2.workspace = true
+hex.workspace = true
+base64.workspace = true
+url.workspace = true
+form_urlencoded = "1"
+subtle = "2"
+serde_path_to_error = "0.1"
+
+[dev-dependencies]
+tower.workspace = true
+http-body-util.workspace = true

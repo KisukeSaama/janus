@@ -1,0 +1,32 @@
+[package]
+name = "janus-server"
+description = "The janus binary: wires every module, its jobs and the embedded console"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "janus"
+path = "src/main.rs"
+
+[dependencies]
+janus-core.workspace = true
+janus-accounts = { path = "../accounts" }
+janus-registry = { path = "../registry" }
+janus-providers = { path = "../providers" }
+janus-audit = { path = "../audit" }
+janus-oauth = { path = "../oauth" }
+janus-gateway = { path = "../gateway" }
+axum.workspace = true
+tokio.workspace = true
+http.workspace = true
+tracing.workspace = true
+anyhow.workspace = true
+rust-embed = { version = "8", features = ["debug-embed", "mime-guess"] }
+
+[dev-dependencies]
+tower.workspace = true
+http-body-util.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true

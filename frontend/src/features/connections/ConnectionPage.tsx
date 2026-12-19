@@ -40,8 +40,10 @@ import {
   PageHead,
   PageSkeleton,
   PingState,
+  SecretField,
   SidePanel,
 } from '../../components';
+import { useSecretInput } from '../../hooks/useSecretInput';
 import { useI18n } from '../../i18n';
 import { buildConnections, curlFor, gatewayUrl, type Connection } from '../../lib/connections';
 import { useErrorMessage } from '../../lib/errors';
@@ -751,13 +753,15 @@ function ScopePanel({
 function SecretPanel({ onClose, onSave }: { onClose: () => void; onSave: (secret: string) => Promise<void> }) {
   const { t } = useI18n();
   const describe = useErrorMessage();
-  const [secret, setSecret] = useState('');
+  // Held out of render state, so the replacement never reaches the markup: see `useSecretInput`.
+  const secret = useSecretInput();
   const [error, setError] = useState('');
 
   async function submit(_e: FormEvent<HTMLFormElement>) {
     setError('');
     try {
-      await onSave(secret);
+      await onSave(secret.read());
+      secret.clear();
     } catch (x) {
       setError(describe(x));
     }
@@ -765,16 +769,8 @@ function SecretPanel({ onClose, onSave }: { onClose: () => void; onSave: (secret
 
   return (
     <SidePanel title={t('detail.secretReplace')} onClose={onClose}>
-      <FormLayout onSubmit={submit} submitLabel={t('detail.secretSave')} submitDisabled={secret === ''} error={error}>
-        <Field
-          label={t('detail.secretNew')}
-          type="password"
-          required
-          autoComplete="new-password"
-          value={secret}
-          onChange={(e) => setSecret(e.target.value)}
-          hint={t('detail.secretNewHint')}
-        />
+      <FormLayout onSubmit={submit} submitLabel={t('detail.secretSave')} submitDisabled={!secret.filled} error={error}>
+        <SecretField label={t('detail.secretNew')} required {...secret.field} hint={t('detail.secretNewHint')} />
       </FormLayout>
     </SidePanel>
   );

@@ -1,0 +1,29 @@
+[package]
+name = "janus-audit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Depends on janus-core and nothing else from this workspace: modules never depend on each other.
+[dependencies]
+janus-core.workspace = true
+axum.workspace = true
+tokio.workspace = true
+sqlx.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+thiserror.workspace = true
+anyhow.workspace = true
+chrono-tz = "0.10"
+# SMTP for the expiry mail (Spring's JavaMailSender). No connection pool: JavaMail opened one
+# connection per message too, and a daily sweep has nothing to keep warm.
+lettre = { version = "0.11", default-features = false, features = ["builder", "hostname", "smtp-transport", "tokio1", "tokio1-rustls", "ring", "webpki-roots"] }
+
+[dev-dependencies]
+tower.workspace = true
+http-body-util.workspace = true
+base64.workspace = true

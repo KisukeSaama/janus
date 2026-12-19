@@ -1,0 +1,11 @@
+
+APIs marked **GraphQL** take an ordinary GraphQL request at the path shown, e.g.
+`$JANUS_URL/gateway/<slug>/graphql`: POST JSON `{"query", "variables", "operationName"}`, or GET for
+a query. Use a plain GraphQL client pointed there with the two headers; no vendor SDK, no auth link.
+
+- Queries are cached, shared between identical calls and retried like a GET; mutations never are.
+- Subscriptions: send `Accept: text/event-stream`, or open a WebSocket (`graphql-transport-ws`) on the
+  same path. A browser passes its bearer token as the subprotocol `janus.bearer.<token>`.
+- A line saying "only query" refuses mutations with 403 `graphql_operation_not_granted`; "root fields"
+  refuses any other top-level field with `graphql_field_not_granted`.
+- A 200 can still carry GraphQL errors: `X-Janus-GraphQL-Errors` says how many.

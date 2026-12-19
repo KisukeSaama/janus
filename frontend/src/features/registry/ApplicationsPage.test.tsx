@@ -100,4 +100,36 @@ describe('ApplicationsPage', () => {
       credentialId: 'c-p2',
     });
   });
+
+  it('says which services an assistant registered, and which are still waiting for their first key', async () => {
+    APPLICATIONS.push(
+      {
+        id: 'a2',
+        name: 'billing-worker',
+        enabled: true,
+        allowedOrigins: [],
+        apiKeyRotatedAt: '2026-08-01T00:00:00Z',
+        createdVia: 'mcp',
+        enrolledAt: null,
+      } as (typeof APPLICATIONS)[number],
+      {
+        id: 'a3',
+        name: 'search-indexer',
+        enabled: true,
+        allowedOrigins: [],
+        apiKeyRotatedAt: '2026-08-02T00:00:00Z',
+        createdVia: 'mcp',
+        enrolledAt: '2026-08-02T00:00:00Z',
+      } as (typeof APPLICATIONS)[number],
+    );
+    try {
+      render(<ApplicationsPage />, { wrapper: Wrapper });
+
+      expect(await screen.findByText(/waiting for its first key|attend sa première clé/i)).toBeInTheDocument();
+      expect(screen.getAllByText(/^by an assistant$|^par un assistant$/i)).toHaveLength(2);
+      expect(screen.getByText(/fetched by the service|récupérée par le service/i)).toBeInTheDocument();
+    } finally {
+      APPLICATIONS.splice(1);
+    }
+  });
 });

@@ -112,6 +112,49 @@ const snapshot = () => window.location.pathname;
 export const CONSENT_PATH = '/mcp/authorize';
 
 /**
+ * Where an assistant's link for a secret leads. Not pre-authenticated and carrying no token: the
+ * address names the credential and nothing else, and only its owner, signed in, can do anything
+ * with it.
+ */
+export const providePath = (credentialId: string) => `/credentials/${encodeURIComponent(credentialId)}/provide`;
+
+/** Where a service starting up sends a person to approve its key, with or without its user code. */
+export const ENROLL_PATH = '/enroll';
+
+/**
+ * The pages that are questions rather than places, each answered once by whoever is signed in. All
+ * of them are recognised above the console, before any rail is drawn, and all of them keep their
+ * address through a sign-in, because the sign-in screen does not move it.
+ */
+export type Standalone = { screen: 'consent' } | { screen: 'provide'; credentialId: string } | { screen: 'enroll' };
+
+export function parseStandalone(pathname: string): Standalone | null {
+  if (pathname === CONSENT_PATH) return { screen: 'consent' };
+  if (pathname === ENROLL_PATH || pathname === `${ENROLL_PATH}/`) return { screen: 'enroll' };
+  const segments = pathname.split('/').filter(Boolean);
+  if (segments.length === 3 && segments[0] === 'credentials' && segments[2] === 'provide') {
+    // A malformed escape is not an identifier; the page says the request does not exist.
+    let credentialId = segments[1];
+    try {
+      credentialId = decodeURIComponent(credentialId);
+    } catch {
+      // Left as typed.
+    }
+    return { screen: 'provide', credentialId };
+  }
+  return null;
+}
+
+/**
+ * Moves to an address outside the console's own destinations, such as a standalone page opened from
+ * a list, without reloading the page. The query string is the caller's to include.
+ */
+export function openPath(path: string, options?: { replace?: boolean }) {
+  window.history[options?.replace ? 'replaceState' : 'pushState'](null, '', path);
+  for (const notify of listeners) notify();
+}
+
+/**
  * Leaves the console for another site altogether: the one navigation that is not the console's own.
  * A function of its own so that it is the one place a test stands in for, since a browser's
  * `location` cannot be replaced from a script.

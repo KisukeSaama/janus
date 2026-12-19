@@ -6,7 +6,7 @@
  * The console therefore has nothing to keep, nothing to clear, and nothing to leak; signing out is a
  * request, not a variable being emptied.
  *
- * What the console does have to send back is the CSRF token, on every write. Spring puts it in a
+ * What the console does have to send back is the CSRF token, on every write. The server puts it in a
  * readable cookie for exactly this purpose: a cookie travels on its own, a header does not, so
  * echoing one into the other is what proves the request came from this page rather than from
  * somebody else's.

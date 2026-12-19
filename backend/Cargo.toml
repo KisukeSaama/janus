@@ -1,0 +1,64 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+default-members = ["crates/server"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+
+# Shared versions. A crate names a dependency with `foo.workspace = true`; a dependency only one
+# crate needs is declared in that crate's own Cargo.toml (pick a version here only once a second
+# crate needs it). Never run `cargo update`: the lock file is shared by every worktree.
+[workspace.dependencies]
+janus-core = { path = "crates/core" }
+axum = { version = "0.8.9", features = ["macros", "ws"] }
+tokio = { version = "1", features = ["full"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6" }
+http = "1"
+http-body-util = "0.1"
+bytes = "1"
+futures = "0.3"
+sqlx = { version = "0.8.6", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls-ring", "uuid", "chrono", "json", "macros"] }
+reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls", "json", "stream", "http2", "charset"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+thiserror = "2"
+anyhow = "1"
+tracing = "0.1"
+uuid = { version = "1", features = ["v4", "serde"] }
+chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
+rand = "0.8"
+sha2 = "0.10"
+hex = "0.4"
+base64 = "0.22"
+dashmap = "6"
+regex = "1"
+url = "2"
+lru = "0.12"
+
+[profile.dev]
+opt-level = 0
+debug = "line-tables-only"
+incremental = true
+
+[profile.dev.package."*"]
+debug = false
+
+# BCrypt at cost 12 takes seconds unoptimised, and the tests hash passwords.
+[profile.dev.package.bcrypt]
+opt-level = 3
+[profile.dev.package.blowfish]
+opt-level = 3
+
+# Built only by the image build (backend/Dockerfile). `panic` stays `unwind`: the event bus catches
+# a subscriber's panic (`events.rs`), and tokio contains a panicking request or job to its own
+# task. With `abort`, either would take the whole process down.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
