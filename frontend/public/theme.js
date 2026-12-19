@@ -1,15 +1,14 @@
-// Paints the stored theme before first render, so the console never flashes the wrong ground.
+// Paints the right theme before first render, so the console never flashes the wrong ground.
 //
 // A file rather than an inline <script>: the console's Content-Security-Policy is `script-src
-// 'self'` with no `unsafe-inline` and no nonce, so an inline block here is silently blocked in
-// production and the flash it exists to prevent happens on every load. Same origin, one tiny
-// request in the head, and the policy stays as strict as it reads.
+// 'self'` with no `unsafe-inline` and no nonce, so an inline block would be blocked in production.
+// The stored choice wins; with none, or with "system", the operating system decides.
 try {
   var stored = localStorage.getItem('janus.theme');
-  document.documentElement.dataset.theme = stored === 'light' ? 'light' : 'dark';
-  if (stored === 'light') {
-    document.querySelector('meta[name="theme-color"]').setAttribute('content', '#f4f5f8');
-  }
+  var dark =
+    stored === 'dark' || (stored !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  document.querySelector('meta[name="theme-color"]').setAttribute('content', dark ? '#0e0f12' : '#f7f8fa');
 } catch (e) {
-  /* storage blocked: the dark default in the markup already applies */
+  /* storage blocked: the light default in the markup already applies */
 }
