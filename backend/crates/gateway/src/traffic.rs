@@ -463,6 +463,16 @@ impl Gateway {
         if !grant.credential.enabled {
             return Err(Failure::denied(StatusCode::FORBIDDEN, ErrorCode::CredentialDisabled, "Credential is disabled"));
         }
+        // Requested by an assistant and not yet answered by its owner: there is nothing to read in
+        // OpenBao, and an anonymous call in its place would be a different request from the one
+        // the grant describes.
+        if grant.credential.awaiting_provision {
+            return Err(Failure::denied(
+                StatusCode::FORBIDDEN,
+                ErrorCode::CredentialNotProvided,
+                "The credential for this API has been requested but not provided yet",
+            ));
+        }
         Ok(grant)
     }
 

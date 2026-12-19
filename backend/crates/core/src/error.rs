@@ -53,6 +53,7 @@ pub enum ErrorCode {
     ProviderUnavailable,
     GrantMissing,
     CredentialDisabled,
+    CredentialNotProvided,
     PathNotGranted,
     MethodNotGranted,
     ConnectionNotAuthorised,
@@ -82,7 +83,7 @@ pub enum ErrorCode {
 }
 
 impl ErrorCode {
-    pub const ALL: [ErrorCode; 39] = [
+    pub const ALL: [ErrorCode; 40] = [
         Self::AuthenticationRequired,
         Self::AuthenticationThrottled,
         Self::NotSignedIn,
@@ -100,6 +101,7 @@ impl ErrorCode {
         Self::ProviderUnavailable,
         Self::GrantMissing,
         Self::CredentialDisabled,
+        Self::CredentialNotProvided,
         Self::PathNotGranted,
         Self::MethodNotGranted,
         Self::ConnectionNotAuthorised,
@@ -144,6 +146,7 @@ impl ErrorCode {
             Self::ProviderUnavailable => "provider_unavailable",
             Self::GrantMissing => "grant_missing",
             Self::CredentialDisabled => "credential_disabled",
+            Self::CredentialNotProvided => "credential_not_provided",
             Self::PathNotGranted => "path_not_granted",
             Self::MethodNotGranted => "method_not_granted",
             Self::ConnectionNotAuthorised => "connection_not_authorised",

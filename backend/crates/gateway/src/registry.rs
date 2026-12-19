@@ -40,7 +40,7 @@ const GRANT: &str = "SELECT g.id, g.application_id, g.provider_id, g.rate_limit_
     c.connection_authorization_url, c.connection_token_url, c.connection_scopes, c.connection_client_auth, \
     c.connection_provisioned, c.signature_algorithm, c.signature_template, c.signature_encoding, \
     c.signature_header, c.signature_parameter, c.timestamp_header, c.timestamp_parameter, c.authorized_at, \
-    c.secret_path, c.enabled AS credential_enabled \
+    c.secret_path, c.enabled AS credential_enabled, c.awaiting_provision \
     FROM grants g JOIN credentials c ON c.id = g.credential_id \
     WHERE g.application_id = $1 AND g.provider_id = $2 AND g.enabled = TRUE \
     ORDER BY g.created_at LIMIT 1";
@@ -98,6 +98,7 @@ fn grant_row(row: &sqlx::postgres::PgRow) -> Result<Grant, Failure> {
         authorized_at: row.try_get("authorized_at")?,
         secret_path: row.try_get("secret_path")?,
         enabled: row.try_get("credential_enabled")?,
+        awaiting_provision: row.try_get("awaiting_provision")?,
     };
     Ok(Grant {
         id: row.try_get("id")?,

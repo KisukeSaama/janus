@@ -425,6 +425,7 @@ Everything Janus refuses is `application/problem+json`, in one shape, whichever 
 | `provider_unavailable` | 404 | No enabled provider under that slug — unknown and disabled are deliberately the same answer |
 | `grant_missing` | 403 | This application has no active grant for that provider |
 | `credential_disabled` | 403 | The grant exists; the credential behind it was switched off |
+| `credential_not_provided` | 403 | The credential was requested (by an assistant, over MCP) and its owner has not typed its value or connected their account yet. Decided before OpenBao is read; nothing is sent upstream |
 | `path_not_granted` / `method_not_granted` | 403 | The grant admits only part of this API, and this path or method is outside it |
 | `identity_not_granted` | 403 | The call asked to speak for the connected account, and the grant does not admit that identity |
 | `graphql_invalid` | 400 | A GraphQL endpoint received a document Janus cannot read: a syntax error, several operations and no `operationName`, or a mutation sent as `GET` (answered `405`) |
