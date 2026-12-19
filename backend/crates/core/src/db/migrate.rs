@@ -252,9 +252,9 @@ mod tests {
     #[test]
     fn every_shipped_migration_is_embedded_in_order() {
         let all = embedded().unwrap();
-        assert_eq!(all.len(), 29);
+        assert_eq!(all.len(), 30);
         assert_eq!(all.first().unwrap().script, "V1__initial_schema.sql");
-        assert_eq!(all.last().unwrap().version, 29);
+        assert_eq!(all.last().unwrap().version, 30);
         assert!(all.windows(2).all(|w| w[0].version < w[1].version));
         assert_eq!(all[6].description, "accounts");
         assert_eq!(all[0].description, "initial schema");
@@ -272,9 +272,8 @@ mod tests {
     }
 
     /// The checksums Flyway recorded for these files on deployed databases (V1 to V28 read back from
-    /// a `flyway_schema_history` that Flyway wrote; V29, which Flyway never applied, as computed from
-    /// the file). A file edited,
-    /// re-encoded or given other line endings by accident fails here instead of logging a mismatch
+    /// a `flyway_schema_history` that Flyway wrote; V29 and later, which Flyway never applied, as
+    /// computed from the file). A file edited, re-encoded or given other line endings by accident fails here instead of logging a mismatch
     /// on every start of every deployment.
     #[test]
     fn applied_migrations_keep_their_checksums() {
@@ -308,6 +307,7 @@ mod tests {
             (27, -781770552),
             (28, 294150347),
             (29, -1048812612),
+            (30, -1258749523),
         ];
         let all = embedded().unwrap();
         // A later migration extends the list; it never changes what is already here.

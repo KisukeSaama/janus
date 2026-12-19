@@ -670,22 +670,25 @@ async fn audit_records_are_written_the_java_way() {
             path: Some("/gateway/x/".to_string() + &"a".repeat(600)),
             status: Some(403),
             detail: Some("grant_missing".into()),
+            duration: Some(std::time::Duration::from_micros(42_900)),
             correlation_id: "corr-1".into(),
         })
         .await;
     state.audit.drain().await;
-    let (actor, path_len, corr): (String, i32, String) = sqlx::query_as(
-        "SELECT actor_type, length(request_path), correlation_id FROM audit_events WHERE action = 'GATEWAY_REQUEST'",
+    let (actor, path_len, corr, duration): (String, i32, String, Option<i32>) = sqlx::query_as(
+        "SELECT actor_type, length(request_path), correlation_id, duration_ms FROM audit_events \
+         WHERE action = 'GATEWAY_REQUEST'",
     )
     .fetch_one(&db.pool)
     .await
     .unwrap();
-    assert_eq!((actor.as_str(), path_len, corr.as_str()), ("APPLICATION", 500, "corr-1"));
-    let system: String = sqlx::query_scalar("SELECT actor_type FROM audit_events WHERE action = 'CREDENTIAL_EXPIRED'")
-        .fetch_one(&db.pool)
-        .await
-        .unwrap();
-    assert_eq!(system, "SYSTEM");
+    assert_eq!((actor.as_str(), path_len, corr.as_str(), duration), ("APPLICATION", 500, "corr-1", Some(42)));
+    let (system, duration): (String, Option<i32>) =
+        sqlx::query_as("SELECT actor_type, duration_ms FROM audit_events WHERE action = 'CREDENTIAL_EXPIRED'")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!((system.as_str(), duration), ("SYSTEM", None));
     db.drop().await;
 }
 
@@ -712,6 +715,7 @@ async fn gateway_records_are_batched_without_losing_any() {
                         path: Some(format!("/gateway/x/{i}")),
                         status: (i % 5 != 0).then_some(200),
                         detail: (i % 4 != 0).then(|| "MISS".to_string()),
+                        duration: (i % 6 != 0).then(|| std::time::Duration::from_millis(i)),
                         correlation_id: format!("corr-{i}"),
                     })
                     .await;
@@ -728,6 +732,16 @@ async fn gateway_records_are_batched_without_losing_any() {
             .await
             .unwrap();
     assert_eq!(written, 2999);
+    // The duration travels with its row through the batch: present where it was measured, the
+    // right one for the row, and null where it was not.
+    let (timed, wrong): (i64, i64) = sqlx::query_as(
+        "SELECT count(duration_ms), count(*) FILTER (WHERE 'corr-' || duration_ms <> correlation_id) FROM audit_events \
+         WHERE action = 'GATEWAY_REQUEST'",
+    )
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!((timed, wrong), (2499, 0));
     type Row = (
         String,
         Option<String>,

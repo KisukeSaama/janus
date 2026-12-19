@@ -151,6 +151,40 @@ async fn reads_the_destination_and_grant_from_the_registry_and_journals_the_call
 }
 
 #[tokio::test]
+async fn a_call_is_journalled_with_how_long_it_took() {
+    // The API takes its time; a refusal never reaches it.
+    let up = upstream(|_, _| {
+        std::thread::sleep(Duration::from_millis(60));
+        answer(200, &[], "{}")
+    })
+    .await;
+    let Some(h) = harness(&up.url).await else { return };
+    let reply = h.call(h.keyed(Method::GET, "/gateway/billing/v1/invoices", KEY)).await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    let reply = h.call(h.keyed(Method::GET, "/gateway/billing/v2", KEY)).await;
+    assert_eq!(reply.code(), "path_not_granted");
+    let reply = h.call(h.keyed(Method::GET, "/gateway/unknown/v1", KEY)).await;
+    assert_eq!(reply.status, 404, "{}", reply.text());
+    h.state.audit.drain().await;
+    let rows: Vec<(String, Option<i32>)> = sqlx::query_as(
+        "SELECT outcome, duration_ms FROM audit_events WHERE action = 'GATEWAY_REQUEST' ORDER BY occurred_at",
+    )
+    .fetch_all(&h.state.db)
+    .await
+    .unwrap();
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    let (outcome, forwarded) = &rows[0];
+    assert_eq!(outcome, "SUCCESS");
+    // The whole call, so at least the API's own delay; and milliseconds, not some other unit.
+    assert!(forwarded.is_some_and(|ms| (60..10_000).contains(&ms)), "{rows:?}");
+    for (outcome, refused) in &rows[1..] {
+        assert_eq!(outcome, "DENIED");
+        assert!(refused.is_some_and(|ms| (0..10_000).contains(&ms)), "{rows:?}");
+    }
+    h.db.drop().await;
+}
+
+#[tokio::test]
 async fn refuses_and_journals_a_wrong_application_key() {
     let up = upstream(|_, _| answer(200, &[], "{}")).await;
     let Some(h) = harness(&up.url).await else { return };
@@ -159,6 +193,10 @@ async fn refuses_and_journals_a_wrong_application_key() {
     assert_eq!(reply.code(), "authentication_required");
     assert!(!h.journal("GATEWAY_AUTHENTICATION").await.is_empty());
     assert_eq!(up.hits(), 0);
+    // Not a proxied call: nothing was timed.
+    let timed: i64 =
+        sqlx::query_scalar("SELECT count(duration_ms) FROM audit_events").fetch_one(&h.state.db).await.unwrap();
+    assert_eq!(timed, 0);
     h.db.drop().await;
 }
 

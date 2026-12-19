@@ -141,6 +141,9 @@ pub fn slug_of(path: &str) -> Option<&str> {
 
 /// Every request under `/gateway/`.
 pub async fn entry(State(state): State<AppState>, request: Request) -> Response {
+    // The clock for the journal starts here, so a call's duration covers its authentication and
+    // the reading of its body as well as the exchange with the API.
+    let received = Instant::now();
     let gateway = state.ext::<Gateway>();
     let (mut parts, body) = request.into_parts();
     let principal = match authenticate(&state, &parts).await {
@@ -163,7 +166,7 @@ pub async fn entry(State(state): State<AppState>, request: Request) -> Response 
                 .into_response();
         }
     };
-    proxy(&state, &gateway, &principal, &parts, body).await
+    proxy(&state, &gateway, &principal, &parts, body, received).await
 }
 
 /// What one call journals and measures (`GatewayController.Call`).
@@ -172,6 +175,9 @@ pub(crate) struct Call<'a> {
     gateway: &'a Gateway,
     principal: &'a GatewayPrincipal,
     method: String,
+    /// When the request reached the gateway: what the journal's duration counts from.
+    received: Instant,
+    /// When the call was admitted for routing: what the metrics have always counted from.
     started: Instant,
     pub correlation_id: String,
     provider_id: Option<Uuid>,
@@ -181,12 +187,19 @@ pub(crate) struct Call<'a> {
 }
 
 impl<'a> Call<'a> {
-    pub fn new(state: &'a AppState, gateway: &'a Gateway, principal: &'a GatewayPrincipal, method: &str) -> Self {
+    pub fn new(
+        state: &'a AppState,
+        gateway: &'a Gateway,
+        principal: &'a GatewayPrincipal,
+        method: &str,
+        received: Instant,
+    ) -> Self {
         Self {
             state,
             gateway,
             principal,
             method: method.to_string(),
+            received,
             started: Instant::now(),
             correlation_id: context::correlation_id(),
             provider_id: None,
@@ -221,6 +234,7 @@ impl<'a> Call<'a> {
                 path: self.decoded_path.clone(),
                 status: Some(i32::from(status)),
                 detail: Some(described),
+                duration: Some(self.received.elapsed()),
                 correlation_id: self.correlation_id.clone(),
             })
             .await;
@@ -271,8 +285,9 @@ async fn proxy(
     principal: &GatewayPrincipal,
     parts: &Parts,
     body: bytes::Bytes,
+    received: Instant,
 ) -> Response {
-    let mut call = Call::new(state, gateway, principal, parts.method.as_str());
+    let mut call = Call::new(state, gateway, principal, parts.method.as_str(), received);
     match admit(gateway, principal, parts, body, &mut call).await {
         Ok(Admitted::Forward(exchange)) => match gateway.forward(&exchange).await {
             Ok(outcome) => {
