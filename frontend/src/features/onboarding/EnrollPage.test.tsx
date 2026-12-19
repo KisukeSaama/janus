@@ -120,6 +120,14 @@ describe('EnrollPage', () => {
     expect(approveButton()).toBeEnabled();
   });
 
+  it('says so when the request stated no address or software, rather than leaving a blank', async () => {
+    at('/enroll?code=WDJB-MJHT');
+    serve({ requesterAddress: null, requesterAgent: null });
+    renderPage();
+
+    expect(await screen.findAllByText(/^not stated$|^non indiqué$/i)).toHaveLength(2);
+  });
+
   it('approves, then says the service collects the key itself', async () => {
     at('/enroll?code=WDJB-MJHT');
     serve({});

@@ -329,8 +329,8 @@ export type Enrollment = {
   requestedAt: string;
   expiresAt: string;
   /** Where the request came from and what it called itself: evidence, not identity. */
-  requesterAddress: string;
-  requesterAgent: string;
+  requesterAddress: string | null;
+  requesterAgent: string | null;
   /** Other requests waiting for the same service. Anything above zero is a race, and approval is refused. */
   otherPending: number;
   /** Whether this service already received a key once, which makes this a re-key rather than a first boot. */

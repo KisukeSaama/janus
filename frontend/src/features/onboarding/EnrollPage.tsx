@@ -216,7 +216,9 @@ function Decision({
         </dd>
 
         <dt className="text-text-2">{t('enroll.address')}</dt>
-        <dd className="data min-w-0 break-all font-medium">{enrollment.requesterAddress}</dd>
+        <dd className="data min-w-0 break-all font-medium">
+          {enrollment.requesterAddress || <span className="font-normal text-text-3">{t('enroll.agentNone')}</span>}
+        </dd>
 
         <dt className="text-text-2">{t('enroll.agent')}</dt>
         <dd className="data min-w-0 break-all text-xs leading-5">
