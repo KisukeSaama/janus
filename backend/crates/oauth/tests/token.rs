@@ -118,7 +118,7 @@ async fn malformed_requests_are_problem_documents_or_oauth_errors_as_in_java() {
     assert_eq!(reply.body["detail"], "Parameter 'grant_type' is required");
     let reply = w.form("/oauth/token", "grant_type=password").await;
     assert_eq!(reply.body["error"], "unsupported_grant_type");
-    assert_eq!(reply.body["error_description"], "Supported grant types are client_credentials and refresh_token, not password");
+    assert_eq!(reply.body["error_description"], "Supported grant types are client_credentials, refresh_token and urn:ietf:params:oauth:grant-type:device_code, not password");
     let reply = w
         .send(
             request(Method::POST, "/oauth/token")

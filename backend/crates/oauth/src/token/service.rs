@@ -213,7 +213,7 @@ pub async fn revoke(state: &AppState, token: Option<&str>) -> Result<(), sqlx::E
     tx.commit().await
 }
 
-async fn grant(
+pub(crate) async fn grant(
     state: &AppState,
     conn: &mut PgConnection,
     principal: GatewayPrincipal,
@@ -276,7 +276,7 @@ pub async fn sweep_expired(db: &PgPool) -> Result<u64, sqlx::Error> {
 }
 
 /// A client id that is not an identifier fails as a credential, not as a malformed request.
-fn parse_client_id(client_id: Option<&str>) -> Result<Uuid, OAuthError> {
+pub(crate) fn parse_client_id(client_id: Option<&str>) -> Result<Uuid, OAuthError> {
     let client_id = client_id.filter(|c| !c.trim().is_empty()).ok_or_else(|| {
         OAuthError::invalid_request("A client_id is required, in the body or via Basic authentication")
     })?;

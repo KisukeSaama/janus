@@ -269,6 +269,9 @@ async fn applications_issue_a_one_time_key_and_never_return_its_hash() {
     // The response to a create carries its timestamps.
     assert!(r.body["application"]["createdAt"].is_string());
     assert!(r.body["application"]["apiKeyRotatedAt"].is_string());
+    // Made in the console, and never enrolled: a key shown once on this screen is not an enrolment.
+    assert_eq!(r.body["application"]["createdVia"], "console");
+    assert!(r.body["application"]["enrolledAt"].is_null());
     assert!(!r.text.contains("apiKeyHash") && !r.text.contains("$2"));
     let id: Uuid = r.body["application"]["id"].as_str().unwrap().parse().unwrap();
     let key = r.body["apiKey"].as_str().unwrap();

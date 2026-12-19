@@ -15,7 +15,36 @@ use janus_core::state::AppState;
 use crate::support::{Failure, OAuthError, Params};
 
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/oauth/token", post(token)).route("/oauth/revoke", post(revoke))
+    Router::new()
+        .route("/oauth/token", post(token))
+        .route("/oauth/revoke", post(revoke))
+        .route("/oauth/device_authorization", post(device_authorization))
+}
+
+/// RFC 8628 §3.1: a service asks to be enrolled, naming itself and nothing else. Throttled like the
+/// token endpoint: an unknown identifier is a failed attempt.
+async fn device_authorization(State(state): State<AppState>, ClientIp(ip): ClientIp, req: Request) -> Response {
+    let agent = req.headers().get(header::USER_AGENT).and_then(|v| v.to_str().ok()).map(str::to_string);
+    let params = match Params::from_form(req).await {
+        Ok(p) => p,
+        Err(e) => return e.into_response(),
+    };
+    let client = format!("oauth:{ip}");
+    let blocked_for = state.throttle.blocked_for_seconds(&client);
+    if blocked_for > 0 {
+        return OAuthError::throttled(blocked_for).token_endpoint_response();
+    }
+    match crate::enrollment::authorize_device(&state, params.get("client_id"), &ip, agent.as_deref()).await {
+        // The device code is the service's bearer for its key: nothing in between may keep it.
+        Ok(answer) => ([(header::CACHE_CONTROL, "no-store"), (header::PRAGMA, "no-cache")], axum::Json(answer)).into_response(),
+        Err(Failure::OAuth(refusal)) => {
+            if refusal.status == StatusCode::UNAUTHORIZED {
+                state.throttle.record_failure(&client);
+            }
+            refusal.token_endpoint_response()
+        }
+        Err(Failure::Api(problem)) => problem.into_response(),
+    }
 }
 
 /// `OAuthTokenController.token`: form-encoded in, JSON out, RFC 6749 errors.
@@ -43,18 +72,29 @@ async fn token(State(state): State<AppState>, ClientIp(ip): ClientIp, req: Reque
     };
 
     let outcome = match grant_type.as_str() {
-        "client_credentials" => service::client_credentials(&state, client_id.as_deref(), client_secret.as_deref()).await,
-        "refresh_token" => service::refresh(&state, params.get("refresh_token")).await,
+        "client_credentials" => {
+            service::client_credentials(&state, client_id.as_deref(), client_secret.as_deref()).await.map(|t| axum::Json(t).into_response())
+        }
+        "refresh_token" => service::refresh(&state, params.get("refresh_token")).await.map(|t| axum::Json(t).into_response()),
+        crate::enrollment::DEVICE_GRANT => {
+            crate::enrollment::redeem(&state, params.get("device_code"), client_id.as_deref(), &ip).await.map(|delivered| {
+                // This response carries the key itself: RFC 6749 §5.1's no-store is not optional here.
+                ([(header::CACHE_CONTROL, "no-store"), (header::PRAGMA, "no-cache")], axum::Json(delivered)).into_response()
+            })
+        }
         other => Err(Failure::OAuth(OAuthError::new(
             "unsupported_grant_type",
             StatusCode::BAD_REQUEST,
-            format!("Supported grant types are client_credentials and refresh_token, not {other}"),
+            format!(
+                "Supported grant types are client_credentials, refresh_token and {}, not {other}",
+                crate::enrollment::DEVICE_GRANT
+            ),
         ))),
     };
     match outcome {
         Ok(response) => {
             state.throttle.record_success(&client);
-            axum::Json(response).into_response()
+            response
         }
         Err(Failure::OAuth(refusal)) => {
             // A malformed request is a mistake, not an attempt: only refused credentials count.

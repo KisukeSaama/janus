@@ -8,7 +8,10 @@
 //! - `mcp`: `McpOAuthController`, `McpOAuthService`, `McpConsoleController`, `McpBearerFilter`
 //!   (installed as core's bearer authenticator) and `McpServerController`.
 //! - `tools`: `McpTools`, with the registry operations it needs re-implemented here.
+//! - `enrollment`: a service fetching its own key (RFC 8628 device authorization), and the
+//!   console's approval of it.
 
+pub mod enrollment;
 pub mod mcp;
 mod support;
 pub mod token;
@@ -31,6 +34,7 @@ pub fn routes() -> Router<AppState> {
         .merge(mcp::endpoints::routes())
         .merge(mcp::console::routes())
         .merge(mcp::server::routes())
+        .merge(enrollment::console::routes())
 }
 
 /// Runs once at startup, after migrations and before serving.
@@ -68,6 +72,7 @@ pub fn init(ctx: &mut ModuleContext) -> anyhow::Result<()> {
         let db = db.clone();
         async move {
             mcp::oauth::sweep(&db).await?;
+            enrollment::sweep(&db).await?;
             Ok(())
         }
     });
