@@ -1,0 +1,380 @@
+//! `McpToolsTest`, plus the database-backed behaviour the Java test reached through mocks.
+
+use janus_core::auth::{AccountRole, ActingAssistant, ConsoleUser};
+use janus_core::state::AppState;
+use janus_core::testing::{self, TestDb};
+use serde_json::{Map, Value, json};
+use uuid::Uuid;
+
+use super::{ToolFailure, Tools};
+
+fn tools() -> Tools {
+    Tools::load().expect("catalogue")
+}
+
+fn args(v: Value) -> Map<String, Value> {
+    v.as_object().unwrap().clone()
+}
+
+fn person(id: Uuid, role: AccountRole) -> ConsoleUser {
+    ConsoleUser {
+        id,
+        username: "ana".into(),
+        display_name: "Ana".into(),
+        role,
+        assistant: Some(ActingAssistant { connection_id: Uuid::nil(), client_name: "Claude Code".into() }),
+        session_id: None,
+    }
+}
+
+fn definition<'a>(tools: &'a Tools, name: &str) -> &'a Value {
+    tools.definitions().iter().find(|t| t["name"] == name).unwrap()
+}
+
+fn refusal(result: Result<Vec<String>, ToolFailure>) -> String {
+    match result {
+        Err(ToolFailure::Message(m)) => m,
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
+/// State over a pool that is never reached: everything refused before a query.
+fn offline() -> AppState {
+    testing::state(testing::lazy_pool())
+}
+
+#[test]
+fn every_advertised_tool_has_a_schema_and_annotations() {
+    let tools = tools();
+    let names: Vec<&str> = tools.definitions().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    for expected in ["whoami", "create_api", "update_api", "create_app", "create_grant", "get_janus_md"] {
+        assert!(names.contains(&expected), "{expected}");
+    }
+    for tool in tools.definitions() {
+        for key in ["name", "description", "inputSchema", "annotations"] {
+            assert!(tool.get(key).is_some(), "{key} on {}", tool["name"]);
+        }
+        assert_eq!(tool["inputSchema"]["type"], "object");
+    }
+}
+
+#[test]
+fn an_update_tool_takes_its_create_shape_with_only_the_id_required() {
+    let tools = tools();
+    let update = definition(&tools, "update_api");
+    let create = definition(&tools, "create_api");
+    assert_eq!(update["inputSchema"]["required"], json!(["id"]));
+    let update_props = update["inputSchema"]["properties"].as_object().unwrap();
+    for key in create["inputSchema"]["properties"].as_object().unwrap().keys() {
+        assert!(update_props.contains_key(key), "{key}");
+    }
+    assert_eq!(create["inputSchema"]["required"], json!(["name", "slug", "baseUrl", "authType"]));
+    assert_eq!(create["inputSchema"]["additionalProperties"], json!(false));
+    assert_eq!(update_props.keys().next().map(String::as_str), Some("id"));
+}
+
+#[test]
+fn destructive_tools_say_they_are() {
+    let tools = tools();
+    assert_eq!(definition(&tools, "delete_api")["annotations"]["destructiveHint"], true);
+    assert_eq!(definition(&tools, "list_apis")["annotations"]["readOnlyHint"], true);
+    assert_eq!(definition(&tools, "create_app")["annotations"]["readOnlyHint"], false);
+    assert_eq!(definition(&tools, "update_grant")["annotations"]["idempotentHint"], true);
+    assert_eq!(definition(&tools, "ping_api")["annotations"]["openWorldHint"], true);
+}
+
+#[test]
+fn a_catalogue_that_disagrees_with_the_handlers_is_refused() {
+    let err = Tools::from_catalogue(r#"{"shapes": {}, "tools": [{"name": "whoami"}]}"#).err().unwrap();
+    assert!(err.to_string().contains("handlers exist for"));
+}
+
+#[tokio::test]
+async fn a_misspelled_field_is_refused_rather_than_ignored() {
+    let state = offline();
+    let user = person(Uuid::new_v4(), AccountRole::User);
+    let m = refusal(tools().call(&state, &user, "create_app", &args(json!({"name": "orders", "enabeld": true}))).await);
+    assert_eq!(m, "Unknown argument(s) [enabeld]; accepted: [name, description, enabled, allowedOrigins]");
+}
+
+#[tokio::test]
+async fn arguments_are_validated_like_the_console_validates_a_form() {
+    let state = offline();
+    let user = person(Uuid::new_v4(), AccountRole::Admin);
+    let tools = tools();
+    let m = refusal(tools.call(&state, &user, "create_app", &args(json!({"name": ""}))).await);
+    assert_eq!(m, "Invalid arguments: name must not be blank");
+    let m = refusal(
+        tools
+            .call(
+                &state,
+                &user,
+                "create_api",
+                &args(json!({"name": "Spotify", "slug": "Not A Slug", "baseUrl": "x", "authType": "NONE"})),
+            )
+            .await,
+    );
+    assert_eq!(m, "Invalid arguments: slug must be lowercase letters, digits, and hyphens");
+}
+
+#[tokio::test]
+async fn an_unusable_value_names_the_field() {
+    let state = offline();
+    let user = person(Uuid::new_v4(), AccountRole::Admin);
+    let m = refusal(
+        tools()
+            .call(
+                &state,
+                &user,
+                "create_api",
+                &args(json!({"name": "Spotify", "slug": "spotify", "baseUrl": "x", "authType": "TELEPATHY"})),
+            )
+            .await,
+    );
+    assert_eq!(m, "Argument 'authType' is missing or has an unusable value");
+}
+
+#[tokio::test]
+async fn whoami_says_whether_the_catalogue_is_theirs_to_change() {
+    let state = offline();
+    let user = person(Uuid::new_v4(), AccountRole::User);
+    let text = tools().call(&state, &user, "whoami", &Map::new()).await.unwrap().remove(0);
+    for part in ["\"role\":\"USER\"", "\"managesApiCatalogue\":false", "Claude Code", "\"privateDestinations\":false"] {
+        assert!(text.contains(part), "{part} in {text}");
+    }
+}
+
+#[tokio::test]
+async fn an_id_must_be_an_id() {
+    let state = offline();
+    let user = person(Uuid::new_v4(), AccountRole::Admin);
+    let tools = tools();
+    let m = refusal(tools.call(&state, &user, "delete_api", &args(json!({"id": "spotify"}))).await);
+    assert_eq!(m, "'id' must be a UUID");
+    let m = refusal(tools.call(&state, &user, "get_api", &Map::new()).await);
+    assert_eq!(m, "Pass either id or slug");
+}
+
+/* ── Against a database ─────────────────────────────────────────────── */
+
+async fn account(state: &AppState, role: AccountRole) -> ConsoleUser {
+    let id = Uuid::new_v4();
+    let username = format!("u{}", id.simple());
+    sqlx::query(
+        "INSERT INTO accounts (id, username, display_name, email, password_hash, role) VALUES ($1, $2, $3, $4, '!', $5)",
+    )
+    .bind(id)
+    .bind(&username)
+    .bind("Ana")
+    .bind(format!("{username}@example.com"))
+    .bind(role.as_str())
+    .execute(&state.db)
+    .await
+    .unwrap();
+    ConsoleUser { username, ..person(id, role) }
+}
+
+fn db_state(db: &TestDb) -> AppState {
+    // Destinations are not resolved, so the tests never depend on DNS.
+    testing::state_with(testing::config(&[("JANUS_ALLOW_PRIVATE_DESTINATIONS", "true")]), db.pool.clone())
+}
+
+fn parse(blocks: Vec<String>) -> Value {
+    serde_json::from_str(&blocks[0]).unwrap()
+}
+
+#[tokio::test]
+async fn creating_an_app_never_hands_the_key_to_the_assistant() {
+    let Some(db) = TestDb::create().await else { return };
+    let state = db_state(&db);
+    let user = account(&state, AccountRole::User).await;
+    let blocks = tools().call(&state, &user, "create_app", &args(json!({"name": "orders"}))).await.unwrap();
+    let text = blocks.join("");
+    assert!(text.contains("Rotate key"));
+    assert!(!text.contains("jns_"));
+    let body = parse(blocks);
+    assert_eq!(body["application"]["enabled"], true, "a record created from a conversation is live");
+    let id: Uuid = body["application"]["id"].as_str().unwrap().parse().unwrap();
+    let audited: String = sqlx::query_scalar("SELECT detail FROM audit_events WHERE action = 'APPLICATION_CREATED'")
+        .fetch_one(&state.db)
+        .await
+        .unwrap();
+    assert_eq!(audited, format!("{id} (via MCP: Claude Code)"));
+    let again = refusal(tools().call(&state, &user, "create_app", &args(json!({"name": "orders"}))).await);
+    assert_eq!(again, "You already have a service with that name");
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn an_update_is_a_patch_over_what_is_stored() {
+    let Some(db) = TestDb::create().await else { return };
+    let state = db_state(&db);
+    let user = account(&state, AccountRole::User).await;
+    let tools = tools();
+    let created = parse(
+        tools
+            .call(
+                &state,
+                &user,
+                "create_app",
+                &args(json!({"name": "orders", "description": "Orders service", "allowedOrigins": ["https://a.example.com"]})),
+            )
+            .await
+            .unwrap(),
+    );
+    let id = created["application"]["id"].as_str().unwrap().to_string();
+    let updated = parse(tools.call(&state, &user, "update_app", &args(json!({"id": id, "enabled": false}))).await.unwrap());
+    assert_eq!(updated["name"], "orders");
+    assert_eq!(updated["description"], "Orders service");
+    assert_eq!(updated["allowedOrigins"], json!(["https://a.example.com"]));
+    assert_eq!(updated["enabled"], false);
+    // Somebody else's record is not found rather than refused.
+    let other = account(&state, AccountRole::User).await;
+    let m = refusal(tools.call(&state, &other, "update_app", &args(json!({"id": id, "enabled": true}))).await);
+    assert_eq!(m, "Application not found");
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn an_ordinary_account_cannot_change_the_catalogue() {
+    let Some(db) = TestDb::create().await else { return };
+    let state = db_state(&db);
+    let user = account(&state, AccountRole::User).await;
+    let m = refusal(
+        tools()
+            .call(
+                &state,
+                &user,
+                "create_api",
+                &args(json!({"name": "Spotify", "slug": "spotify", "baseUrl": "https://api.spotify.com", "authType": "NONE"})),
+            )
+            .await,
+    );
+    assert_eq!(m, "Not permitted for this account: Only administrators manage APIs");
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn a_grant_patch_keeps_its_scope() {
+    let Some(db) = TestDb::create().await else { return };
+    let state = db_state(&db);
+    let admin = account(&state, AccountRole::Admin).await;
+    let tools = tools();
+    let api = parse(
+        tools
+            .call(
+                &state,
+                &admin,
+                "create_api",
+                &args(json!({"name": "Spotify", "slug": "spotify", "baseUrl": "https://api.spotify.com/", "authType": "NONE"})),
+            )
+            .await
+            .unwrap(),
+    );
+    assert_eq!(api["baseUrl"], "https://api.spotify.com");
+    let provider_id: Uuid = api["id"].as_str().unwrap().parse().unwrap();
+    let app = parse(tools.call(&state, &admin, "create_app", &args(json!({"name": "orders"}))).await.unwrap());
+    let credential_id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO credentials (id, name, provider_id, auth_type, secret_path, owner_id) VALUES ($1, 'spotify', $2, 'NONE', $3, $4)",
+    )
+    .bind(credential_id)
+    .bind(provider_id)
+    .bind(format!("janus/spotify/{credential_id}"))
+    .bind(admin.id)
+    .execute(&state.db)
+    .await
+    .unwrap();
+    let grant = parse(
+        tools
+            .call(
+                &state,
+                &admin,
+                "create_grant",
+                &args(json!({
+                    "applicationId": app["application"]["id"],
+                    "providerId": provider_id.to_string(),
+                    "credentialId": credential_id.to_string(),
+                    "rateLimitPerMinute": 60,
+                    "pathPrefix": "v1/albums/",
+                    "methods": ["get"],
+                })),
+            )
+            .await
+            .unwrap(),
+    );
+    assert_eq!(grant["pathPrefix"], "/v1/albums");
+    let id = grant["id"].as_str().unwrap().to_string();
+    let updated = parse(
+        tools.call(&state, &admin, "update_grant", &args(json!({"id": id, "rateLimitPerMinute": 120}))).await.unwrap(),
+    );
+    assert_eq!(updated["rateLimitPerMinute"], 120);
+    assert_eq!(updated["pathPrefix"], "/v1/albums");
+    assert_eq!(updated["methods"], json!(["GET"]));
+    assert_eq!(updated["applicationId"], grant["applicationId"]);
+    // The second grant for the same pair conflicts at the database.
+    let m = refusal(
+        tools
+            .call(
+                &state,
+                &admin,
+                "create_grant",
+                &args(json!({
+                    "applicationId": app["application"]["id"],
+                    "providerId": provider_id.to_string(),
+                    "credentialId": credential_id.to_string(),
+                })),
+            )
+            .await,
+    );
+    assert_eq!(m, "The record is still referenced or conflicts with an existing record");
+    // A GraphQL scope on an API that is not one is refused before anything is stored.
+    let m = refusal(
+        tools.call(&state, &admin, "update_grant", &args(json!({"id": id, "graphqlOperations": ["QUERY"]}))).await,
+    );
+    assert!(m.starts_with("This API declares no GraphQL endpoint"), "{m}");
+    // Deleting the API takes its grants and credentials with it.
+    tools.call(&state, &admin, "delete_api", &args(json!({"id": provider_id.to_string()}))).await.unwrap();
+    let grants = parse(tools.call(&state, &admin, "list_grants", &Map::new()).await.unwrap());
+    assert_eq!(grants["grants"], json!([]));
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn the_catalogue_is_paged_and_marks_what_is_activated() {
+    let Some(db) = TestDb::create().await else { return };
+    let state = db_state(&db);
+    let admin = account(&state, AccountRole::SuperAdmin).await;
+    let tools = tools();
+    for (name, slug) in [("Spotify", "spotify"), ("Twitch", "twitch")] {
+        tools
+            .call(
+                &state,
+                &admin,
+                "create_api",
+                &args(json!({"name": name, "slug": slug, "baseUrl": format!("https://{slug}.example.com"), "authType": "BEARER"})),
+            )
+            .await
+            .unwrap();
+    }
+    let page = parse(tools.call(&state, &admin, "list_apis", &args(json!({"query": "TW", "size": 1}))).await.unwrap());
+    assert_eq!(page["totalElements"], 1);
+    assert_eq!(page["content"][0]["slug"], "twitch");
+    assert_eq!(page["content"][0]["activated"], false);
+    let by_slug = parse(tools.call(&state, &admin, "get_api", &args(json!({"slug": "spotify"}))).await.unwrap());
+    assert_eq!(by_slug["authType"], "BEARER");
+    let m = refusal(tools.call(&state, &admin, "get_api", &args(json!({"slug": "nope"}))).await);
+    assert_eq!(m, "Provider not found");
+    let taken = refusal(
+        tools
+            .call(
+                &state,
+                &admin,
+                "create_api",
+                &args(json!({"name": "Again", "slug": "spotify", "baseUrl": "https://x.example.com", "authType": "NONE"})),
+            )
+            .await,
+    );
+    assert_eq!(taken, "An API with that slug already exists");
+    db.drop().await;
+}
