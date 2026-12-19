@@ -18,3 +18,18 @@ uuid.workspace = true
 chrono.workspace = true
 thiserror.workspace = true
 anyhow.workspace = true
+http.workspace = true
+bytes.workspace = true
+reqwest.workspace = true
+rand.workspace = true
+sha2.workspace = true
+hex.workspace = true
+base64.workspace = true
+regex.workspace = true
+url.workspace = true
+form_urlencoded = "1"
+subtle = "2"
+
+[dev-dependencies]
+tower.workspace = true
+http-body-util.workspace = true
