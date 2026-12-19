@@ -8,6 +8,7 @@ import {
   useMcpServer,
   useRevokeMcpConnection,
   type Identity,
+  type McpCapability,
   type McpConnection,
 } from '../../api';
 import {
@@ -251,6 +252,8 @@ function AssistantHalf({ administrator }: { administrator: boolean }) {
         <Bullet>{t('mcp.can.services')}</Bullet>
         <Bullet>{t('mcp.can.grants')}</Bullet>
         <Bullet>{t('mcp.can.credentials')}</Bullet>
+        <Bullet>{t('mcp.can.requests')}</Bullet>
+        <Bullet>{t('mcp.can.enroll')}</Bullet>
         <Bullet>{t('mcp.can.ping')}</Bullet>
         <Bullet>{t('mcp.can.file')}</Bullet>
       </ul>
@@ -281,6 +284,26 @@ function Connections() {
       cell: (r) => <RecordCell name={`“${r.clientName}”`} note={t('mcp.authorizedOn', { date: formatDate(r.createdAt) })} />,
     },
     {
+      key: 'capabilities',
+      label: t('mcp.colCapabilities'),
+      nowrap: true,
+      cell: (r) =>
+        capabilitiesOf(r).includes('enroll') ? (
+          <span className="inline-flex items-center gap-2 text-xs">
+            <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 bg-accent" />
+            {t('mcp.capabilityEnroll')}
+          </span>
+        ) : (
+          <span className="text-text-3">{t('mcp.capabilityNone')}</span>
+        ),
+    },
+    {
+      key: 'links',
+      label: t('mcp.colLinks'),
+      nowrap: true,
+      cell: (r) => (r.urlElicitation ? t('mcp.linksOpened') : t('mcp.linksPassed')),
+    },
+    {
       key: 'used',
       label: t('mcp.colLastUsed'),
       nowrap: true,
@@ -299,7 +322,7 @@ function Connections() {
       {error && <Notice>{error}</Notice>}
       {connections.isError && <Notice>{describe(connections.error)}</Notice>}
       {connections.isPending ? (
-        <SkeletonRows rows={2} cols={3} />
+        <SkeletonRows rows={2} cols={5} />
       ) : rows.length === 0 ? (
         <Empty headline={t('mcp.connections.emptyTitle')} hint={t('mcp.connections.emptyHint')} />
       ) : (
@@ -329,6 +352,11 @@ function Connections() {
       )}
     </Block>
   );
+}
+
+/** The capabilities a connection holds, whichever of the two shapes the server lists them in. */
+function capabilitiesOf(connection: McpConnection): McpCapability[] {
+  return (connection.capabilities ?? []).map((c) => (typeof c === 'string' ? c : c.name));
 }
 
 /**

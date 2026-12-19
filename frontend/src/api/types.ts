@@ -508,6 +508,13 @@ export type McpConnection = {
   /** Null until it has made a call. */
   lastUsedAt: string | null;
   expiresAt: string;
+  /** What the person ticked at consent beyond the delegation itself. Names, or `{ name }` records. */
+  capabilities?: (McpCapability | { name: McpCapability })[];
+  /**
+   * Whether its client said it can open a link for the person (MCP's URL elicitation), so a request
+   * for a secret opens the provide page by itself instead of being passed on as text in the chat.
+   */
+  urlElicitation?: boolean;
 };
 
 export type McpServer = { url: string };

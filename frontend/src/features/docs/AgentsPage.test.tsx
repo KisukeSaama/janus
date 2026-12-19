@@ -18,7 +18,15 @@ import { AgentsPage } from './AgentsPage';
 
 const IDENTITY: Identity = { id: 'u1', username: 'ada', displayName: 'Ada Lovelace', role: 'USER' };
 
-const CONNECTION = {
+const CONNECTION: {
+  id: string;
+  clientName: string;
+  createdAt: string;
+  lastUsedAt: null;
+  expiresAt: string;
+  capabilities?: string[];
+  urlElicitation?: boolean;
+} = {
   id: 'm1',
   clientName: 'Claude Code',
   createdAt: '2026-09-01T09:00:00Z',
@@ -113,5 +121,18 @@ describe('AgentsPage', () => {
     expect(String(writes()[0][0])).toBe('/api/admin/mcp/connections/m1');
     expect(writes()[0][1].method).toBe('DELETE');
     expect(await screen.findByText(/no assistant connected|aucun assistant connecté/i)).toBeInTheDocument();
+  });
+
+  it('says what each assistant may do beyond the defaults, and whether it opens links itself', async () => {
+    connections = [
+      { ...CONNECTION, capabilities: ['enroll'], urlElicitation: true },
+      { ...CONNECTION, id: 'm2', clientName: 'Cursor', capabilities: [], urlElicitation: false },
+    ];
+    render(<AgentsPage identity={IDENTITY} />, { wrapper: Wrapper });
+
+    expect(await screen.findByText(/hands keys to new services|remet leur clé/i)).toBeInTheDocument();
+    expect(screen.getByText(/^nothing$|^rien$/i)).toBeInTheDocument();
+    expect(screen.getByText(/opens the link for you|ouvre le lien pour vous/i)).toBeInTheDocument();
+    expect(screen.getByText(/passes the link on|transmet le lien/i)).toBeInTheDocument();
   });
 });
