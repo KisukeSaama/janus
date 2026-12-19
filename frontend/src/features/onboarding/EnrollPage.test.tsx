@@ -210,6 +210,88 @@ describe('EnrollPage', () => {
     expect(screen.queryByRole('button', { name: /^approve$|^approuver$/i })).not.toBeInTheDocument();
   });
 
+  it('says a request has expired, rather than that it does not exist, for the week the server keeps it', async () => {
+    at('/enroll?code=WDJB-MJHT');
+    serve({ status: 'expired' });
+    renderPage();
+
+    expect(await screen.findByRole('heading', { name: /has expired|a expiré/i })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: /no request with this code|aucune demande/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^approve$|^approuver$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^deny$|^refuser$/i })).not.toBeInTheDocument();
+  });
+
+  it('redraws as the outcome when an approval is refused because the request lapsed meanwhile', async () => {
+    at('/enroll?code=WDJB-MJHT');
+    let lapsed = false;
+    fetchMock.mockImplementation((_: string, init?: RequestInit) => {
+      if ((init?.method ?? 'GET') !== 'GET') {
+        lapsed = true;
+        return Promise.resolve(answer(409, { detail: 'This enrolment is no longer pending' }));
+      }
+      return Promise.resolve(answer(200, { ...PENDING, status: lapsed ? 'expired' : 'pending' }));
+    });
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole('button', { name: /^approve$|^approuver$/i }));
+
+    expect(await screen.findByRole('heading', { name: /has expired|a expiré/i })).toBeInTheDocument();
+  });
+
+  it('redraws as the outcome when a denial is refused because another tab answered first', async () => {
+    at('/enroll?code=WDJB-MJHT');
+    let answered = false;
+    fetchMock.mockImplementation((_: string, init?: RequestInit) => {
+      if ((init?.method ?? 'GET') !== 'GET') {
+        answered = true;
+        return Promise.resolve(answer(409, { detail: 'This enrolment was already decided' }));
+      }
+      return Promise.resolve(answer(200, { ...PENDING, status: answered ? 'delivered' : 'pending' }));
+    });
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole('button', { name: /^deny$|^refuser$/i }));
+
+    expect(await screen.findByRole('heading', { name: /already has its key|a déjà sa clé/i })).toBeInTheDocument();
+  });
+
+  it('lets an approval be taken back until the service has collected its key', async () => {
+    at('/enroll?code=WDJB-MJHT');
+    serve({});
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole('button', { name: /^approve$|^approuver$/i }));
+    await user.click(await screen.findByRole('button', { name: /deny it after all|refuser finalement/i }));
+
+    expect(await screen.findByRole('heading', { name: /gets no key|ne reçoit pas de clé/i })).toBeInTheDocument();
+    expect(writes().map(([path]) => String(path))).toEqual([
+      '/api/admin/enrollments/WDJBMJHT/approve',
+      '/api/admin/enrollments/WDJBMJHT/deny',
+    ]);
+  });
+
+  it('offers to take back an approval found on arrival, and says so when the key was collected first', async () => {
+    at('/enroll?code=WDJB-MJHT');
+    let collected = false;
+    fetchMock.mockImplementation((_: string, init?: RequestInit) => {
+      if ((init?.method ?? 'GET') !== 'GET') {
+        collected = true;
+        return Promise.resolve(answer(409, { detail: 'This enrolment was already decided' }));
+      }
+      return Promise.resolve(answer(200, { ...PENDING, status: collected ? 'delivered' : 'approved' }));
+    });
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole('button', { name: /deny it after all|refuser finalement/i }));
+
+    expect(await screen.findByRole('heading', { name: /already has its key|a déjà sa clé/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /deny it after all|refuser finalement/i })).not.toBeInTheDocument();
+  });
+
   it('offers to try again when the request could not be read for another reason', async () => {
     at('/enroll?code=WDJB-MJHT');
     serve(500);

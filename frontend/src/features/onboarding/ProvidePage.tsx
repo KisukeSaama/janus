@@ -124,14 +124,22 @@ function Asked({ credential, children }: { credential: Credential; children: Rea
         <dt className="text-text-2">{t('provide.reference')}</dt>
         <dd className="data min-w-0 break-all">{credential.name}</dd>
 
-        <dt className="text-text-2">{t('provide.requestedBy')}</dt>
-        <dd className="min-w-0 break-words">
-          {/* The client's own name for itself, quoted as it is on the consent screen. */}
-          {credential.requestedBy ? `“${credential.requestedBy}”` : <span className="text-text-3">{t('provide.requestedByUnknown')}</span>}
-          {credential.requestedAt && (
-            <span className="data ml-2 text-xs text-text-2">{formatTimestamp(credential.requestedAt)}</span>
-          )}
-        </dd>
+        {/* Only a request has a requester. An account connection the console itself is waiting on
+            arrives here too, and saying an assistant asked for it would be untrue. */}
+        {credential.requestedAt && (
+          <>
+            <dt className="text-text-2">{t('provide.requestedBy')}</dt>
+            <dd className="min-w-0 break-words">
+              {/* The client's own name for itself, quoted as it is on the consent screen. */}
+              {credential.requestedBy ? (
+                `“${credential.requestedBy}”`
+              ) : (
+                <span className="text-text-3">{t('provide.requestedByUnknown')}</span>
+              )}
+              <span className="data ml-2 text-xs text-text-2">{formatTimestamp(credential.requestedAt)}</span>
+            </dd>
+          </>
+        )}
 
         {expires && days !== null && (
           <>
@@ -177,9 +185,16 @@ const SECRET_SHAPE: Partial<Record<AuthType, string>> = {
  * attribute, which puts the secret in the markup where anything that serialises the page — an
  * extension, a crash reporter, a saved copy — would find it. Uncontrolled, it lives only in the
  * field's own state, is read once on submit, and the field is emptied the moment Janus accepts it.
- * Nothing on this page — no echo, no toggle to reveal it, no success line that quotes it — renders it. Autofill is refused because the value belongs to another company's API, not to this
- * site, and a password manager offering the console's own sign-in here is an invitation to paste the
- * wrong secret into a vault.
+ * Nothing on this page — no echo, no toggle to reveal it, no success line that quotes it — renders
+ * it. Autofill is refused because the value belongs to another company's API, not to this site, and
+ * a password manager offering the console's own sign-in here is an invitation to paste the wrong
+ * secret into a vault.
+ *
+ * An API that also offers an account connection, and whose own credentials are not an OAuth client,
+ * needs a second value: the client that connection signs in with. The server says so itself
+ * (`connectionAwaitingSecret`), so the page asks for it exactly when it would be refused without it
+ * later, rather than re-deriving the rule. It is optional here: the key works without it, and the
+ * connection can be given its client from the console afterwards.
  */
 function SecretEntry({ credential, onProvided }: { credential: Credential; onProvided: () => void }) {
   const { t } = useI18n();
@@ -187,22 +202,38 @@ function SecretEntry({ credential, onProvided }: { credential: Credential; onPro
   const provide = useProvideSecret();
   const fieldId = useId();
   const hintId = useId();
+  const connectionId = useId();
+  const connectionHintId = useId();
   const field = useRef<HTMLInputElement>(null);
+  const connectionField = useRef<HTMLInputElement>(null);
   /** Whether anything is typed, which is all the page needs to know about the value. */
   const [filled, setFilled] = useState(false);
   const [error, setError] = useState('');
+  const needsConnection = credential.connectionAwaitingSecret === true;
+
+  function clear() {
+    if (field.current) field.current.value = '';
+    if (connectionField.current) connectionField.current.value = '';
+    setFilled(false);
+  }
 
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const secret = field.current?.value ?? '';
     if (!secret) return;
+    const connectionSecret = needsConnection ? (connectionField.current?.value ?? '') : '';
     setError('');
     try {
-      await provide.mutateAsync({ id: credential.id, secret });
-      if (field.current) field.current.value = '';
-      setFilled(false);
+      await provide.mutateAsync({ id: credential.id, secret, connectionSecret: connectionSecret || undefined });
+      clear();
       onProvided();
     } catch (x) {
+      if (x instanceof ApiError && x.status === 409) {
+        // Answered meanwhile — from another tab, or lapsed. The values go nowhere, and the refetch
+        // the mutation triggers redraws the page as whatever the credential now is.
+        clear();
+        return;
+      }
       // A refused value stays in the field to be corrected; it has gone nowhere but this page.
       setError(describe(x));
     }
@@ -239,6 +270,34 @@ function SecretEntry({ credential, onProvided }: { credential: Credential; onPro
         {hint ? `${t(hint)} ` : ''}
         {t('provide.secretHint')}
       </p>
+
+      {needsConnection && (
+        <div className="mt-5">
+          <label htmlFor={connectionId} className="stamp mb-2 block text-text-2">
+            {t('connect.connectionSecret')}
+          </label>
+          <input
+            ref={connectionField}
+            id={connectionId}
+            name="connectionSecret"
+            type="password"
+            className="field data"
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            data-1p-ignore=""
+            data-lpignore="true"
+            data-bwignore=""
+            placeholder="client_id:client_secret"
+            aria-describedby={connectionHintId}
+            disabled={provide.isPending}
+          />
+          <p id={connectionHintId} className="mt-1.5 text-xs text-text-2">
+            {t('provide.connectionSecretHint', { api: credential.providerName })}
+          </p>
+        </div>
+      )}
 
       {error && <Alert>{error}</Alert>}
 

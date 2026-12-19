@@ -24,7 +24,7 @@ const CONNECTION: {
   createdAt: string;
   lastUsedAt: null;
   expiresAt: string;
-  capabilities?: string[];
+  capabilities?: { name: string }[];
   urlElicitation?: boolean;
 } = {
   id: 'm1',
@@ -125,7 +125,7 @@ describe('AgentsPage', () => {
 
   it('says what each assistant may do beyond the defaults, and whether it opens links itself', async () => {
     connections = [
-      { ...CONNECTION, capabilities: ['enroll'], urlElicitation: true },
+      { ...CONNECTION, capabilities: [{ name: 'enroll' }], urlElicitation: true },
       { ...CONNECTION, id: 'm2', clientName: 'Cursor', capabilities: [], urlElicitation: false },
     ];
     render(<AgentsPage identity={IDENTITY} />, { wrapper: Wrapper });

@@ -126,7 +126,11 @@ function Request({ code, onOther }: { code: string; onOther: () => void }) {
   /** This page's own answer, kept so the outcome is said in its words while the record refetches. */
   const [decided, setDecided] = useState<'approved' | 'denied' | null>(null);
 
-  if (decided) return <Outcome status={decided} onOther={onOther} />;
+  // Approved is not final until the service has collected its key: until then it can be denied after
+  // all. A refusal of that (it was collected, or lapsed, meanwhile) hands back to the record.
+  const withdraw = { code, onWithdrawn: () => setDecided('denied'), onStale: () => setDecided(null) };
+
+  if (decided) return <Outcome status={decided} onOther={onOther} withdraw={decided === 'approved' ? withdraw : undefined} />;
   if (enrollment.isPending) return <Loading label={t('enroll.loading')} />;
 
   if (enrollment.isError) {
@@ -154,7 +158,9 @@ function Request({ code, onOther }: { code: string; onOther: () => void }) {
   }
 
   const record = enrollment.data;
-  if (record.status !== 'pending') return <Outcome status={record.status} onOther={onOther} />;
+  if (record.status !== 'pending') {
+    return <Outcome status={record.status} onOther={onOther} withdraw={record.status === 'approved' ? withdraw : undefined} />;
+  }
   return <Decision code={code} enrollment={record} onDecided={setDecided} onOther={onOther} />;
 }
 
@@ -185,8 +191,9 @@ function Decision({
       await decide.mutateAsync({ userCode: code, approve });
       onDecided(approve ? 'approved' : 'denied');
     } catch (x) {
-      // A refused approval is usually a second request that arrived meanwhile; the refetch the
-      // mutation triggers redraws the warning that explains it, under this sentence.
+      // A refused answer is a request that changed meanwhile: a second one arrived, it lapsed, or it
+      // was answered from another tab. The refetch the mutation triggers redraws the page as what
+      // it now is — the warning that explains a race, under this sentence, or the outcome instead.
       setError(describe(x));
       setAnswering(null);
     }
@@ -296,8 +303,19 @@ function Warning({ tone, title, children }: { tone: 'warn' | 'bad'; title: strin
   );
 }
 
+type Withdraw = { code: string; onWithdrawn: () => void; onStale: () => void };
+
 /** What is true once the request is no longer waiting, whoever answered it. */
-function Outcome({ status, onOther }: { status: Exclude<Enrollment['status'], 'pending'>; onOther: () => void }) {
+function Outcome({
+  status,
+  onOther,
+  withdraw,
+}: {
+  status: Exclude<Enrollment['status'], 'pending'>;
+  onOther: () => void;
+  /** Offered while an approval waits to be collected, which is the last moment it can be taken back. */
+  withdraw?: Withdraw;
+}) {
   const { t } = useI18n();
   const [, navigate] = useLocation();
   const ok = status === 'approved' || status === 'delivered';
@@ -312,6 +330,7 @@ function Outcome({ status, onOther }: { status: Exclude<Enrollment['status'], 'p
       <p className="mt-2 text-sm text-text-2" role="status">
         {t(`enroll.outcome.${status}Body`)}
       </p>
+      {withdraw && <WithdrawApproval {...withdraw} />}
       <div className="mt-6 flex flex-col gap-2 sm:flex-row">
         <button type="button" className="btn btn-secondary flex-1" onClick={onOther}>
           {t('enroll.other')}
@@ -325,5 +344,38 @@ function Outcome({ status, onOther }: { status: Exclude<Enrollment['status'], 'p
         </button>
       </div>
     </>
+  );
+}
+
+/**
+ * Denying an approval the service has not collected yet. The server accepts a denial until the key
+ * is delivered, so a person who realises they approved the wrong code is not left watching it go.
+ */
+function WithdrawApproval({ code, onWithdrawn, onStale }: Withdraw) {
+  const { t } = useI18n();
+  const describe = useErrorMessage();
+  const decide = useDecideEnrollment();
+  const [error, setError] = useState('');
+
+  async function deny() {
+    setError('');
+    try {
+      await decide.mutateAsync({ userCode: code, approve: false });
+      onWithdrawn();
+    } catch (x) {
+      // Collected or lapsed meanwhile: the record, refetched, says which.
+      if (x instanceof ApiError && x.status === 409) onStale();
+      else setError(describe(x));
+    }
+  }
+
+  return (
+    <div className="mt-5 border-t border-line pt-4">
+      <p className="text-xs text-text-2">{t('enroll.withdrawHint')}</p>
+      {error && <Alert>{error}</Alert>}
+      <button type="button" className="btn btn-sm btn-secondary mt-3" disabled={decide.isPending} onClick={() => void deny()}>
+        {decide.isPending ? t('common.working') : t('enroll.withdraw')}
+      </button>
+    </div>
   );
 }

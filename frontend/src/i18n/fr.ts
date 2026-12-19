@@ -143,6 +143,11 @@ export const fr: Messages = {
       goApis: 'Ouvrir vos API',
       goAssistants: 'Ouvrir Codage par IA',
     },
+    severity: {
+      critical: 'Critique',
+      warning: 'Avertissement',
+      info: 'Information',
+    },
   },
   /* ── La mise en place d’une connexion ────────────────────────────────── */
   connect: {
@@ -975,6 +980,7 @@ export const fr: Messages = {
     requestedByUnknown: 'Un assistant agissant en votre nom',
     expires: 'La demande expire',
     secretHint: 'Plus jamais affiché, ni ici ni à l’assistant.',
+    connectionSecretHint: 'Facultatif. {api} permet aussi de connecter votre compte, et cette connexion s’authentifie avec son propre client OAuth, sous la forme client_id:client_secret. Laissez vide pour l’ajouter plus tard depuis la console ; d’ici là, la connexion de compte reste inutilisable.',
     submit: 'Enregistrer dans OpenBao',
     connectLead: 'Vous vous connecterez chez {api} pour donner votre accord, puis reviendrez à la console.',
     connect: 'Se connecter chez {api}',
@@ -1021,6 +1027,8 @@ export const fr: Messages = {
     approve: 'Approuver',
     deny: 'Refuser',
     notMine: 'Ce n’est pas le code attendu ? En saisir un autre',
+    withdraw: 'Refuser finalement',
+    withdrawHint: 'Tant que le service n’a pas récupéré sa clé, cette approbation peut encore être retirée.',
     other: 'Saisir un autre code',
     openApplications: 'Ouvrir vos applications',
     notFoundTitle: 'Aucune demande avec ce code',

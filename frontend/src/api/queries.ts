@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 
-import { api, del, download, post, put } from './client';
+import { api, ApiError, del, download, post, put } from './client';
 import type {
   Account,
   AccountInput,
@@ -364,11 +364,22 @@ export function useDeleteCredential() {
 export function useProvideSecret() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, secret }: { id: string; secret: string }) =>
-      post<Credential>(`/credentials/${encodeURIComponent(id)}/secret`, { secret }),
+    mutationFn: ({ id, secret, connectionSecret }: { id: string; secret: string; connectionSecret?: string }) =>
+      post<Credential>(
+        `/credentials/${encodeURIComponent(id)}/secret`,
+        // Left out rather than sent empty: absent is "no connection client yet", which is a choice.
+        connectionSecret ? { secret, connectionSecret } : { secret },
+      ),
     onSuccess: (credential) => {
       client.setQueryData(keys.credential(credential.id), credential);
       invalidate(client, keys.credentials, keys.grants, keys.notifications, keys.traffic);
+    },
+    // A conflict means the credential stopped waiting — answered elsewhere, or lapsed — so what is
+    // on screen is out of date, and the page redraws as whatever it now is.
+    onError: (error, { id }) => {
+      if (error instanceof ApiError && error.status === 409) {
+        void client.invalidateQueries({ queryKey: keys.credential(id) });
+      }
     },
   });
 }

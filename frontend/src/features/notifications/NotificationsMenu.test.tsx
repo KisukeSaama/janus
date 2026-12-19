@@ -58,6 +58,16 @@ const ITEMS: Notification[] = [
     createdAt: '2026-12-19T04:00:00Z',
   },
   { id: 'n6', kind: 'SOMETHING_NEW', severity: 'INFO', createdAt: '2026-12-19T03:00:00Z' },
+  {
+    id: 'n7',
+    kind: 'ENROLLMENT_REPLAYED',
+    severity: 'CRITICAL',
+    applicationId: 'a2',
+    applicationName: 'ledger',
+    detail: '198.51.100.4',
+    createdAt: '2026-12-19T02:00:00Z',
+  },
+  { id: 'n8', kind: 'constructor', severity: 'unheard-of', createdAt: '2026-12-19T01:00:00Z' },
 ];
 
 const fetchMock = vi.fn();
@@ -106,6 +116,31 @@ describe('NotificationsMenu', () => {
     expect(within(dialog).getByText('something new')).toBeInTheDocument();
   });
 
+  it('says each item’s severity in words, in the tone the deadlines already use', async () => {
+    const { dialog } = await open();
+    const item = (text: RegExp | string) => within(dialog).getByText(text).closest('li')!;
+
+    const replayed = item(/used code for ledger|code déjà utilisé pour ledger/i);
+    expect(replayed).toHaveTextContent(/critical|critique/i);
+    expect(replayed.querySelector('svg')).toHaveClass('text-bad');
+
+    const again = item(/billing-worker asked for a key again|billing-worker a redemandé une clé/i);
+    expect(again).toHaveTextContent(/warning|avertissement/i);
+    expect(again.querySelector('svg')).toHaveClass('text-warn');
+
+    // The deadline keeps its stage's tone; an unknown severity reads as information, and an unknown
+    // kind named like something every object has is still only an unknown kind.
+    expect(item('github').querySelector('svg')).toHaveClass('text-warn');
+    expect(item(/^constructor$/i)).toHaveTextContent(/information/i);
+  });
+
+  it('names the API beside a credential an alert is about', async () => {
+    const { dialog } = await open();
+
+    const lapsed = within(dialog).getByText(/request for stripe lapsed|demande pour stripe a expiré/i).closest('li')!;
+    expect(within(lapsed).getByText('Stripe')).toBeInTheDocument();
+  });
+
   it('leads a key request alert to the enrollment page', async () => {
     const { user, dialog } = await open();
 
@@ -118,7 +153,7 @@ describe('NotificationsMenu', () => {
   it('leads the other alerts to the page that holds their record', async () => {
     const { user, dialog, onNavigate } = await open();
 
-    await user.click(within(dialog).getByRole('button', { name: /open your applications|ouvrir vos applications/i }));
+    await user.click(within(dialog).getAllByRole('button', { name: /open your applications|ouvrir vos applications/i })[0]);
     expect(onNavigate).toHaveBeenLastCalledWith('applications');
 
     await user.click(await screen.findByRole('button', { name: /notifications/i }));

@@ -31,7 +31,15 @@ const TONE_TEXT: Record<'bad' | 'warn' | 'info', string> = {
   info: 'text-text-3',
 };
 
+/** The backend's severities, drawn in the tones the expiry stages already use. */
 const SEVERITY_TONE: Record<string, 'bad' | 'warn' | 'info'> = { CRITICAL: 'bad', WARN: 'warn', INFO: 'info' };
+
+/** Said as well as coloured, so the tone is not the only place the severity is. */
+const TONE_LABEL: Record<'bad' | 'warn' | 'info', MessageKey> = {
+  bad: 'notifications.severity.critical',
+  warn: 'notifications.severity.warning',
+  info: 'notifications.severity.info',
+};
 
 /** An expiry is the one kind with a stage and a deadline; a server that names no kind only raises those. */
 function isExpiry(notification: Notification): boolean {
@@ -40,14 +48,16 @@ function isExpiry(notification: Notification): boolean {
 
 function toneOf(notification: Notification): 'bad' | 'warn' | 'info' {
   if (isExpiry(notification) && notification.stage) return STAGE_TONE[notification.stage];
-  return SEVERITY_TONE[notification.severity] ?? 'info';
+  // Own keys only, and read in any case: an unknown severity is information, not a crash.
+  const severity = String(notification.severity ?? '').toUpperCase();
+  return Object.hasOwn(SEVERITY_TONE, severity) ? SEVERITY_TONE[severity] : 'info';
 }
 
 function StageIcon({ notification }: { notification: Notification }) {
   const tone = toneOf(notification);
   // A replayed code is the one alert that means something holds a copy of what it should not.
   const Icon = tone === 'info' ? Info : notification.kind === 'ENROLLMENT_REPLAYED' ? ShieldAlert : AlertTriangle;
-  return <Icon size={16} strokeWidth={2.25} className={`mt-0.5 shrink-0 ${TONE_TEXT[tone]}`} />;
+  return <Icon size={16} strokeWidth={2.25} aria-hidden="true" className={`mt-0.5 shrink-0 ${TONE_TEXT[tone]}`} />;
 }
 
 /**
@@ -99,6 +109,11 @@ const ALERTS: Record<string, Alert> = {
 /** The record an announcement is about, by the name it had when it was raised. */
 function subjectOf(notification: Notification): string {
   return notification.applicationName ?? notification.credentialName ?? notification.providerName ?? '';
+}
+
+/** The API a credential belongs to, under its name, as the expiry lines already show it. */
+function apiOf(notification: Notification): string | undefined {
+  return !notification.applicationName && notification.credentialName ? notification.providerName : undefined;
 }
 
 export function NotificationsMenu({ onNavigate }: { onNavigate?: (page: Page) => void }) {
@@ -182,8 +197,10 @@ export function NotificationsMenu({ onNavigate }: { onNavigate?: (page: Page) =>
           ) : (
             <ul className="max-h-[min(26rem,calc(100svh-13rem))] divide-y divide-line overflow-y-auto">
               {items.map((item) => {
-                const alert = isExpiry(item) ? undefined : ALERTS[item.kind ?? ''];
+                const alert = !isExpiry(item) && item.kind && Object.hasOwn(ALERTS, item.kind) ? ALERTS[item.kind] : undefined;
                 const subject = subjectOf(item);
+                const api = apiOf(item);
+                const severity = <span className="sr-only">{t(TONE_LABEL[toneOf(item)])}: </span>;
                 return (
                   <li key={item.id} className="flex items-start gap-3 px-4 py-3">
                     <StageIcon notification={item} />
@@ -191,8 +208,10 @@ export function NotificationsMenu({ onNavigate }: { onNavigate?: (page: Page) =>
                       {alert ? (
                         <>
                           <p className={`text-sm ${item.readAt ? 'text-text-2' : 'font-medium'}`}>
+                            {severity}
                             {t(alert.title, { name: subject })}
                           </p>
+                          {api && <p className="mt-0.5 truncate text-xs text-text-2">{api}</p>}
                           <p className="mt-0.5 text-xs text-text-2">{t(alert.body)}</p>
                           {item.detail && <p className="data mt-1 break-all text-xs text-text-2">{item.detail}</p>}
                           {onNavigate && (
@@ -204,6 +223,7 @@ export function NotificationsMenu({ onNavigate }: { onNavigate?: (page: Page) =>
                       ) : isExpiry(item) ? (
                         <>
                           <p className={`truncate text-sm ${item.readAt ? 'text-text-2' : 'font-medium'}`}>
+                            {severity}
                             {item.credentialName}
                           </p>
                           <p className="mt-0.5 truncate text-xs text-text-2">{item.providerName}</p>
@@ -215,6 +235,7 @@ export function NotificationsMenu({ onNavigate }: { onNavigate?: (page: Page) =>
                         // A kind this console does not know yet: said in the backend's own words.
                         <>
                           <p className={`text-sm ${item.readAt ? 'text-text-2' : 'font-medium'}`}>
+                            {severity}
                             {item.kind?.replaceAll('_', ' ').toLowerCase()}
                           </p>
                           {subject && <p className="mt-0.5 truncate text-xs text-text-2">{subject}</p>}

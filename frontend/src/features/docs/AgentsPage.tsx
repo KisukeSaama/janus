@@ -354,9 +354,9 @@ function Connections() {
   );
 }
 
-/** The capabilities a connection holds, whichever of the two shapes the server lists them in. */
+/** The capabilities a connection holds, by name. */
 function capabilitiesOf(connection: McpConnection): McpCapability[] {
-  return (connection.capabilities ?? []).map((c) => (typeof c === 'string' ? c : c.name));
+  return (connection.capabilities ?? []).map((c) => c.name);
 }
 
 /**

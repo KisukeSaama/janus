@@ -192,6 +192,29 @@ describe('ConsentPage', () => {
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
   });
 
+  it('never sends a name it does not know, not even one every object already has', async () => {
+    fetchMock.mockImplementation((path: string, init?: RequestInit) =>
+      Promise.resolve(
+        (init?.method ?? 'GET') === 'GET'
+          ? answer(200, {
+              ...REQUEST,
+              capabilities: [{ name: 'constructor' }, { name: 'toString' }, { name: '__proto__' }, {}, { name: 'enroll' }],
+            })
+          : answer(200, { redirectUrl: 'https://assistant.example.net/callback?code=abc' }),
+      ),
+    );
+    const user = userEvent.setup();
+    renderConsent();
+
+    // Only the one this screen can explain is drawn, and only it can be granted.
+    expect(await screen.findAllByRole('checkbox')).toHaveLength(1);
+    await user.click(screen.getByRole('checkbox', { name: /hand keys|remettre leur clé/i }));
+    await user.click(screen.getByRole('button', { name: /^approve$|^approuver$/i }));
+
+    await waitFor(() => expect(leaveFor).toHaveBeenCalledOnce());
+    expect(JSON.parse(String(writes()[0][1].body))).toEqual({ capabilities: ['enroll'] });
+  });
+
   it('sends no capabilities with a refusal, whatever was ticked', async () => {
     fetchMock.mockImplementation((path: string, init?: RequestInit) =>
       Promise.resolve(

@@ -160,6 +160,92 @@ describe('ProvidePage', () => {
     expect(writes().map(([path]) => String(path))).toEqual(['/api/admin/credentials/c1/authorization']);
   });
 
+  it('asks for the connection’s own OAuth client when the server says the API needs one', async () => {
+    serve({ connectionAwaitingSecret: true, connectionAuthorizationUrl: 'https://stripe.example/authorize' });
+    const user = userEvent.setup();
+    const { container } = renderPage();
+
+    const connection = await screen.findByLabelText(/connection’s client id|identifiants oauth de la connexion/i);
+    // The same rules as the key itself: never shown, never autofilled, never in the markup.
+    expect(connection).toHaveAttribute('type', 'password');
+    expect(connection).toHaveAttribute('autocomplete', 'off');
+    expect(connection).toHaveAttribute('data-1p-ignore');
+    expect(connection).not.toBeRequired();
+
+    await user.type(screen.getByLabelText(/secret itself|secret lui-même/i), SENTINEL);
+    await user.type(connection, `client:${SENTINEL}-connection`);
+    expect(container.innerHTML).not.toContain(SENTINEL);
+    await user.click(screen.getByRole('button', { name: /store in openbao|enregistrer dans openbao/i }));
+
+    expect(await screen.findByRole('heading', { name: /has its secret|a son secret/i })).toBeInTheDocument();
+    expect(JSON.parse(String(writes()[0][1].body))).toEqual({
+      secret: SENTINEL,
+      connectionSecret: `client:${SENTINEL}-connection`,
+    });
+    expect(document.body.innerHTML).not.toContain(SENTINEL);
+  });
+
+  it('leaves the connection’s client out when it is left empty, and never asks for it otherwise', async () => {
+    serve({ connectionAwaitingSecret: true, connectionAuthorizationUrl: 'https://stripe.example/authorize' });
+    const user = userEvent.setup();
+    const { unmount } = renderPage();
+
+    await user.type(await screen.findByLabelText(/secret itself|secret lui-même/i), SENTINEL);
+    await user.click(screen.getByRole('button', { name: /store in openbao|enregistrer dans openbao/i }));
+    await screen.findByRole('heading', { name: /has its secret|a son secret/i });
+    expect(JSON.parse(String(writes()[0][1].body))).toEqual({ secret: SENTINEL });
+    unmount();
+
+    serve({ connectionAwaitingSecret: false });
+    renderPage();
+    await screen.findByLabelText(/secret itself|secret lui-même/i);
+    expect(screen.queryByLabelText(/connection’s client id|identifiants oauth de la connexion/i)).not.toBeInTheDocument();
+  });
+
+  it('redraws as what the credential now is when it was answered meanwhile', async () => {
+    let answered = false;
+    fetchMock.mockImplementation((_: string, init?: RequestInit) => {
+      if ((init?.method ?? 'GET') !== 'GET') {
+        answered = true;
+        return Promise.resolve(answer(409, { detail: 'This credential is not waiting for a secret' }));
+      }
+      return Promise.resolve(
+        answer(200, answered ? { ...REQUESTED, status: 'ready', requestedAt: null, requestExpiresAt: null } : REQUESTED),
+      );
+    });
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.type(await screen.findByLabelText(/secret itself|secret lui-même/i), SENTINEL);
+    await user.click(screen.getByRole('button', { name: /store in openbao|enregistrer dans openbao/i }));
+
+    expect(await screen.findByRole('heading', { name: /already has its secret|a déjà son secret/i })).toBeInTheDocument();
+    expect(document.querySelector('input')).toBeNull();
+    expect(document.body.innerHTML).not.toContain(SENTINEL);
+  });
+
+  it('names no requester, and no deadline, on a credential nobody requested', async () => {
+    serve({
+      status: 'awaiting_connection',
+      awaitingAuthorization: true,
+      requestedAt: null,
+      requestExpiresAt: null,
+      requestedBy: undefined,
+    });
+    renderPage();
+
+    expect(await screen.findByRole('button', { name: /connect at stripe|se connecter chez stripe/i })).toBeInTheDocument();
+    expect(screen.queryByText(/requested by|demandé par/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/request expires|la demande expire/i)).not.toBeInTheDocument();
+  });
+
+  it('says an assistant asked when the request names no client', async () => {
+    serve({ requestedBy: undefined });
+    renderPage();
+
+    expect(await screen.findByText(/an assistant acting as you|un assistant agissant en votre nom/i)).toBeInTheDocument();
+  });
+
   it('says a request has expired, and offers nothing to type into', async () => {
     serve({ status: 'expired' });
     renderPage();

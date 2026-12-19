@@ -129,7 +129,11 @@ function Decision({ id, identity, request }: { id: string; identity: Identity; r
    * can explain are drawn: a capability granted from a box whose consequence nobody read is not
    * consent, so an unknown name from a newer server is simply never offered.
    */
-  const offered = (request.capabilities ?? []).map((c) => c.name).filter((name) => name in CAPABILITY);
+  // Own keys only: `in` would also find `constructor` and the rest of the prototype, and a name the
+  // screen cannot explain must never reach the approval.
+  const offered = (request.capabilities ?? [])
+    .map((c) => c?.name)
+    .filter((name): name is McpCapability => typeof name === 'string' && Object.hasOwn(CAPABILITY, name));
   const [granted, setGranted] = useState<McpCapability[]>([]);
 
   async function answer(approve: boolean) {

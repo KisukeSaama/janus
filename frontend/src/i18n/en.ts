@@ -146,6 +146,11 @@ export const en = {
       goApis: 'Open your APIs',
       goAssistants: 'Open AI coding',
     },
+    severity: {
+      critical: 'Critical',
+      warning: 'Warning',
+      info: 'Information',
+    },
   },
   /* ── The connection wizard ───────────────────────────────────────────── */
   connect: {
@@ -979,6 +984,7 @@ export const en = {
     requestedByUnknown: 'An assistant acting as you',
     expires: 'Request expires',
     secretHint: 'Never shown again, here or to the assistant.',
+    connectionSecretHint: 'Optional. {api} also lets your account be connected, and that connection signs in with an OAuth client of its own, as client_id:client_secret. Leave it empty to add it from the console later; until then the account connection cannot be used.',
     submit: 'Store in OpenBao',
     connectLead: 'You will sign in at {api} and agree there, then come back to the console.',
     connect: 'Connect at {api}',
@@ -1025,6 +1031,8 @@ export const en = {
     approve: 'Approve',
     deny: 'Deny',
     notMine: 'Not the code you expected? Enter another',
+    withdraw: 'Deny it after all',
+    withdrawHint: 'Until the service collects its key, this approval can still be taken back.',
     other: 'Enter another code',
     openApplications: 'Open your applications',
     notFoundTitle: 'No request with this code',

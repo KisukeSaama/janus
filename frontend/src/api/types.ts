@@ -171,11 +171,15 @@ export type Credential = {
    * page. Absent from a server that predates requests, which only ever held ready ones.
    */
   status?: CredentialStatus;
-  /** When an assistant asked for it, and when the request lapses. Null on a credential not requested. */
+  /** When an assistant asked for it. Null on a credential nobody requested. */
   requestedAt?: string | null;
+  /** When the request lapses. Null on one not requested, and once the request has been answered. */
   requestExpiresAt?: string | null;
-  /** The name the assistant that asked calls itself, when the server recorded one. A claim, not an identity. */
-  requestedBy?: string | null;
+  /**
+   * The name the assistant that asked calls itself. A claim, not an identity; omitted on anything an
+   * assistant did not request.
+   */
+  requestedBy?: string;
   createdAt: string;
   updatedAt?: string;
 } & SignatureFields &
@@ -288,8 +292,8 @@ export type Notification = {
   /** Absent from a server that only ever raised expiries, which reads as one. */
   kind?: NotificationKind | (string & {});
   stage?: ExpiryStage;
-  /** INFO, WARN, CRITICAL — the backend's own reading of the stage or the alert. */
-  severity: string;
+  /** The backend's own reading of the stage or the alert; set on every item. */
+  severity: NotificationSeverity | (string & {});
   credentialId?: string;
   credentialName?: string;
   providerName?: string;
@@ -300,6 +304,8 @@ export type Notification = {
   createdAt: string;
   readAt?: string;
 };
+
+export type NotificationSeverity = 'INFO' | 'WARN' | 'CRITICAL';
 
 export type NotificationKind =
   | 'CREDENTIAL_EXPIRY'
@@ -527,8 +533,8 @@ export type McpConnection = {
   /** Null until it has made a call. */
   lastUsedAt: string | null;
   expiresAt: string;
-  /** What the person ticked at consent beyond the delegation itself. Names, or `{ name }` records. */
-  capabilities?: (McpCapability | { name: McpCapability })[];
+  /** What the person ticked at consent beyond the delegation itself, in the consent screen's shape. */
+  capabilities?: { name: McpCapability }[];
   /**
    * Whether its client said it can open a link for the person (MCP's URL elicitation), so a request
    * for a secret opens the provide page by itself instead of being passed on as text in the chat.
