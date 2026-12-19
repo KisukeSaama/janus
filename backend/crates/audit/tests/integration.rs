@@ -133,10 +133,8 @@ fn sorted(mut v: Vec<Uuid>) -> Vec<Uuid> {
 
 fn wide(owner: Uuid, outcome: Option<&str>) -> Window {
     Window {
-        owner,
         outcome: outcome.map(str::to_string),
-        from: Utc::now() - Duration::hours(1),
-        until: Utc::now() + Duration::hours(1),
+        ..Window::of(owner, Utc::now() - Duration::hours(1), Utc::now() + Duration::hours(1))
     }
 }
 
@@ -192,6 +190,8 @@ async fn the_console_reads_its_own_journal_a_page_at_a_time() {
     assert_eq!(first["requestPath"], "/spotify/v1/me");
     assert_eq!(first["statusCode"], 200);
     assert!(first.get("actorId").is_none() && first.get("providerId").is_none() && first.get("ownerId").is_none());
+    // Journalled without a duration: the field is there and says so.
+    assert_eq!(first.get("durationMs"), Some(&Value::Null));
     assert_eq!(body["content"][1]["id"], older.to_string());
 
     let r = h.get("/api/admin/audit-events?page=1&size=1").await;
@@ -252,6 +252,348 @@ async fn the_export_carries_the_same_window_as_a_file() {
     assert!(text.contains("/spotify/v1/me"));
     assert_eq!(text.lines().count(), 2, "{text}");
     assert!(text.contains("\"2026-08-01T08:30:00Z\",\"APPLICATION\",,,\"GATEWAY_REQUEST\",\"ERROR\""));
+    h.db.drop().await;
+}
+
+// --- The redesigned console's filters, summary and durations --------------------------------------
+
+/// One event, stated in full.
+struct Stated<'a> {
+    owner: Uuid,
+    actor_type: &'a str,
+    actor_id: Option<String>,
+    actor_label: Option<&'a str>,
+    action: &'a str,
+    outcome: &'a str,
+    provider: Option<Uuid>,
+    path: Option<&'a str>,
+    detail: Option<&'a str>,
+    duration_ms: Option<i32>,
+    at: DateTime<Utc>,
+}
+
+impl Stated<'_> {
+    fn call(owner: Uuid, application: Uuid, provider: Option<Uuid>, at: DateTime<Utc>) -> Stated<'static> {
+        Stated {
+            owner,
+            actor_type: "APPLICATION",
+            actor_id: Some(application.to_string()),
+            actor_label: None,
+            action: "GATEWAY_REQUEST",
+            outcome: "SUCCESS",
+            provider,
+            path: Some("/v1/charges"),
+            detail: Some("MISS"),
+            duration_ms: Some(12),
+            at,
+        }
+    }
+
+    fn change(owner: Uuid, action: &'static str, at: DateTime<Utc>) -> Stated<'static> {
+        Stated {
+            owner,
+            actor_type: "ADMIN",
+            actor_id: Some(owner.to_string()),
+            actor_label: Some("kisuke"),
+            action,
+            outcome: "SUCCESS",
+            provider: None,
+            path: None,
+            detail: None,
+            duration_ms: None,
+            at,
+        }
+    }
+
+    async fn write(self, db: &PgPool) -> Uuid {
+        let id = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO audit_events (id, occurred_at, actor_type, actor_id, actor_label, owner_id, action, outcome, \
+             provider_id, request_method, request_path, status_code, detail, correlation_id, duration_ms) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'GET', $10, 200, $11, $12, $13)",
+        )
+        .bind(id)
+        .bind(self.at)
+        .bind(self.actor_type)
+        .bind(self.actor_id)
+        .bind(self.actor_label)
+        .bind(self.owner)
+        .bind(self.action)
+        .bind(self.outcome)
+        .bind(self.provider)
+        .bind(self.path)
+        .bind(self.detail)
+        .bind(format!("correlation-{id}"))
+        .bind(self.duration_ms)
+        .execute(db)
+        .await
+        .unwrap();
+        id
+    }
+}
+
+async fn application(db: &PgPool, owner: Uuid, name: &str) -> Uuid {
+    let id = Uuid::new_v4();
+    sqlx::query("INSERT INTO applications (id, name, api_key_hash, owner_id) VALUES ($1, $2, 'x', $3)")
+        .bind(id)
+        .bind(name)
+        .bind(owner)
+        .execute(db)
+        .await
+        .unwrap();
+    id
+}
+
+async fn provider(db: &PgPool, slug: &str) -> Uuid {
+    let id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO providers (id, name, slug, base_url, auth_type) VALUES ($1, $2, $2, 'https://api.example.com', 'BEARER')",
+    )
+    .bind(id)
+    .bind(slug)
+    .execute(db)
+    .await
+    .unwrap();
+    id
+}
+
+const NONE: Vec<Uuid> = Vec::new();
+
+/// The identifiers a listing answers, in its order.
+fn listed(reply: &Reply) -> Vec<Uuid> {
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    let body = reply.json();
+    let ids: Vec<Uuid> =
+        body["content"].as_array().unwrap().iter().map(|e| e["id"].as_str().unwrap().parse().unwrap()).collect();
+    assert_eq!(body["totalElements"], ids.len(), "the count is filtered like the page");
+    ids
+}
+
+#[tokio::test]
+async fn the_journal_narrows_by_kind_service_and_api() {
+    let Some(h) = harness().await else { return };
+    let db = &h.db.pool;
+    let at = DateTime::parse_from_rfc3339("2026-08-01T08:30:00Z").unwrap().with_timezone(&Utc);
+    let (billing, mailer) = (application(db, KISUKE, "billing").await, application(db, KISUKE, "mailer").await);
+    let (stripe, sendgrid) = (provider(db, "stripe").await, provider(db, "sendgrid").await);
+    let billing_stripe = Stated::call(KISUKE, billing, Some(stripe), at).write(db).await;
+    let billing_sendgrid =
+        Stated { outcome: "DENIED", ..Stated::call(KISUKE, billing, Some(sendgrid), at - Duration::minutes(1)) }
+            .write(db)
+            .await;
+    let mailer_sendgrid = Stated::call(KISUKE, mailer, Some(sendgrid), at - Duration::minutes(2)).write(db).await;
+    let unrouted = Stated::call(KISUKE, mailer, None, at - Duration::minutes(3)).write(db).await;
+    let created = Stated::change(KISUKE, "APPLICATION_CREATED", at - Duration::minutes(4)).write(db).await;
+    let granted =
+        Stated { provider: Some(stripe), ..Stated::change(KISUKE, "GRANT_CREATED", at - Duration::minutes(5)) }
+            .write(db)
+            .await;
+
+    let r = h.get("/api/admin/audit-events?kind=gateway").await;
+    assert_eq!(listed(&r), vec![billing_stripe, billing_sendgrid, mailer_sendgrid, unrouted]);
+    let first = &r.json()["content"][0];
+    assert_eq!(first["durationMs"], 12);
+    assert_eq!(first["providerId"], stripe.to_string());
+    let r = h.get("/api/admin/audit-events?kind=admin").await;
+    assert_eq!(listed(&r), vec![created, granted]);
+    assert_eq!(r.json()["content"][0]["durationMs"], Value::Null);
+    assert_eq!(r.json()["content"][0]["actorLabel"], "kisuke");
+
+    let r = h.get(&format!("/api/admin/audit-events?applicationId={billing}")).await;
+    assert_eq!(listed(&r), vec![billing_stripe, billing_sendgrid]);
+    // An API's events are the calls made to it and the changes that named it.
+    let r = h.get(&format!("/api/admin/audit-events?providerId={stripe}")).await;
+    assert_eq!(listed(&r), vec![billing_stripe, granted]);
+    let r = h.get(&format!("/api/admin/audit-events?providerId={stripe}&kind=gateway")).await;
+    assert_eq!(listed(&r), vec![billing_stripe]);
+
+    // Every filter combines with every other, with the outcome, the span and the paging.
+    let r = h.get(&format!("/api/admin/audit-events?applicationId={billing}&providerId={sendgrid}")).await;
+    assert_eq!(listed(&r), vec![billing_sendgrid]);
+    let r = h.get(&format!("/api/admin/audit-events?providerId={sendgrid}&outcome=SUCCESS")).await;
+    assert_eq!(listed(&r), vec![mailer_sendgrid]);
+    let r = h.get(&format!("/api/admin/audit-events?applicationId={mailer}&kind=admin")).await;
+    assert_eq!(listed(&r), NONE);
+    let r = h.get(&format!("/api/admin/audit-events?applicationId={mailer}&from=2026-08-01T08:27:30Z")).await;
+    assert_eq!(listed(&r), vec![mailer_sendgrid]);
+    let r = h.get("/api/admin/audit-events?kind=gateway&page=1&size=3").await;
+    let body = r.json();
+    assert_eq!((body["totalElements"].as_i64(), body["totalPages"].as_i64()), (Some(4), Some(2)));
+    assert_eq!(body["content"][0]["id"], unrouted.to_string());
+
+    // The file carries the same filters as the page.
+    let r = h.get(&format!("/api/admin/audit-events/export?applicationId={billing}&kind=gateway")).await;
+    assert_eq!(r.text().lines().count(), 3, "{}", r.text());
+
+    for bad in ["kind=traffic", "applicationId=billing", "providerId=1"] {
+        let r = h.get(&format!("/api/admin/audit-events?{bad}")).await;
+        assert_problem(&r, 400, "validation_failed");
+    }
+    h.db.drop().await;
+}
+
+#[tokio::test]
+async fn the_journal_is_searched_as_text_and_never_as_a_pattern() {
+    let Some(h) = harness().await else { return };
+    let db = &h.db.pool;
+    let at = DateTime::parse_from_rfc3339("2026-08-01T08:30:00Z").unwrap().with_timezone(&Utc);
+    let billing = application(db, KISUKE, "Billing worker").await;
+    let stripe = provider(db, "stripe-eu").await;
+    let by_path =
+        Stated { path: Some("/v1/Invoices/42"), ..Stated::call(KISUKE, Uuid::new_v4(), None, at) }.write(db).await;
+    let by_detail = Stated {
+        detail: Some("grant_missing: 100% of_quota"),
+        ..Stated::call(KISUKE, Uuid::new_v4(), None, at - Duration::minutes(1))
+    }
+    .write(db)
+    .await;
+    let by_label =
+        Stated { actor_label: Some("Urahara"), ..Stated::change(KISUKE, "SETTINGS_UPDATED", at) }.write(db).await;
+    let by_service = Stated::call(KISUKE, billing, None, at - Duration::minutes(2)).write(db).await;
+    let by_api = Stated::call(KISUKE, Uuid::new_v4(), Some(stripe), at - Duration::minutes(3)).write(db).await;
+
+    let find = async |q: &str| {
+        let mut ids = listed(&h.get(&format!("/api/admin/audit-events?q={q}")).await);
+        ids.sort();
+        ids
+    };
+    // Case is ignored, and the text may sit anywhere in the value.
+    assert_eq!(find("invoices").await, vec![by_path]);
+    assert_eq!(find("GRANT_MISSING").await, vec![by_detail]);
+    assert_eq!(find("rahar").await, vec![by_label]);
+    assert_eq!(find("billing%20w").await, vec![by_service]);
+    assert_eq!(find("STRIPE").await, vec![by_api]);
+    assert_eq!(find("%20%20v1/invoices%20").await, vec![by_path], "surrounding blanks are not searched for");
+    assert_eq!(find("nothing-like-it").await, NONE);
+
+    // The operator's own characters are searched for, not obeyed: `%` and `_` match themselves.
+    assert_eq!(find("%25").await, vec![by_detail], "a percent sign matches only itself");
+    assert_eq!(find("100%25").await, vec![by_detail]);
+    assert_eq!(find("of_quota").await, vec![by_detail]);
+    assert_eq!(find("of%25quota").await, NONE);
+    assert_eq!(find("v1_Invoices").await, NONE, "an underscore is not any character");
+    assert_eq!(find("%5C").await, NONE, "the escape character is text too");
+    // And a quote ends nothing: the text is a bound parameter.
+    assert_eq!(find("'%20OR%20'1'='1").await, NONE);
+    assert_eq!(find("');%20DROP%20TABLE%20audit_events;%20--").await, NONE);
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_events").fetch_one(db).await.unwrap();
+    assert_eq!(left, 5);
+
+    // It combines with the other filters, and its length is bounded.
+    let r = h.get("/api/admin/audit-events?q=v1&kind=admin").await;
+    assert_eq!(listed(&r), NONE);
+    let r = h.get(&format!("/api/admin/audit-events?q=charges&applicationId={billing}")).await;
+    assert_eq!(listed(&r), vec![by_service]);
+    let r = h.get(&format!("/api/admin/audit-events?q={}", "a".repeat(100))).await;
+    assert_eq!(r.status, StatusCode::OK);
+    let r = h.get(&format!("/api/admin/audit-events?q={}", "a".repeat(101))).await;
+    assert_problem(&r, 400, "validation_failed");
+    assert_eq!(r.json()["detail"], "Parameter 'q' must be at most 100 characters");
+    h.db.drop().await;
+}
+
+#[tokio::test]
+async fn the_summary_counts_the_calls_of_a_span_and_those_that_failed() {
+    let Some(h) = harness().await else { return };
+    let db = &h.db.pool;
+    let at = DateTime::parse_from_rfc3339("2026-08-01T08:30:00Z").unwrap().with_timezone(&Utc);
+    let app = Uuid::new_v4();
+    for (outcome, minutes) in [("SUCCESS", 0), ("SUCCESS", 1), ("DENIED", 2), ("THROTTLED", 3), ("ERROR", 4)] {
+        Stated { outcome, ..Stated::call(KISUKE, app, None, at - Duration::minutes(minutes)) }.write(db).await;
+    }
+    // Not calls: a change, and a refused sign-in.
+    Stated::change(KISUKE, "GRANT_CREATED", at).write(db).await;
+    Stated { outcome: "DENIED", ..Stated::change(KISUKE, "ADMIN_AUTHENTICATION", at) }.write(db).await;
+
+    let r = h.get("/api/admin/audit-events/summary").await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text());
+    assert_eq!(r.text(), r#"{"calls":5,"failed":3}"#);
+    // From inclusive, to exclusive, like the listing.
+    let r = h.get("/api/admin/audit-events/summary?from=2026-08-01T08:27:00Z&to=2026-08-01T08:30:00Z").await;
+    assert_eq!(r.json(), serde_json::json!({"calls": 3, "failed": 2}));
+    let r = h.get("/api/admin/audit-events/summary?from=2027-01-01T00:00:00Z").await;
+    assert_eq!(r.json(), serde_json::json!({"calls": 0, "failed": 0}));
+
+    let r = h.get("/api/admin/audit-events/summary?from=2026-08-02T00:00:00Z&to=2026-08-01T00:00:00Z").await;
+    assert_problem(&r, 400, "bad_request");
+    let r = h.get("/api/admin/audit-events/summary?to=soon").await;
+    assert_problem(&r, 400, "validation_failed");
+    h.db.drop().await;
+}
+
+#[tokio::test]
+async fn nobody_reads_or_counts_somebody_elses_events_through_a_filter() {
+    let Some(h) = harness().await else { return };
+    let db = &h.db.pool;
+    let ada = h.account("ada").await;
+    let at = Utc::now() - Duration::minutes(5);
+    let theirs = application(db, KISUKE, "billing").await;
+    let stripe = provider(db, "stripe").await;
+    let call = Stated {
+        outcome: "ERROR",
+        actor_label: Some("billing-secret-label"),
+        ..Stated::call(KISUKE, theirs, Some(stripe), at)
+    }
+    .write(db)
+    .await;
+
+    // Its owner finds it every way there is.
+    for filter in [
+        format!("applicationId={theirs}"),
+        format!("providerId={stripe}"),
+        "kind=gateway".into(),
+        "q=billing".into(),
+        "q=charges".into(),
+        "q=stripe".into(),
+    ] {
+        assert_eq!(listed(&h.get(&format!("/api/admin/audit-events?{filter}")).await), vec![call], "{filter}");
+    }
+    assert_eq!(h.get("/api/admin/audit-events/summary").await.json(), serde_json::json!({"calls": 1, "failed": 1}));
+
+    // Somebody else, naming the same service, API and text, finds nothing and counts nothing: not
+    // even with a service of the same name, or with an event of their own that names the service.
+    application(db, ada, "billing").await;
+    let own = Stated::change(ada, "SETTINGS_UPDATED", at).write(db).await;
+    for filter in [
+        format!("applicationId={theirs}"),
+        format!("providerId={stripe}"),
+        "kind=gateway".into(),
+        "q=billing".into(),
+        "q=charges".into(),
+        "q=stripe".into(),
+        "q=%25".into(),
+    ] {
+        let r = h.send(Method::GET, &format!("/api/admin/audit-events?{filter}"), "ada").await;
+        assert_eq!(listed(&r), NONE, "{filter}");
+        let r = h.send(Method::GET, &format!("/api/admin/audit-events/export?{filter}"), "ada").await;
+        assert_eq!(r.text().lines().count(), 1, "{filter}: {}", r.text());
+    }
+    let r = h.send(Method::GET, "/api/admin/audit-events", "ada").await;
+    assert_eq!(listed(&r), vec![own]);
+    let r = h.send(Method::GET, "/api/admin/audit-events/summary", "ada").await;
+    assert_eq!(r.json(), serde_json::json!({"calls": 0, "failed": 0}));
+
+    // A service that changed hands keeps its past with whoever owned it then: its new owner does
+    // not find the old calls by its name, and its old owner no longer finds them by a name that is
+    // no longer theirs to read.
+    sqlx::query("UPDATE applications SET owner_id = $2, name = 'renamed-by-ada' WHERE id = $1")
+        .bind(theirs)
+        .bind(ada)
+        .execute(db)
+        .await
+        .unwrap();
+    let r = h.send(Method::GET, "/api/admin/audit-events?q=renamed", "ada").await;
+    assert_eq!(listed(&r), NONE);
+    assert_eq!(listed(&h.get("/api/admin/audit-events?q=renamed").await), NONE);
+    assert_eq!(listed(&h.get(&format!("/api/admin/audit-events?applicationId={theirs}")).await), vec![call]);
+
+    // Signed out, there is nothing to ask.
+    let anonymous = Request::builder()
+        .uri("/api/admin/audit-events/summary")
+        .header("host", "localhost:8080")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(h.app.clone().oneshot(anonymous).await.unwrap().status(), StatusCode::UNAUTHORIZED);
     h.db.drop().await;
 }
 

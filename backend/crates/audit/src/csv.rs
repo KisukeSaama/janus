@@ -69,6 +69,7 @@ mod tests {
             status_code: None,
             detail: None,
             correlation_id: "correlation".into(),
+            duration_ms: None,
         }
     }
 

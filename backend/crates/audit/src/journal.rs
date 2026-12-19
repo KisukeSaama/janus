@@ -1,10 +1,14 @@
 //! Reading the journal (`AuditAdminController.java`, `AuditEventRepository.search*`).
 //!
-//! - `GET /api/admin/audit-events?page&size&outcome&from&to` — one page of the caller's own events.
-//! - `GET /api/admin/audit-events/export?outcome&from&to` — the same window as a CSV file.
+//! - `GET /api/admin/audit-events?page&size&outcome&from&to&kind&applicationId&providerId&q` — one
+//!   page of the caller's own events.
+//! - `GET /api/admin/audit-events/export?…` — the same window as a CSV file.
+//! - `GET /api/admin/audit-events/summary?from&to` — how many proxied calls the window holds and
+//!   how many of them failed.
 //!
 //! An owner sees what happened to their own records and nothing else; no role widens it. `from` is
-//! inclusive and `to` exclusive, so adjacent ranges count every event exactly once.
+//! inclusive and `to` exclusive, so adjacent ranges count every event exactly once. Every filter is
+//! part of the statement, never applied to rows already read.
 
 use std::collections::HashMap;
 
@@ -14,12 +18,16 @@ use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, TimeZone, Utc};
 use janus_core::prelude::*;
 use serde::Serialize;
-use sqlx::{FromRow, PgPool};
+use sqlx::{FromRow, PgPool, Postgres, QueryBuilder};
 use uuid::Uuid;
 
 pub const MAX_PAGE_SIZE: i64 = 200;
 /// How much of the journal one export may carry.
 pub const MAX_EXPORT_ROWS: i64 = 10_000;
+/// The longest text `q` may carry, in characters.
+pub const MAX_QUERY_CHARS: usize = 100;
+/// The action every proxied call is journalled under; everything else is administrative.
+const GATEWAY_ACTION: &str = "GATEWAY_REQUEST";
 /// Byte order mark, so a spreadsheet reads the file as UTF-8.
 const BOM: &str = "\u{FEFF}";
 
@@ -49,6 +57,7 @@ pub struct AuditEventRow {
     pub status_code: Option<i32>,
     pub detail: Option<String>,
     pub correlation_id: String,
+    pub duration_ms: Option<i32>,
 }
 
 /// `AuditAdminController.Event`.
@@ -76,6 +85,9 @@ pub struct Event {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
     pub correlation_id: String,
+    /// How long a proxied call took. Written as null rather than omitted for everything else and
+    /// for calls journalled before durations were.
+    pub duration_ms: Option<i32>,
 }
 
 impl From<AuditEventRow> for Event {
@@ -94,6 +106,7 @@ impl From<AuditEventRow> for Event {
             status_code: e.status_code,
             detail: e.detail,
             correlation_id: e.correlation_id,
+            duration_ms: e.duration_ms,
         }
     }
 }
@@ -109,44 +122,159 @@ pub struct EventPage {
     pub total_pages: i64,
 }
 
+/// Which half of the journal: the calls services made through the gateway, or what people and
+/// their assistants changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Gateway,
+    Admin,
+}
+
 /// One window over the journal: an owner, a span (`from` inclusive, `until` exclusive) and
-/// optionally an outcome.
+/// whatever narrows it further.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Window {
     pub owner: Uuid,
     pub outcome: Option<String>,
     pub from: DateTime<Utc>,
     pub until: DateTime<Utc>,
+    pub kind: Option<Kind>,
+    /// The service whose calls these are.
+    pub application_id: Option<Uuid>,
+    pub provider_id: Option<Uuid>,
+    /// Text to find, as typed: [`like_pattern`] makes it safe to match with.
+    pub text: Option<String>,
 }
 
-const COLUMNS: &str = "id, occurred_at, actor_type, actor_id, actor_label, owner_id, action, outcome, provider_id, \
-                       request_method, request_path, status_code, detail, correlation_id";
-const WHERE: &str = "owner_id = $1 AND occurred_at >= $2 AND occurred_at < $3 AND ($4::text IS NULL OR outcome = $4)";
+impl Window {
+    /// Everything an owner has in a span.
+    pub fn of(owner: Uuid, from: DateTime<Utc>, until: DateTime<Utc>) -> Self {
+        Self { owner, outcome: None, from, until, kind: None, application_id: None, provider_id: None, text: None }
+    }
+}
+
+const COLUMNS: &str = "e.id, e.occurred_at, e.actor_type, e.actor_id, e.actor_label, e.owner_id, e.action, e.outcome, \
+                       e.provider_id, e.request_method, e.request_path, e.status_code, e.detail, e.correlation_id, \
+                       e.duration_ms";
+
+/// `text` as an `ILIKE` pattern that matches it anywhere and literally: the three characters the
+/// operator reads (`%`, `_` and the escape itself) are escaped, so what somebody types is searched
+/// for, never interpreted.
+pub fn like_pattern(text: &str) -> String {
+    let mut pattern = String::with_capacity(text.len() + 2);
+    pattern.push('%');
+    for c in text.chars() {
+        if matches!(c, '%' | '_' | '\\') {
+            pattern.push('\\');
+        }
+        pattern.push(c);
+    }
+    pattern.push('%');
+    pattern
+}
+
+/// `FROM … WHERE …` for a window. The owner always leads, and only the filters that were named
+/// are written, so the planner sees exactly the conditions an index can serve. Every value is a
+/// bound parameter.
+///
+/// The statements built from this are not kept prepared: their text changes with the filters, and
+/// planned afresh each is planned for the service or API actually named, which is what tells a
+/// busy one (read the timeline, it is mostly theirs) from a quiet one (read only its own rows).
+fn from_where<'a>(query: &mut QueryBuilder<'a, Postgres>, w: &'a Window) {
+    query.push(" FROM audit_events e WHERE e.owner_id = ").push_bind(w.owner);
+    query.push(" AND e.occurred_at >= ").push_bind(w.from);
+    query.push(" AND e.occurred_at < ").push_bind(w.until);
+    if let Some(outcome) = &w.outcome {
+        query.push(" AND e.outcome = ").push_bind(outcome.as_str());
+    }
+    // Written as text, not bound: the statement must say which half it reads for the index that
+    // holds only the changes to be usable.
+    match w.kind {
+        Some(Kind::Gateway) => {
+            query.push(format!(" AND e.action = '{GATEWAY_ACTION}'"));
+        }
+        Some(Kind::Admin) => {
+            query.push(format!(" AND e.action <> '{GATEWAY_ACTION}'"));
+        }
+        None => {}
+    }
+    if let Some(application) = w.application_id {
+        // A service is named by its identifier in the actor column, as text. Nothing else can
+        // carry it there: every other actor is an account, a login or nobody.
+        query.push(" AND e.actor_id = ").push_bind(application.to_string());
+    }
+    if let Some(provider) = w.provider_id {
+        query.push(" AND e.provider_id = ").push_bind(provider);
+    }
+    if let Some(text) = &w.text {
+        // The names searched are the caller's own services' and the shared catalogue's, both
+        // resolved once, not per event.
+        let pattern = like_pattern(text);
+        query.push(" AND (e.request_path ILIKE ").push_bind(pattern.clone()).push(" ESCAPE '\\'");
+        query.push(" OR e.detail ILIKE ").push_bind(pattern.clone()).push(" ESCAPE '\\'");
+        query.push(" OR e.actor_label ILIKE ").push_bind(pattern.clone()).push(" ESCAPE '\\'");
+        query
+            .push(
+                " OR (e.actor_type = 'APPLICATION' AND e.actor_id IN \
+                 (SELECT a.id::text FROM applications a WHERE a.owner_id = ",
+            )
+            .push_bind(w.owner)
+            .push(" AND a.name ILIKE ")
+            .push_bind(pattern.clone())
+            .push(" ESCAPE '\\'))");
+        query
+            .push(" OR e.provider_id IN (SELECT p.id FROM providers p WHERE p.slug ILIKE ")
+            .push_bind(pattern)
+            .push(" ESCAPE '\\'))");
+    }
+}
 
 /// `AuditEventRepository.searchAll`: newest first, at most `limit` rows from `offset`.
 pub async fn search(db: &PgPool, w: &Window, limit: i64, offset: i64) -> Result<Vec<AuditEventRow>, sqlx::Error> {
+    let mut query = QueryBuilder::new(format!("SELECT {COLUMNS}"));
+    from_where(&mut query, w);
     // The identifier breaks ties between events stamped in the same microsecond, so paging is stable.
-    sqlx::query_as::<_, AuditEventRow>(&format!(
-        "SELECT {COLUMNS} FROM audit_events WHERE {WHERE} ORDER BY occurred_at DESC, id DESC LIMIT $5 OFFSET $6"
-    ))
-    .bind(w.owner)
-    .bind(w.from)
-    .bind(w.until)
-    .bind(w.outcome.as_deref())
-    .bind(limit)
-    .bind(offset)
-    .fetch_all(db)
-    .await
+    query.push(" ORDER BY e.occurred_at DESC, e.id DESC LIMIT ").push_bind(limit);
+    query.push(" OFFSET ").push_bind(offset);
+    query.build_query_as::<AuditEventRow>().persistent(false).fetch_all(db).await
 }
 
 pub async fn count(db: &PgPool, w: &Window) -> Result<i64, sqlx::Error> {
-    sqlx::query_scalar::<_, i64>(&format!("SELECT count(*) FROM audit_events WHERE {WHERE}"))
-        .bind(w.owner)
-        .bind(w.from)
-        .bind(w.until)
-        .bind(w.outcome.as_deref())
-        .fetch_one(db)
-        .await
+    let mut query = QueryBuilder::new("SELECT count(*)");
+    from_where(&mut query, w);
+    query.build_query_scalar::<i64>().persistent(false).fetch_one(db).await
+}
+
+/// How much traffic a span holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, FromRow)]
+pub struct Summary {
+    /// Calls services made through the gateway.
+    pub calls: i64,
+    /// Those that did not succeed: refused, throttled or failed.
+    pub failed: i64,
+}
+
+/// Counts an owner's proxied calls in a span, and those among them whose outcome is not success.
+///
+/// The calls are everything the span holds minus what is not a call, so the count reads indexes
+/// only (the owner's timeline, and the two small partial ones), whatever the traffic. One
+/// statement, so the three counts see the same journal.
+pub async fn summary(
+    db: &PgPool,
+    owner: Uuid,
+    from: DateTime<Utc>,
+    until: DateTime<Utc>,
+) -> Result<Summary, sqlx::Error> {
+    const SPAN: &str = "FROM audit_events e WHERE e.owner_id = $1 AND e.occurred_at >= $2 AND e.occurred_at < $3";
+    sqlx::query_as::<_, Summary>(&format!(
+        "SELECT (SELECT count(*) {SPAN}) - (SELECT count(*) {SPAN} AND e.action <> '{GATEWAY_ACTION}') AS calls, \
+         (SELECT count(*) {SPAN} AND e.action = '{GATEWAY_ACTION}' AND e.outcome <> 'SUCCESS') AS failed"
+    ))
+    .bind(owner)
+    .bind(from)
+    .bind(until)
+    .fetch_one(db)
+    .await
 }
 
 /// `AuditEventRepository.search`: one page, Spring's `Page` arithmetic.
@@ -187,17 +315,56 @@ fn instant_param(params: &Params, name: &str) -> ApiResult<Option<DateTime<Utc>>
     }
 }
 
-/// The window the filters describe, or the refusals the controller gave.
-pub fn window(owner: Uuid, params: &Params) -> ApiResult<Window> {
+/// An optional identifier: absent or empty is no filter, anything else must be a UUID.
+fn uuid_param(params: &Params, name: &str) -> ApiResult<Option<Uuid>> {
+    match params.get(name).map(|v| v.trim()) {
+        None | Some("") => Ok(None),
+        Some(raw) => Uuid::parse_str(raw)
+            .map(Some)
+            .map_err(|_| ApiError::parameter(format!("Parameter '{name}' has an unusable value"))),
+    }
+}
+
+/// `kind=gateway|admin`; absent or empty is both.
+fn kind_param(params: &Params) -> ApiResult<Option<Kind>> {
+    match params.get("kind").map(|v| v.trim()) {
+        None | Some("") => Ok(None),
+        Some("gateway") => Ok(Some(Kind::Gateway)),
+        Some("admin") => Ok(Some(Kind::Admin)),
+        Some(_) => Err(ApiError::parameter("Parameter 'kind' has an unusable value")),
+    }
+}
+
+/// `q`: trimmed, blank is no filter, and bounded so a pattern cannot be made arbitrarily costly.
+fn text_param(params: &Params) -> ApiResult<Option<String>> {
+    let Some(text) = params.get("q").map(|v| v.trim()).filter(|v| !v.is_empty()) else { return Ok(None) };
+    if text.chars().count() > MAX_QUERY_CHARS {
+        return Err(ApiError::parameter(format!("Parameter 'q' must be at most {MAX_QUERY_CHARS} characters")));
+    }
+    Ok(Some(text.to_string()))
+}
+
+/// The span `from` and `to` describe, or the refusals the controller gave.
+fn span(params: &Params) -> ApiResult<(DateTime<Utc>, DateTime<Utc>)> {
     let from = instant_param(params, "from")?;
     let to = instant_param(params, "to")?;
     check_window(from, to)?;
+    Ok((from.unwrap_or_else(beginning), to.unwrap_or_else(forever)))
+}
+
+/// The window the filters describe, or the refusals the controller gave.
+pub fn window(owner: Uuid, params: &Params) -> ApiResult<Window> {
+    let (from, until) = span(params)?;
     Ok(Window {
         owner,
         // A blank outcome is the console's "all", not a filter on the empty string.
         outcome: params.get("outcome").filter(|o| !o.trim().is_empty()).cloned(),
-        from: from.unwrap_or_else(beginning),
-        until: to.unwrap_or_else(forever),
+        from,
+        until,
+        kind: kind_param(params)?,
+        application_id: uuid_param(params, "applicationId")?,
+        provider_id: uuid_param(params, "providerId")?,
+        text: text_param(params)?,
     })
 }
 
@@ -234,6 +401,15 @@ pub async fn list(
     Ok(ApiJson(page(&state.db, &w, page_number, size).await?))
 }
 
+pub async fn summarize(
+    State(state): State<AppState>,
+    user: ConsoleUser,
+    ApiQuery(params): ApiQuery<Params>,
+) -> ApiResult<ApiJson<Summary>> {
+    let (from, until) = span(&params)?;
+    Ok(ApiJson(summary(&state.db, user.owner_filter(), from, until).await?))
+}
+
 pub async fn export(
     State(state): State<AppState>,
     user: ConsoleUser,
@@ -268,7 +444,7 @@ mod tests {
     fn reads_the_whole_journal_when_no_range_is_named() {
         let owner = Uuid::new_v4();
         let w = window(owner, &params(&[])).unwrap();
-        assert_eq!(w, Window { owner, outcome: None, from: beginning(), until: forever() });
+        assert_eq!(w, Window::of(owner, beginning(), forever()));
         assert_eq!(janus_core::json::format_instant(&forever()), "9999-12-31T23:59:59Z");
         assert_eq!(janus_core::json::format_instant(&beginning()), "1970-01-01T00:00:00Z");
     }
@@ -284,6 +460,59 @@ mod tests {
         assert_eq!(w.outcome.as_deref(), Some("DENIED"));
         assert_eq!(w.from, at("2026-08-01T08:00:00Z"));
         assert_eq!(w.until, at("2026-08-01T09:00:00Z"));
+    }
+
+    #[test]
+    fn reads_the_filters_that_narrow_a_window() {
+        let owner = Uuid::new_v4();
+        let application = Uuid::new_v4();
+        let provider = Uuid::new_v4();
+        let w = window(
+            owner,
+            &params(&[
+                ("kind", "gateway"),
+                ("applicationId", &application.to_string()),
+                ("providerId", &provider.to_string()),
+                ("q", "  /v1/me "),
+            ]),
+        )
+        .unwrap();
+        assert_eq!(w.kind, Some(Kind::Gateway));
+        assert_eq!(w.application_id, Some(application));
+        assert_eq!(w.provider_id, Some(provider));
+        assert_eq!(w.text.as_deref(), Some("/v1/me"));
+        assert_eq!(window(owner, &params(&[("kind", "admin")])).unwrap().kind, Some(Kind::Admin));
+        // Blank is "no filter" for each of them, as it is for the outcome.
+        let blank = window(owner, &params(&[("kind", ""), ("applicationId", " "), ("providerId", ""), ("q", "  ")]));
+        assert_eq!(blank.unwrap(), Window::of(owner, beginning(), forever()));
+    }
+
+    #[test]
+    fn refuses_a_filter_it_cannot_read() {
+        for (name, value) in [("kind", "traffic"), ("kind", "GATEWAY"), ("applicationId", "x"), ("providerId", "1")] {
+            let err = window(Uuid::new_v4(), &params(&[(name, value)])).unwrap_err();
+            assert_eq!(err.code(), Some(ErrorCode::ValidationFailed), "{name}");
+            assert_eq!(err.detail(), Some(format!("Parameter '{name}' has an unusable value").as_str()));
+        }
+    }
+
+    #[test]
+    fn bounds_the_text_it_searches_for() {
+        let longest = "é".repeat(MAX_QUERY_CHARS);
+        assert_eq!(window(Uuid::new_v4(), &params(&[("q", &longest)])).unwrap().text, Some(longest.clone()));
+        let err = window(Uuid::new_v4(), &params(&[("q", &format!("{longest}x"))])).unwrap_err();
+        assert_eq!(err.status().as_u16(), 400);
+        assert_eq!(err.code(), Some(ErrorCode::ValidationFailed));
+        assert_eq!(err.detail(), Some("Parameter 'q' must be at most 100 characters"));
+    }
+
+    #[test]
+    fn searches_for_what_was_typed_not_for_a_pattern() {
+        assert_eq!(like_pattern("v1/me"), "%v1/me%");
+        assert_eq!(like_pattern("100%"), "%100\\%%");
+        assert_eq!(like_pattern("a_b"), "%a\\_b%");
+        assert_eq!(like_pattern("a\\b"), "%a\\\\b%");
+        assert_eq!(like_pattern("'; DROP TABLE audit_events; --"), "%'; DROP TABLE audit\\_events; --%");
     }
 
     #[test]

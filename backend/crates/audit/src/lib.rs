@@ -25,6 +25,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/admin/audit-events", get(journal::list))
         .route("/api/admin/audit-events/export", get(journal::export))
+        .route("/api/admin/audit-events/summary", get(journal::summarize))
         .route("/api/admin/notifications", get(notifications::list_handler))
         .route("/api/admin/notifications/read", post(notifications::mark_all_read_handler))
         .route("/api/admin/notifications/{id}/read", post(notifications::mark_read_handler))
