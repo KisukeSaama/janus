@@ -33,6 +33,10 @@ use crate::enrollment::{self, Refusal, Via};
 use crate::mcp::oauth::{self as mcp_oauth, ConnectionFacts, ENROLL};
 use crate::support::trim_slash;
 
+/// The buckets for both, keyed by connection. Its own instance, as the core asks: the per-address
+/// ceiling in the state answers a different question.
+static LIMITS: std::sync::LazyLock<janus_core::http::rate_limit::RateLimiter> = std::sync::LazyLock::new(Default::default);
+
 /// Asking for credentials: a few at once, then one every ten seconds.
 const REQUESTS_PER_MINUTE: u32 = 6;
 const REQUESTS_BURST: u32 = 3;
@@ -106,9 +110,9 @@ async fn facts(state: &AppState, user: &ConsoleUser) -> Result<ConnectionFacts, 
     }
 }
 
-fn limited(state: &AppState, user: &ConsoleUser, what: &str, per_minute: u32, burst: u32, console_url: String) -> Result<(), ToolFailure> {
+fn limited(user: &ConsoleUser, what: &str, per_minute: u32, burst: u32, console_url: String) -> Result<(), ToolFailure> {
     let key = format!("mcp:{what}:{}", facts_of(user).map_or_else(|| user.id.to_string(), |c| c.to_string()));
-    let decision = state.client_limits.try_acquire(&key, per_minute, burst);
+    let decision = LIMITS.try_acquire(&key, per_minute, burst);
     if decision.allowed {
         return Ok(());
     }
@@ -123,7 +127,7 @@ fn limited(state: &AppState, user: &ConsoleUser, what: &str, per_minute: u32, bu
 
 /// `request_credential`.
 pub async fn request_credential(state: &AppState, user: &ConsoleUser, a: &Map<String, Value>) -> Result<Vec<String>, ToolFailure> {
-    limited(state, user, "request_credential", REQUESTS_PER_MINUTE, REQUESTS_BURST, apis_url(state))?;
+    limited(user, "request_credential", REQUESTS_PER_MINUTE, REQUESTS_BURST, apis_url(state))?;
     let api = args::string(a, "api", "");
     let api = api.trim();
     if api.is_empty() {
@@ -221,7 +225,7 @@ pub async fn approve_enrollment(state: &AppState, user: &ConsoleUser, a: &Map<St
     let app = args::uuid(a, "app")?;
     let code = args::string(a, "userCode", "");
     let link = enroll_url(state, Some(&code));
-    limited(state, user, "approve_enrollment", APPROVALS_PER_MINUTE, APPROVALS_BURST, link.clone())?;
+    limited(user, "approve_enrollment", APPROVALS_PER_MINUTE, APPROVALS_BURST, link.clone())?;
     let person = |why: &str| refusal("approval_required", format!("{why}. Ask the user to approve it at consoleUrl."), link.clone());
 
     let connection = facts_of(user);
