@@ -177,7 +177,29 @@ async fn account(state: &AppState, role: AccountRole) -> ConsoleUser {
     .execute(&state.db)
     .await
     .unwrap();
-    ConsoleUser { username, ..person(id, role) }
+    // Acting through a connection that exists, as a bearer always names one.
+    let client = Uuid::new_v4();
+    sqlx::query("INSERT INTO mcp_clients (id, client_name, redirect_uris) VALUES ($1, 'Claude Code', 'http://127.0.0.1/cb')")
+        .bind(client)
+        .execute(&state.db)
+        .await
+        .unwrap();
+    let connection = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO mcp_connections (id, client_id, account_id, access_token_hash, access_expires_at, refresh_token_hash, \
+         refresh_expires_at, authorized_at) VALUES ($1, $2, $3, $4, now() + interval '1 hour', $5, now() + interval '30 days', now())",
+    )
+    .bind(connection)
+    .bind(client)
+    .bind(id)
+    .bind(Uuid::new_v4().to_string())
+    .bind(Uuid::new_v4().to_string())
+    .execute(&state.db)
+    .await
+    .unwrap();
+    let mut user = ConsoleUser { username, ..person(id, role) };
+    user.assistant = Some(ActingAssistant { connection_id: connection, client_name: "Claude Code".into() });
+    user
 }
 
 fn db_state(db: &TestDb) -> AppState {
@@ -636,5 +658,36 @@ async fn a_credential_stored_while_an_api_is_being_moved_locks_it() {
     assert_eq!(code, "destination_locked");
     let stored = parse(tools.call(&state, &admin, "get_api", &args(json!({"id": id}))).await.unwrap());
     assert_eq!(stored["baseUrl"], "https://api.example.com");
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn a_connection_revoked_mid_call_creates_no_grant() {
+    let Some(db) = TestDb::create().await else { return };
+    let state = db_state(&db);
+    let admin = account(&state, AccountRole::Admin).await;
+    let tools = tools();
+    let api = parse(
+        tools
+            .call(
+                &state,
+                &admin,
+                "create_api",
+                &args(json!({"name": "spotify", "slug": "spotify", "baseUrl": "https://spotify.example.com", "authType": "NONE"})),
+            )
+            .await
+            .unwrap(),
+    );
+    let provider = api["id"].as_str().unwrap().to_string();
+    let credential = credential_of(&state, admin.id, &provider, "spotify").await;
+    let app = parse(tools.call(&state, &admin, "create_app", &args(json!({"name": "orders"}))).await.unwrap());
+    let connection = admin.assistant.as_ref().unwrap().connection_id;
+    sqlx::query("DELETE FROM mcp_connections WHERE id = $1").bind(connection).execute(&state.db).await.unwrap();
+
+    let grant = args(json!({"applicationId": app["application"]["id"], "providerId": provider, "credentialId": credential}));
+    let m = refusal(tools.call(&state, &admin, "create_grant", &grant).await);
+    assert!(m.contains("revoked"), "{m}");
+    let grants: i64 = sqlx::query_scalar("SELECT count(*) FROM grants").fetch_one(&state.db).await.unwrap();
+    assert_eq!(grants, 0);
     db.drop().await;
 }

@@ -427,14 +427,15 @@ pub async fn reserve_grant(state: &AppState, user: &ConsoleUser) -> Result<Optio
     let ceiling = i64::from(state.config.onboarding.mcp_max_grants_per_day);
     let since = Utc::now() - chrono::Duration::hours(24);
     let mut tx = state.db.begin().await.map_err(internal)?;
-    // A bearer always names a live connection; one gone mid-call has nothing left to count against.
+    // A bearer names a live connection, so one gone mid-call was revoked while the call was made:
+    // with nothing left to count against, the grant is not made either.
     let live = sqlx::query("SELECT id FROM mcp_connections WHERE id = $1 FOR UPDATE")
         .bind(connection)
         .fetch_optional(&mut *tx)
         .await
         .map_err(internal)?;
     if live.is_none() {
-        return Ok(None);
+        return Err(ToolFailure::Message("This connection was revoked while the call was made; nothing was created".into()));
     }
     let (created, notified): (i64, i64) = sqlx::query_as(
         "SELECT count(*) FILTER (WHERE action = 'GRANT_CREATED'), count(*) FILTER (WHERE action = 'GRANT_CEILING_NOTIFIED') \
