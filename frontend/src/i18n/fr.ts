@@ -867,6 +867,12 @@ export const fr: Messages = {
     revoking: 'Révocation',
     revokeConsequence: 'Il perd l’accès immédiatement et doit être approuvé de nouveau pour se reconnecter. Rien de ce qu’il a modifié n’est annulé.',
   },
+  /* ── Les pages atteintes depuis l’extérieur de la console ─────────────── */
+  standalone: {
+    signedInAs: 'Connecté en tant que {name}',
+    switch: 'Ce n’est pas vous ? Se déconnecter',
+    openConsole: 'Ouvrir la console',
+  },
   consent: {
     tagline: 'Autorisation',
     stamp: 'Demande d’autorisation',
@@ -899,9 +905,6 @@ export const fr: Messages = {
     deny: 'Refuser',
     returning: 'Retour vers l’application',
     badRedirect: 'Janus a répondu avec une adresse que cette page n’ouvrira pas. Relancez la connexion depuis votre assistant.',
-    signedInAs: 'Connecté en tant que {name}',
-    switch: 'Ce n’est pas vous ? Se déconnecter',
-    openConsole: 'Ouvrir la console',
     startAgain: 'Relancez la connexion depuis votre assistant.',
     unusableTitle: 'Impossible de répondre à cette demande',
     error: {

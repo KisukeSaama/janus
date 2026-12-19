@@ -870,6 +870,12 @@ export const en = {
     revoking: 'Revoking',
     revokeConsequence: 'It loses access immediately and has to be approved again to reconnect. Nothing it changed is undone.',
   },
+  /* ── Pages reached from outside the console, answered once ───────────── */
+  standalone: {
+    signedInAs: 'Signed in as {name}',
+    switch: 'Not you? Sign out',
+    openConsole: 'Open the console',
+  },
   /* ── The consent screen an MCP client sends the browser to ──────────────── */
   consent: {
     tagline: 'Authorization',
@@ -903,9 +909,6 @@ export const en = {
     deny: 'Deny',
     returning: 'Returning to the application',
     badRedirect: 'Janus answered with an address this page will not open. Start the connection again from your assistant.',
-    signedInAs: 'Signed in as {name}',
-    switch: 'Not you? Sign out',
-    openConsole: 'Open the console',
     startAgain: 'Start the connection again from your assistant.',
     unusableTitle: 'This request cannot be answered',
     error: {
