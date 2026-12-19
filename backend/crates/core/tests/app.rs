@@ -453,6 +453,12 @@ async fn basic_authentication_works_and_is_throttled() {
     assert_problem(&r, 429, "authentication_throttled");
     let retry: u64 = r.headers["retry-after"].to_str().unwrap().parse().unwrap();
     assert!(retry > 800);
+    // The block guards password comparisons, and health compares none: the same address probing
+    // it is still answered, so failed sign-ins never make the container look unhealthy.
+    for path in ["/actuator/health", "/actuator/health/liveness", "/actuator/health/readiness"] {
+        let r = send(&app, request(Method::GET, path).body(Body::empty()).unwrap()).await;
+        assert_eq!(r.status, StatusCode::OK, "{path}: {:?}", r.body);
+    }
     let denied: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM audit_events WHERE action = 'ADMIN_AUTHENTICATION' AND detail = 'Invalid administrator credentials'",
     )
