@@ -18,6 +18,11 @@ pub fn form_decode(value: &str) -> Result<String, ()> {
     if !value.contains(['%', '+']) {
         return Ok(value.to_string());
     }
+    Ok(String::from_utf8_lossy(&form_decode_bytes(value)?).into_owned())
+}
+
+/// The octets a form-encoded value stands for, for a caller decoding them in another charset.
+pub fn form_decode_bytes(value: &str) -> Result<Vec<u8>, ()> {
     let bytes = value.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -41,7 +46,7 @@ pub fn form_decode(value: &str) -> Result<String, ()> {
             }
         }
     }
-    Ok(String::from_utf8_lossy(&out).into_owned())
+    Ok(out)
 }
 
 /// The query string as `(name, value)` pairs, form-decoded, in order.
