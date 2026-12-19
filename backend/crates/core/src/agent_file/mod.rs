@@ -1,58 +1,42 @@
-//! `GET /api/admin/agent-file` (`io.janus.agents`): `JANUS.md` for one of the caller's services,
-//! written from what the gateway would do right now.
+//! `AgentFileService` (`io.janus.agents`): `JANUS.md` for one of the caller's services, written
+//! from what the gateway would do right now. Served by the accounts crate at
+//! `GET /api/admin/agent-file` and by the MCP tool `get_janus_md`.
 //!
 //! Only what would be forwarded is listed: an API behind a disabled grant, service, destination or
 //! credential is one the file would promise and the gateway would refuse.
 
 pub mod file;
 
-use axum::extract::State;
 use chrono::{DateTime, Utc};
-use janus_core::prelude::*;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use uuid::Uuid;
 
-/// `AgentFileService.Rendered`.
+use crate::auth::ConsoleUser;
+use crate::error::{ApiError, ApiResult};
+use crate::state::AppState;
+
+/// `AgentFileService.Rendered`: the JSON of `GET /api/admin/agent-file`.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Rendered {
+pub struct AgentFile {
     pub file_name: String,
     pub content: String,
     /// How many APIs the file lists, which is what the console says about it.
     pub api_count: usize,
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RenderQuery {
-    /// Read as text so that an empty value means "none", as Spring's UUID conversion has it.
-    application_id: Option<String>,
-}
-
-pub async fn render_handler(
-    State(state): State<AppState>,
-    user: ConsoleUser,
-    ApiQuery(query): ApiQuery<RenderQuery>,
-) -> ApiResult<ApiJson<Rendered>> {
-    let application_id =
-        match query.application_id.as_deref().map(str::trim) {
-            None | Some("") => None,
-            Some(raw) => Some(Uuid::parse_str(raw).map_err(|_| {
-                ApiError::parameter("Parameter 'applicationId' has an unusable value")
-            })?),
-        };
-    Ok(ApiJson(
-        render(&state, &user, application_id, Utc::now()).await?,
-    ))
+/// `AgentFileService.render`, dated today (UTC).
+pub async fn render(state: &AppState, user: &ConsoleUser, application_id: Option<Uuid>) -> ApiResult<AgentFile> {
+    render_at(state, user, application_id, Utc::now()).await
 }
 
 /// The file for one service, or the placeholder when none is named. `now` dates it (UTC day).
-pub async fn render(
+pub async fn render_at(
     state: &AppState,
     user: &ConsoleUser,
     application_id: Option<Uuid>,
     now: DateTime<Utc>,
-) -> ApiResult<Rendered> {
+) -> ApiResult<AgentFile> {
     let today = now.date_naive();
     let origin = origin(&state.config.public_url);
     let Some(application_id) = application_id else {
@@ -94,8 +78,8 @@ pub async fn render(
     }))
 }
 
-fn rendered(target: file::Target) -> Rendered {
-    Rendered {
+fn rendered(target: file::Target) -> AgentFile {
+    AgentFile {
         file_name: file::FILE_NAME.to_string(),
         content: file::render(&target),
         api_count: target.apis.len(),
