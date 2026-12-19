@@ -21,8 +21,8 @@ use scope::GrantScope;
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/admin/grants", get(list).post(create))
-        .route("/api/admin/grants/{id}", put(update).delete(delete))
+        .route("/api/admin/grants", get(list_route).post(create_route))
+        .route("/api/admin/grants/{id}", put(update_route).delete(delete_route))
 }
 
 /// What an administrator may state about one application's access to one provider
@@ -255,19 +255,43 @@ async fn resolve(conn: &mut PgConnection, owner: Uuid, request: &GrantRequest) -
     Ok(Resolved { application, provider, per_minute, burst, scope })
 }
 
-async fn list(State(state): State<AppState>, user: ConsoleUser) -> ApiResult<ApiJson<Vec<GrantResponse>>> {
-    let rows: Vec<GrantRow> = sqlx::query_as(&format!("{SELECT} WHERE a.owner_id = $1"))
-        .bind(user.owner_filter())
-        .fetch_all(&state.db)
-        .await?;
-    Ok(ApiJson(rows.into_iter().map(GrantRow::response).collect::<ApiResult<_>>()?))
+async fn list_route(State(state): State<AppState>, user: ConsoleUser) -> ApiResult<ApiJson<Vec<GrantResponse>>> {
+    Ok(ApiJson(list(&state, &user).await?))
 }
 
-async fn create(
+async fn create_route(
     State(state): State<AppState>,
     user: ConsoleUser,
     ApiJson(request): ApiJson<GrantRequest>,
 ) -> ApiResult<ApiJson<GrantResponse>> {
+    Ok(ApiJson(create(&state, &user, request).await?))
+}
+
+async fn update_route(
+    State(state): State<AppState>,
+    user: ConsoleUser,
+    ApiPath(id): ApiPath<Uuid>,
+    ApiJson(request): ApiJson<GrantRequest>,
+) -> ApiResult<ApiJson<GrantResponse>> {
+    Ok(ApiJson(update(&state, &user, id, request).await?))
+}
+
+async fn delete_route(State(state): State<AppState>, user: ConsoleUser, ApiPath(id): ApiPath<Uuid>) -> ApiResult<StatusCode> {
+    delete(&state, &user, id).await?;
+    Ok(StatusCode::OK)
+}
+
+/// `GrantService.list`: every grant on the caller's own services.
+pub async fn list(state: &AppState, user: &ConsoleUser) -> ApiResult<Vec<GrantResponse>> {
+    let rows: Vec<GrantRow> = sqlx::query_as(&format!("{SELECT} WHERE a.owner_id = $1"))
+        .bind(user.owner_filter())
+        .fetch_all(&state.db)
+        .await?;
+    rows.into_iter().map(GrantRow::response).collect()
+}
+
+/// `GrantService.create`: validated here, as the controller's `@Valid` did.
+pub async fn create(state: &AppState, user: &ConsoleUser, request: GrantRequest) -> ApiResult<GrantResponse> {
     request.validate()?;
     let mut tx = state.db.begin().await?;
     let r = resolve(&mut tx, user.owner_filter(), &request).await?;
@@ -293,7 +317,7 @@ async fn create(
     .bind(at)
     .execute(&mut *tx)
     .await?;
-    state.audit.record_admin(Some(&user), AuditAction::GrantCreated, Some(r.provider.id), Some(&id.to_string())).await?;
+    state.audit.record_admin(Some(user), AuditAction::GrantCreated, Some(r.provider.id), Some(&id.to_string())).await?;
     let response = require(&mut tx, id, user.owner_filter()).await?.response()?;
     tx.commit().await?;
     state.events.publish(RegistryEvent::GrantChanged {
@@ -301,15 +325,11 @@ async fn create(
         application_id: r.application.id,
         provider_id: r.provider.id,
     });
-    Ok(ApiJson(response))
+    Ok(response)
 }
 
-async fn update(
-    State(state): State<AppState>,
-    user: ConsoleUser,
-    ApiPath(id): ApiPath<Uuid>,
-    ApiJson(request): ApiJson<GrantRequest>,
-) -> ApiResult<ApiJson<GrantResponse>> {
+/// `GrantService.update`.
+pub async fn update(state: &AppState, user: &ConsoleUser, id: Uuid, request: GrantRequest) -> ApiResult<GrantResponse> {
     request.validate()?;
     let mut tx = state.db.begin().await?;
     let before = require(&mut tx, id, user.owner_filter()).await?;
@@ -334,7 +354,7 @@ async fn update(
     .bind(now())
     .execute(&mut *tx)
     .await?;
-    state.audit.record_admin(Some(&user), AuditAction::GrantUpdated, Some(r.provider.id), Some(&id.to_string())).await?;
+    state.audit.record_admin(Some(user), AuditAction::GrantUpdated, Some(r.provider.id), Some(&id.to_string())).await?;
     let response = require(&mut tx, id, user.owner_filter()).await?.response()?;
     tx.commit().await?;
     // A new allowance must not inherit the tokens the old one had left, and a narrowed grant must
@@ -351,21 +371,22 @@ async fn update(
             provider_id: r.provider.id,
         });
     }
-    Ok(ApiJson(response))
+    Ok(response)
 }
 
-async fn delete(State(state): State<AppState>, user: ConsoleUser, ApiPath(id): ApiPath<Uuid>) -> ApiResult<StatusCode> {
+/// `GrantService.delete`.
+pub async fn delete(state: &AppState, user: &ConsoleUser, id: Uuid) -> ApiResult<()> {
     let mut tx = state.db.begin().await?;
     let grant = require(&mut tx, id, user.owner_filter()).await?;
     sqlx::query("DELETE FROM grants WHERE id = $1").bind(id).execute(&mut *tx).await?;
-    state.audit.record_admin(Some(&user), AuditAction::GrantDeleted, Some(grant.provider_id), Some(&id.to_string())).await?;
+    state.audit.record_admin(Some(user), AuditAction::GrantDeleted, Some(grant.provider_id), Some(&id.to_string())).await?;
     tx.commit().await?;
     state.events.publish(RegistryEvent::GrantChanged {
         grant_id: id,
         application_id: grant.application_id,
         provider_id: grant.provider_id,
     });
-    Ok(StatusCode::OK)
+    Ok(())
 }
 
 async fn require(conn: &mut PgConnection, id: Uuid, owner: Uuid) -> ApiResult<GrantRow> {

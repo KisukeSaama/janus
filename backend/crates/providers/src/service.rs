@@ -19,6 +19,8 @@ use crate::ping::ProviderPing;
 
 const NOT_FOUND: &str = "Provider not found";
 const SLUG_TAKEN: &str = "An API with that slug already exists";
+/// `AccessDeniedException`'s message in `ProviderService.requireAdministrator`.
+pub const ADMINISTRATORS_ONLY: &str = "Only administrators manage APIs";
 
 /// Instants as PostgreSQL keeps them, so a create answers what a later read returns.
 fn now() -> DateTime<Utc> {
@@ -37,6 +39,17 @@ async fn find(db: impl sqlx::PgExecutor<'_>, id: Uuid, lock: bool) -> Result<Opt
 async fn require(db: impl sqlx::PgExecutor<'_>, id: Uuid) -> ApiResult<ProviderRow> {
     // Not found rather than not allowed: a 403 would confirm that the identifier exists.
     find(db, id, false).await?.ok_or_else(|| ApiError::not_found(NOT_FOUND))
+}
+
+/// `ProviderService.requireAdministrator`: an ordinary account reads the catalogue and never
+/// changes it. Answered over HTTP as the generic 403; the reason is kept for the MCP tools, which
+/// quote it ("Not permitted for this account: Only administrators manage APIs").
+fn require_administrator(user: &ConsoleUser) -> ApiResult<()> {
+    if user.administers() {
+        Ok(())
+    } else {
+        Err(ApiError::forbidden().with_cause(anyhow::anyhow!(ADMINISTRATORS_ONLY)))
+    }
 }
 
 async fn slug_exists(db: impl sqlx::PgExecutor<'_>, slug: &str) -> Result<bool, sqlx::Error> {
@@ -73,6 +86,21 @@ pub async fn catalog(state: &AppState, user: &ConsoleUser, query: &str, page: i3
     let content = rows.iter().map(|p| ProviderResponse::of(p, active.contains(&p.id))).collect();
     let total_pages = i32::try_from((total + i64::from(size) - 1) / i64::from(size)).unwrap_or(i32::MAX);
     Ok(ProviderPage { content, page, size, total_elements: total, total_pages })
+}
+
+/// One catalogue entry, by identifier. Readable by everyone, like the catalogue it belongs to.
+pub async fn get(state: &AppState, id: Uuid) -> ApiResult<ProviderResponse> {
+    Ok(ProviderResponse::of(&require(&state.db, id).await?, false))
+}
+
+/// One catalogue entry, by slug.
+pub async fn get_by_slug(state: &AppState, slug: &str) -> ApiResult<ProviderResponse> {
+    let row: ProviderRow = sqlx::query_as(&format!("SELECT {PROVIDER_COLUMNS} FROM providers WHERE slug = $1"))
+        .bind(slug)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(|| ApiError::not_found(NOT_FOUND))?;
+    Ok(ProviderResponse::of(&row, false))
 }
 
 pub fn capabilities(module: &Providers) -> ProviderCapabilities {
@@ -162,7 +190,7 @@ fn graphql(request: &ProviderRequest) -> ApiResult<Option<String>> {
 pub async fn create(state: &AppState, user: &ConsoleUser, request: ProviderRequest) -> ApiResult<ProviderResponse> {
     let request = request.normalised();
     request.validate()?;
-    user.require_administrator()?;
+    require_administrator(user)?;
     let module = state.ext::<Providers>();
     let v = &module.destinations;
     let slug = request.slug.clone().unwrap_or_default();
@@ -192,7 +220,7 @@ pub async fn create(state: &AppState, user: &ConsoleUser, request: ProviderReque
 pub async fn update(state: &AppState, user: &ConsoleUser, id: Uuid, request: ProviderRequest) -> ApiResult<ProviderResponse> {
     let request = request.normalised();
     request.validate()?;
-    user.require_administrator()?;
+    require_administrator(user)?;
     let module = state.ext::<Providers>();
     let v = &module.destinations;
     let current = require(&state.db, id).await?;
@@ -262,7 +290,7 @@ pub async fn update(state: &AppState, user: &ConsoleUser, id: Uuid, request: Pro
 /// Removes the aggregate an operator sees as one API: its grants, its credentials (queuing every
 /// stored value for destruction in the same transaction), then the provider.
 pub async fn delete(state: &AppState, user: &ConsoleUser, id: Uuid) -> ApiResult<()> {
-    user.require_administrator()?;
+    require_administrator(user)?;
     let mut tx = state.db.begin().await?;
     let Some(provider) = find(&mut *tx, id, true).await? else {
         return Err(ApiError::not_found(NOT_FOUND));
@@ -297,7 +325,7 @@ pub async fn delete(state: &AppState, user: &ConsoleUser, id: Uuid) -> ApiResult
 
 /// Drops every response Janus is holding for this destination, without changing its policy.
 pub async fn purge_cache(state: &AppState, user: &ConsoleUser, id: Uuid) -> ApiResult<usize> {
-    user.require_administrator()?;
+    require_administrator(user)?;
     let provider = require(&state.db, id).await?;
     let dropped = state.extensions.get::<ProviderCachePurger>().map_or(0, |p| p.purge(id));
     state.events.publish(RegistryEvent::ProviderCachePurged { provider_id: id });
@@ -309,7 +337,7 @@ pub async fn purge_cache(state: &AppState, user: &ConsoleUser, id: Uuid) -> ApiR
 /// Whether this destination is answering, right now. No transaction or connection is held while
 /// waiting on somebody else's network.
 pub async fn ping(state: &AppState, user: &ConsoleUser, id: Uuid) -> ApiResult<ProviderPing> {
-    user.require_administrator()?;
+    require_administrator(user)?;
     let provider = require(&state.db, id).await?;
     let module = state.ext::<Providers>();
     Ok(module.ping.reach(&provider.base_url, provider.allow_private_destination).await)

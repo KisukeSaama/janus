@@ -1,5 +1,5 @@
-//! Shared infrastructure for Janus. Module crates depend on this and on nothing else in the
-//! workspace; see `backend/ARCHITECTURE.md`.
+//! Shared infrastructure for Janus. Module crates depend on this and, apart from the oauth crate's
+//! MCP tools, on nothing else in the workspace; see `backend/ARCHITECTURE.md`.
 
 pub mod agent_file;
 pub mod application_tokens;

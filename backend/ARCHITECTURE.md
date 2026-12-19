@@ -11,7 +11,7 @@ backend/
   Cargo.toml            workspace, pinned shared versions, build profiles
   crates/
     core/      janus-core       all shared infrastructure (below)
-    accounts/  janus-accounts   io.janus.accounts (CRUD, transfer), io.janus.settings, io.janus.agents
+    accounts/  janus-accounts   io.janus.accounts (CRUD, transfer), io.janus.settings, io.janus.agents (handler)
     registry/  janus-registry   io.janus.applications, io.janus.credentials, io.janus.grants
     providers/ janus-providers  io.janus.providers
     audit/     janus-audit      audit read side (list, CSV, retention), io.janus.notifications
@@ -21,7 +21,7 @@ backend/
   scripts/     cargo.sh, test-db.sh, clean.sh
 ```
 
-A module crate depends on `janus-core` and on nothing else in the workspace, so modules can be ported in parallel. Anything two modules need lives in core. Today that covers application API-key authentication, the bearer hook, the event bus, audit writing and the OpenBao client. A provider lookup that the gateway, registry and oauth crates all need belongs in core as well, as a small read-only function.
+A module crate depends on `janus-core` and on nothing else in the workspace, so modules can be ported in parallel. Anything two modules need lives in core. Today that covers application API-key authentication, the bearer hook, the event bus, audit writing, the OpenBao client and the agent file (`agent_file::render`, `AgentFileService`, shared by the console download and the MCP tool). The one exception is `janus-oauth`: its MCP tools call the console's own services, as Java's `McpTools` did, so it depends on `janus-registry` and `janus-providers` (`applications`, `credentials`, `grants`, `providers::service`), which never depend on it. A provider lookup that the gateway, registry and oauth crates all need belongs in core as well, as a small read-only function.
 
 Each module exposes exactly two items:
 

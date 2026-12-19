@@ -38,9 +38,15 @@ fn refusal(result: Result<Vec<String>, ToolFailure>) -> String {
     }
 }
 
+/// The providers module's state, which `janus_providers::init` stores at startup.
+fn with_providers(state: AppState) -> AppState {
+    state.extensions.insert(janus_providers::Providers::new(&state.config).expect("providers"));
+    state
+}
+
 /// State over a pool that is never reached: everything refused before a query.
 fn offline() -> AppState {
-    testing::state(testing::lazy_pool())
+    with_providers(testing::state(testing::lazy_pool()))
 }
 
 #[test]
@@ -176,7 +182,10 @@ async fn account(state: &AppState, role: AccountRole) -> ConsoleUser {
 
 fn db_state(db: &TestDb) -> AppState {
     // Destinations are not resolved, so the tests never depend on DNS.
-    testing::state_with(testing::config(&[("JANUS_ALLOW_PRIVATE_DESTINATIONS", "true")]), db.pool.clone())
+    with_providers(testing::state_with(
+        testing::config(&[("JANUS_ALLOW_PRIVATE_DESTINATIONS", "true")]),
+        db.pool.clone(),
+    ))
 }
 
 fn parse(blocks: Vec<String>) -> Value {
@@ -376,5 +385,70 @@ async fn the_catalogue_is_paged_and_marks_what_is_activated() {
             .await,
     );
     assert_eq!(taken, "An API with that slug already exists");
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn the_agent_file_arrives_as_its_own_block() {
+    let Some(db) = TestDb::create().await else { return };
+    let state = db_state(&db);
+    let admin = account(&state, AccountRole::Admin).await;
+    let tools = tools();
+    let app = parse(tools.call(&state, &admin, "create_app", &args(json!({"name": "orders"}))).await.unwrap());
+    let application_id = app["application"]["id"].as_str().unwrap().to_string();
+    for slug in ["spotify", "twitch"] {
+        let api = parse(
+            tools
+                .call(
+                    &state,
+                    &admin,
+                    "create_api",
+                    &args(json!({"name": slug, "slug": slug, "baseUrl": format!("https://{slug}.example.com"), "authType": "NONE"})),
+                )
+                .await
+                .unwrap(),
+        );
+        let provider_id: Uuid = api["id"].as_str().unwrap().parse().unwrap();
+        let credential_id = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO credentials (id, name, provider_id, auth_type, secret_path, owner_id) VALUES ($1, $2, $3, 'NONE', $4, $5)",
+        )
+        .bind(credential_id)
+        .bind(slug)
+        .bind(provider_id)
+        .bind(format!("janus/{slug}/{credential_id}"))
+        .bind(admin.id)
+        .execute(&state.db)
+        .await
+        .unwrap();
+        tools
+            .call(
+                &state,
+                &admin,
+                "create_grant",
+                &args(json!({
+                    "applicationId": application_id,
+                    "providerId": provider_id.to_string(),
+                    "credentialId": credential_id.to_string(),
+                })),
+            )
+            .await
+            .unwrap();
+    }
+
+    let blocks =
+        tools.call(&state, &admin, "get_janus_md", &args(json!({"applicationId": application_id}))).await.unwrap();
+    assert_eq!(blocks.len(), 2);
+    assert!(blocks[0].contains("JANUS.md") && blocks[0].contains("2 API(s)"), "{}", blocks[0]);
+    assert!(blocks[1].starts_with("# Janus gateway\n"));
+    assert!(blocks[1].contains("- **spotify**: `/gateway/spotify/…`"));
+    assert!(blocks[1].contains("# this service (orders)"));
+
+    // Without an application, the placeholder; with somebody else's, not found.
+    let placeholder = tools.call(&state, &admin, "get_janus_md", &Map::new()).await.unwrap();
+    assert!(placeholder[0].contains("0 API(s)"));
+    let other = account(&state, AccountRole::User).await;
+    let m = refusal(tools.call(&state, &other, "get_janus_md", &args(json!({"applicationId": application_id}))).await);
+    assert_eq!(m, "Application not found");
     db.drop().await;
 }

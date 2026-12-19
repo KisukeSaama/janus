@@ -22,9 +22,9 @@ const MAX_ORIGINS: usize = 10;
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/admin/applications", get(list).post(create))
-        .route("/api/admin/applications/{id}", put(update).delete(delete))
-        .route("/api/admin/applications/{id}/rotate-key", post(rotate_key))
+        .route("/api/admin/applications", get(list_route).post(create_route))
+        .route("/api/admin/applications/{id}", put(update_route).delete(delete_route))
+        .route("/api/admin/applications/{id}/rotate-key", post(rotate_key_route))
 }
 
 /// What somebody may state about a machine identity (`ApplicationRequest.java`).
@@ -152,19 +152,52 @@ fn is_origin(value: &str) -> bool {
     host_ok && port_ok
 }
 
-async fn list(State(state): State<AppState>, user: ConsoleUser) -> ApiResult<ApiJson<Vec<ApplicationResponse>>> {
-    let rows: Vec<ApplicationRow> = sqlx::query_as(&format!("{SELECT} WHERE a.owner_id = $1 ORDER BY a.name"))
-        .bind(user.owner_filter())
-        .fetch_all(&state.db)
-        .await?;
-    Ok(ApiJson(rows.into_iter().map(Into::into).collect()))
+async fn list_route(State(state): State<AppState>, user: ConsoleUser) -> ApiResult<ApiJson<Vec<ApplicationResponse>>> {
+    Ok(ApiJson(list(&state, &user).await?))
 }
 
-async fn create(
+async fn create_route(
     State(state): State<AppState>,
     user: ConsoleUser,
     ApiJson(request): ApiJson<ApplicationRequest>,
 ) -> ApiResult<ApiJson<IssuedApplication>> {
+    Ok(ApiJson(create(&state, &user, request).await?))
+}
+
+async fn update_route(
+    State(state): State<AppState>,
+    user: ConsoleUser,
+    ApiPath(id): ApiPath<Uuid>,
+    ApiJson(request): ApiJson<ApplicationRequest>,
+) -> ApiResult<ApiJson<ApplicationResponse>> {
+    Ok(ApiJson(update(&state, &user, id, request).await?))
+}
+
+async fn rotate_key_route(
+    State(state): State<AppState>,
+    user: ConsoleUser,
+    ApiPath(id): ApiPath<Uuid>,
+) -> ApiResult<ApiJson<IssuedApplication>> {
+    Ok(ApiJson(rotate_key(&state, &user, id).await?))
+}
+
+async fn delete_route(State(state): State<AppState>, user: ConsoleUser, ApiPath(id): ApiPath<Uuid>) -> ApiResult<StatusCode> {
+    delete(&state, &user, id).await?;
+    Ok(StatusCode::OK)
+}
+
+/// `ApplicationService.list`: the caller's own services, by name.
+pub async fn list(state: &AppState, user: &ConsoleUser) -> ApiResult<Vec<ApplicationResponse>> {
+    let rows: Vec<ApplicationRow> = sqlx::query_as(&format!("{SELECT} WHERE a.owner_id = $1 ORDER BY a.name"))
+        .bind(user.owner_filter())
+        .fetch_all(&state.db)
+        .await?;
+    Ok(rows.into_iter().map(Into::into).collect())
+}
+
+/// `ApplicationService.create`: validated here, as the controller's `@Valid` did. The issued key
+/// is in the answer and nowhere else.
+pub async fn create(state: &AppState, user: &ConsoleUser, request: ApplicationRequest) -> ApiResult<IssuedApplication> {
     let request = request.validated()?;
     let owner = user.owner_filter();
     let name = request.name.clone().unwrap_or_default();
@@ -208,18 +241,14 @@ async fn create(
     write_origins(&mut tx, application.id, &application.allowed_origins).await?;
     state
         .audit
-        .record_admin(Some(&user), AuditAction::ApplicationCreated, None, Some(&application.id.to_string()))
+        .record_admin(Some(user), AuditAction::ApplicationCreated, None, Some(&application.id.to_string()))
         .await?;
     tx.commit().await?;
-    Ok(ApiJson(IssuedApplication { application, api_key: key.value }))
+    Ok(IssuedApplication { application, api_key: key.value })
 }
 
-async fn update(
-    State(state): State<AppState>,
-    user: ConsoleUser,
-    ApiPath(id): ApiPath<Uuid>,
-    ApiJson(request): ApiJson<ApplicationRequest>,
-) -> ApiResult<ApiJson<ApplicationResponse>> {
+/// `ApplicationService.update`.
+pub async fn update(state: &AppState, user: &ConsoleUser, id: Uuid, request: ApplicationRequest) -> ApiResult<ApplicationResponse> {
     let request = request.validated()?;
     let mut tx = state.db.begin().await?;
     require(&mut tx, id, user.owner_filter()).await?;
@@ -234,21 +263,17 @@ async fn update(
         .await?;
     sqlx::query("DELETE FROM application_origins WHERE application_id = $1").bind(id).execute(&mut *tx).await?;
     write_origins(&mut tx, id, &origins).await?;
-    state.audit.record_admin(Some(&user), AuditAction::ApplicationUpdated, None, Some(&id.to_string())).await?;
+    state.audit.record_admin(Some(user), AuditAction::ApplicationUpdated, None, Some(&id.to_string())).await?;
     let mut response: ApplicationResponse = require(&mut tx, id, user.owner_filter()).await?.into();
     tx.commit().await?;
-    forget(&state, id);
+    forget(state, id);
     // The stored set has no order of its own; answer in the order it was stated.
     response.allowed_origins = origins;
-    Ok(ApiJson(response))
+    Ok(response)
 }
 
-/// Issues a new key and invalidates the previous one at once.
-async fn rotate_key(
-    State(state): State<AppState>,
-    user: ConsoleUser,
-    ApiPath(id): ApiPath<Uuid>,
-) -> ApiResult<ApiJson<IssuedApplication>> {
+/// `ApplicationService.rotateKey`: issues a new key and invalidates the previous one at once.
+pub async fn rotate_key(state: &AppState, user: &ConsoleUser, id: Uuid) -> ApiResult<IssuedApplication> {
     let mut tx = state.db.begin().await?;
     require(&mut tx, id, user.owner_filter()).await?;
     let key = issue_api_key(&state.passwords).await?;
@@ -261,21 +286,22 @@ async fn rotate_key(
     // A rotation is how a leaked key is taken back, so it takes back what the old key was
     // exchanged for as well.
     sqlx::query("DELETE FROM application_refresh_tokens WHERE application_id = $1").bind(id).execute(&mut *tx).await?;
-    state.audit.record_admin(Some(&user), AuditAction::ApplicationKeyRotated, None, Some(&id.to_string())).await?;
+    state.audit.record_admin(Some(user), AuditAction::ApplicationKeyRotated, None, Some(&id.to_string())).await?;
     let application = require(&mut tx, id, user.owner_filter()).await?.into();
     tx.commit().await?;
-    forget(&state, id);
-    Ok(ApiJson(IssuedApplication { application, api_key: key.value }))
+    forget(state, id);
+    Ok(IssuedApplication { application, api_key: key.value })
 }
 
-async fn delete(State(state): State<AppState>, user: ConsoleUser, ApiPath(id): ApiPath<Uuid>) -> ApiResult<StatusCode> {
+/// `ApplicationService.delete`.
+pub async fn delete(state: &AppState, user: &ConsoleUser, id: Uuid) -> ApiResult<()> {
     let mut tx = state.db.begin().await?;
     require(&mut tx, id, user.owner_filter()).await?;
     sqlx::query("DELETE FROM applications WHERE id = $1").bind(id).execute(&mut *tx).await?;
-    state.audit.record_admin(Some(&user), AuditAction::ApplicationDeleted, None, Some(&id.to_string())).await?;
+    state.audit.record_admin(Some(user), AuditAction::ApplicationDeleted, None, Some(&id.to_string())).await?;
     tx.commit().await?;
-    forget(&state, id);
-    Ok(StatusCode::OK)
+    forget(state, id);
+    Ok(())
 }
 
 /// Drops everything held in memory about this identity: the verified key here, and through the

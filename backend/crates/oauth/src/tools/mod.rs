@@ -1,33 +1,28 @@
 //! `McpTools`: what an assistant may do over MCP, and nothing it may not already do in the console.
 //!
-//! Java called the console's own services. This crate may not depend on the module crates that
-//! port them, so the operations the tools need are re-implemented here, against the same tables and
-//! with the same rules and audit records. Kept apart from the rest of the crate so it can later be
-//! replaced by calls into shared code:
-//!
-//! - `apps`, for `ApplicationService` list / create / update / delete
-//! - `providers`, for `ProviderService` catalog / get / getBySlug / create / update / delete / ping /
-//!   capabilities, with `destinations` (`DestinationValidator`, `UpstreamPing`)
-//! - `credentials`, for `CredentialService.list`
-//! - `grants`, for `GrantService` list / create / update / delete
-//! - `get_janus_md` calls core's `agent_file::render` (`AgentFileService.render`).
+//! Every tool is a call into the service the console's own handler calls, with the same person
+//! signed in: `janus_providers::service` (the catalogue), `janus_registry::applications`,
+//! `credentials` and `grants`, and core's `agent_file`. So every rule is the one that already holds,
+//! and every change is journalled the same way. What lives here is only what MCP adds: reading the
+//! arguments into the console's request records (`args`), patches over the stored record, and the
+//! wording of a refusal (`McpServerController.call`).
 
-mod apps;
 mod args;
-mod credentials;
-mod destinations;
-mod grants;
-mod providers;
 
 use std::collections::BTreeSet;
 
 use axum::http::StatusCode;
 use janus_core::auth::ConsoleUser;
+use janus_core::error::{ApiError, ErrorCode};
 use janus_core::state::AppState;
+use janus_providers::Providers;
+use janus_providers::service as providers;
+use janus_registry::{applications, credentials, grants};
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
-use args::{Spec, convert, merge, refuse, reject_unknown, with_defaults};
+use args::{Kind, Spec, merge, refuse, reject_unknown, with_defaults};
 
 /// Why a tool call did not produce its answer.
 #[derive(Debug)]
@@ -38,18 +33,85 @@ pub enum ToolFailure {
     Internal(anyhow::Error),
 }
 
-/// `DataIntegrityViolationException`, as `McpServerController` words it.
-const INTEGRITY: &str = "The record is still referenced or conflicts with an existing record";
-
-impl From<sqlx::Error> for ToolFailure {
-    fn from(err: sqlx::Error) -> Self {
-        if janus_core::error::is_integrity_violation(&err) {
-            ToolFailure::Message(INTEGRITY.into())
-        } else {
-            ToolFailure::Internal(err.into())
+/// What the console's services refuse with, worded as `McpServerController` words each exception:
+/// `IllegalArgumentException` and `NotFoundException` verbatim, `AccessDeniedException` with its
+/// reason, `DataIntegrityViolationException` as one sentence, a failed `@Valid` as McpTools listed
+/// its violations, and anything else as an internal failure.
+impl From<ApiError> for ToolFailure {
+    fn from(err: ApiError) -> Self {
+        if let Some(errors) = err.errors().filter(|_| err.code() == Some(ErrorCode::ValidationFailed)) {
+            let mut violations: Vec<String> = errors.iter().map(|(path, message)| format!("{path} {message}")).collect();
+            violations.sort();
+            return ToolFailure::Message(format!("Invalid arguments: {}", violations.join("; ")));
+        }
+        match err.status() {
+            StatusCode::BAD_REQUEST | StatusCode::NOT_FOUND | StatusCode::CONFLICT => {
+                ToolFailure::Message(err.detail().unwrap_or_default().to_string())
+            }
+            StatusCode::FORBIDDEN => {
+                // Spring's own refusals say "Access Denied"; a service states its reason.
+                let reason = err.cause().map_or_else(|| "Access Denied".to_string(), ToString::to_string);
+                ToolFailure::Message(format!("Not permitted for this account: {reason}"))
+            }
+            _ => ToolFailure::Internal(anyhow::anyhow!("{}", err.body())),
         }
     }
 }
+
+/// `ProviderRequest`'s components, in declaration order.
+const PROVIDER: Spec = &[
+    ("name", Kind::Str),
+    ("slug", Kind::Str),
+    ("baseUrl", Kind::Str),
+    ("enabled", Kind::Bool),
+    ("cacheEnabled", Kind::OptBool),
+    ("cacheTtlSeconds", Kind::Int),
+    ("rateLimitPerMinute", Kind::Int),
+    ("rateLimitBurst", Kind::Int),
+    ("authType", Kind::Enum),
+    ("headerName", Kind::Str),
+    ("queryParameter", Kind::Str),
+    ("tokenUrl", Kind::Str),
+    ("tokenScopes", Kind::Str),
+    ("tokenClientAuth", Kind::Enum),
+    ("signatureAlgorithm", Kind::Enum),
+    ("signatureTemplate", Kind::Str),
+    ("signatureEncoding", Kind::Enum),
+    ("signatureHeader", Kind::Str),
+    ("signatureParameter", Kind::Str),
+    ("timestampHeader", Kind::Str),
+    ("timestampParameter", Kind::Str),
+    ("allowPrivateDestination", Kind::OptBool),
+    ("normalizeJson", Kind::OptBool),
+    ("jsonArrayPaths", Kind::Str),
+    ("connectionAuthorizationUrl", Kind::Str),
+    ("connectionTokenUrl", Kind::Str),
+    ("connectionScopes", Kind::Str),
+    ("connectionClientAuth", Kind::Enum),
+    ("clientIdHeader", Kind::Str),
+    ("graphqlPath", Kind::Str),
+    ("graphqlMaxDepth", Kind::Int),
+    ("graphqlMaxAliases", Kind::Int),
+];
+
+/// `ApplicationRequest`'s components, in declaration order.
+const APPLICATION: Spec =
+    &[("name", Kind::Str), ("description", Kind::Str), ("enabled", Kind::Bool), ("allowedOrigins", Kind::StrList)];
+
+/// `GrantRequest`'s components, in declaration order.
+const GRANT: Spec = &[
+    ("applicationId", Kind::Uuid),
+    ("providerId", Kind::Uuid),
+    ("credentialId", Kind::Uuid),
+    ("enabled", Kind::Bool),
+    ("rateLimitPerMinute", Kind::Int),
+    ("rateLimitBurst", Kind::Int),
+    ("pathPrefix", Kind::Str),
+    ("methods", Kind::StrList),
+    ("allowAccountIdentity", Kind::OptBool),
+    ("graphqlOperations", Kind::StrList),
+    ("graphqlRootFields", Kind::StrList),
+];
 
 /// The catalogue, embedded from the Java tree so the two never drift.
 const CATALOGUE: &str = include_str!("../../../../../src/main/resources/mcp/tools.json");
@@ -123,8 +185,8 @@ impl Tools {
             "whoami" => json_of(&whoami(state, user)),
             "list_apis" => {
                 let query = args::string(args, "query", "");
-                let page = args::integer(args, "page", 0)?;
-                let size = args::integer(args, "size", 20)?;
+                let page = args::integer(args, "page", 0)? as i32;
+                let size = args::integer(args, "size", 20)? as i32;
                 json_of(&providers::catalog(s, user, &query, page, size).await?)
             }
             "get_api" => {
@@ -136,15 +198,11 @@ impl Tools {
                     Err(refuse("Pass either id or slug"))
                 }
             }
-            "create_api" => {
-                let request = providers::ProviderRequest::from_fields(create(args, providers::SPEC)?)?;
-                json_of(&providers::create(s, user, request).await?)
-            }
+            "create_api" => json_of(&providers::create(s, user, create(args, PROVIDER)?).await?),
             "update_api" => {
                 let id = args::uuid(args, "id")?;
                 let current = providers::get(s, id).await?;
-                let request = providers::ProviderRequest::from_fields(patch(&current, args, providers::SPEC)?)?;
-                json_of(&providers::update(s, user, id, request).await?)
+                json_of(&providers::update(s, user, id, patch(&current, args, PROVIDER)?).await?)
             }
             "delete_api" => {
                 providers::delete(s, user, args::uuid(args, "id")?).await?;
@@ -152,40 +210,35 @@ impl Tools {
             }
             "ping_api" => json_of(&providers::ping(s, user, args::uuid(args, "id")?).await?),
 
-            "list_apps" => json_of(&json!({"apps": apps::list(s, user).await?})),
+            "list_apps" => json_of(&json!({"apps": applications::list(s, user).await?})),
             "create_app" => {
                 // The key is issued and thrown away here: it exists only as a hash from this point
                 // on, and the person who needs it issues their own from the console.
-                let request = apps::ApplicationRequest::from_fields(&create(args, apps::SPEC)?)?;
-                let application = apps::create(s, user, request).await?;
+                let issued = applications::create(s, user, create(args, APPLICATION)?).await?;
                 json_of(&json!({
-                    "application": application,
+                    "application": issued.application,
                     "apiKey": "Not disclosed over MCP. Ask the user to open this app in the Janus console, choose \
                                'Rotate key', and store the key as JANUS_API_KEY in the service's secret store.",
                 }))
             }
             "update_app" => {
                 let id = args::uuid(args, "id")?;
-                let current = apps::list(s, user)
+                let current = applications::list(s, user)
                     .await?
                     .into_iter()
                     .find(|a| a.id == id)
                     .ok_or_else(|| refuse("Application not found"))?;
-                let request = apps::ApplicationRequest::from_fields(&patch(&current, args, apps::SPEC)?)?;
-                json_of(&apps::update(s, user, id, request).await?)
+                json_of(&applications::update(s, user, id, patch(&current, args, APPLICATION)?).await?)
             }
             "delete_app" => {
-                apps::delete(s, user, args::uuid(args, "id")?).await?;
+                applications::delete(s, user, args::uuid(args, "id")?).await?;
                 json_of(&json!({"deleted": true}))
             }
 
             "list_credentials" => json_of(&json!({"credentials": credentials::list(s, user).await?})),
 
             "list_grants" => json_of(&json!({"grants": grants::list(s, user).await?})),
-            "create_grant" => {
-                let request = grants::GrantRequest::from_fields(&create(args, grants::SPEC)?)?;
-                json_of(&grants::create(s, user, request).await?)
-            }
+            "create_grant" => json_of(&grants::create(s, user, create(args, GRANT)?).await?),
             "update_grant" => {
                 let id = args::uuid(args, "id")?;
                 let current = grants::list(s, user)
@@ -193,8 +246,7 @@ impl Tools {
                     .into_iter()
                     .find(|g| g.id == id)
                     .ok_or_else(|| refuse("Grant not found"))?;
-                let request = grants::GrantRequest::from_fields(&patch(&current, args, grants::SPEC)?)?;
-                json_of(&grants::update(s, user, id, request).await?)
+                json_of(&grants::update(s, user, id, patch(&current, args, GRANT)?).await?)
             }
             "delete_grant" => {
                 grants::delete(s, user, args::uuid(args, "id")?).await?;
@@ -207,14 +259,7 @@ impl Tools {
                 } else {
                     Some(args::uuid(args, "applicationId")?)
                 };
-                let file = janus_core::agent_file::render(s, user, application).await.map_err(|err| {
-                    match err.status() {
-                        StatusCode::NOT_FOUND | StatusCode::BAD_REQUEST => {
-                            ToolFailure::Message(err.detail().unwrap_or_default().to_string())
-                        }
-                        _ => ToolFailure::Internal(anyhow::anyhow!("{}", err.body())),
-                    }
-                })?;
+                let file = janus_core::agent_file::render(s, user, application).await?;
                 // Two blocks rather than one JSON document: the file has to reach the repository
                 // exactly as written, and a model copying Markdown out of an escaped JSON string is
                 // a model that can get the escaping wrong.
@@ -241,24 +286,26 @@ fn whoami(state: &AppState, user: &ConsoleUser) -> Value {
     body.insert("displayName".into(), json!(user.display_name));
     body.insert("role".into(), json!(user.role.as_str()));
     body.insert("managesApiCatalogue".into(), json!(user.administers()));
-    body.insert("privateDestinations".into(), json!(providers::private_destinations(state)));
+    let capabilities = providers::capabilities(&state.ext::<Providers>());
+    body.insert("privateDestinations".into(), json!(capabilities.private_destinations));
     if let Some(assistant) = &user.assistant {
         body.insert("assistant".into(), json!(assistant.client_name));
     }
     Value::Object(body)
 }
 
-/// `McpTools.create`: unknown fields refused, `enabled` defaulted, converted.
-fn create(args: &Map<String, Value>, spec: Spec) -> Result<args::Fields, ToolFailure> {
+/// `McpTools.create`: unknown fields refused, `enabled` defaulted, read into the console's request.
+fn create<R: DeserializeOwned>(args: &Map<String, Value>, spec: Spec) -> Result<R, ToolFailure> {
     reject_unknown(args, spec)?;
-    convert(&with_defaults(args), spec)
+    args::request(&with_defaults(args), spec)
 }
 
-/// `McpTools.patch`: the stored record with what was passed laid over it.
-fn patch<T: Serialize>(current: &T, args: &Map<String, Value>, spec: Spec) -> Result<args::Fields, ToolFailure> {
+/// `McpTools.patch`: the stored record, read through the same response the console reads, with
+/// what was passed laid over it.
+fn patch<T: Serialize, R: DeserializeOwned>(current: &T, args: &Map<String, Value>, spec: Spec) -> Result<R, ToolFailure> {
     reject_unknown(args, spec)?;
     let stored = serde_json::to_value(current).map_err(|e| ToolFailure::Internal(e.into()))?;
-    convert(&merge(stored, args), spec)
+    args::request(&merge(stored, args), spec)
 }
 
 /// `McpTools.json`: one compact block.

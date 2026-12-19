@@ -22,12 +22,17 @@ use types::AuthType;
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/admin/credentials", get(list).post(create))
+        .route("/api/admin/credentials", get(list_route).post(create))
         .route("/api/admin/credentials/{id}", put(update).delete(delete))
         .merge(authorization::routes())
 }
 
-async fn list(State(state): State<AppState>, user: ConsoleUser) -> ApiResult<ApiJson<Vec<CredentialResponse>>> {
+async fn list_route(State(state): State<AppState>, user: ConsoleUser) -> ApiResult<ApiJson<Vec<CredentialResponse>>> {
+    Ok(ApiJson(list(&state, &user).await?))
+}
+
+/// `CredentialService.list`: the caller's own credentials, metadata only.
+pub async fn list(state: &AppState, user: &ConsoleUser) -> ApiResult<Vec<CredentialResponse>> {
     let rows: Vec<Credential> = sqlx::query_as(&format!(
         "SELECT {CREDENTIAL_COLUMNS} FROM credentials c JOIN providers p ON p.id = c.provider_id \
          WHERE c.owner_id = $1 ORDER BY c.name"
@@ -35,7 +40,7 @@ async fn list(State(state): State<AppState>, user: ConsoleUser) -> ApiResult<Api
     .bind(user.owner_filter())
     .fetch_all(&state.db)
     .await?;
-    Ok(ApiJson(rows.iter().map(Credential::response).collect()))
+    Ok(rows.iter().map(Credential::response).collect())
 }
 
 async fn create(

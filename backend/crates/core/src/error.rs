@@ -350,6 +350,13 @@ impl ApiError {
         self.errors.as_ref()
     }
 
+    /// The underlying failure kept by [`with_cause`](Self::with_cause). A refusal may carry the
+    /// service's own reason here, as Java's exception message, while the problem document keeps
+    /// the HTTP wording (the MCP tools quote it: "Not permitted for this account: <reason>").
+    pub fn cause(&self) -> Option<&anyhow::Error> {
+        self.cause.as_ref()
+    }
+
     /// The problem document as JSON.
     pub fn body(&self) -> Value {
         let title = reason_phrase(self.status);
