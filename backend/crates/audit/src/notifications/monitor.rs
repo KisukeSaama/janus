@@ -14,7 +14,7 @@ use sqlx::{FromRow, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use super::mailer::ExpiryMailer;
-use super::{ExpiryStage, NOTIFICATION_COLUMNS, Notification, NotificationRow, decode};
+use super::{EXPIRY_ONLY, ExpiryStage, NOTIFICATION_COLUMNS, Notification, NotificationRow, decode};
 
 /// The two thresholds (`NotificationProperties.Expiry`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -226,11 +226,11 @@ impl CredentialExpiryMonitor {
     /// Withdraws every announcement the current dates no longer support, and gives its stage back so
     /// it can be made again if it becomes true again.
     async fn withdraw_superseded(&self, tx: &mut Transaction<'static, Postgres>, now: DateTime<Utc>) -> anyhow::Result<()> {
-        let rows = sqlx::query_as::<_, StandingRow>(
+        let rows = sqlx::query_as::<_, StandingRow>(&format!(
             "SELECT n.id, n.credential_id, n.stage, n.expires_at, c.id AS current_id, \
              c.enabled AS current_enabled, c.expires_at AS current_expires_at \
-             FROM notifications n LEFT JOIN credentials c ON c.id = n.credential_id",
-        )
+             FROM notifications n LEFT JOIN credentials c ON c.id = n.credential_id WHERE n.{EXPIRY_ONLY}"
+        ))
         .fetch_all(&mut **tx)
         .await?;
         if rows.is_empty() {
