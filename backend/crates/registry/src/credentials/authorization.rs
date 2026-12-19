@@ -172,6 +172,9 @@ pub async fn start(state: &AppState, user: &ConsoleUser, credential_id: Uuid) ->
     if !credential.offers_connection() {
         return Err(ApiError::bad_request("This API does not offer an account connection"));
     }
+    if credential.status() == super::model::CredentialStatus::Expired {
+        return Err(ApiError::bad_request("This request has expired. Ask for the credential again."));
+    }
     if !credential.connection_usable() {
         return Err(ApiError::bad_request("This connection has no OAuth client yet. Supply its client id and secret first."));
     }
@@ -261,6 +264,7 @@ pub async fn complete(state: &AppState, pending_state: &str, code: &str) -> ApiR
 
     let subject = subject_of(&response);
     credential.authorized(subject.as_deref());
+    super::provision::connected(state, &mut credential).await?;
     credential.updated_at = now();
     let mut conn = state.db.acquire().await?;
     super::save(&mut conn, &credential).await?;

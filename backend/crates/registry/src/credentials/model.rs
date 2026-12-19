@@ -193,6 +193,35 @@ pub struct Credential {
     pub expiry_stage_notified: Option<ExpiryStage>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    /// Requested without its value, which has not arrived yet: the gateway will not use it.
+    pub awaiting_provision: bool,
+    pub requested_at: Option<DateTime<Utc>>,
+    pub request_expires_at: Option<DateTime<Utc>>,
+}
+
+/// Whether a credential can be used, in the words an assistant and the console both read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CredentialStatus {
+    /// Its value is stored (or it needs none) and the gateway may use it.
+    Ready,
+    /// Requested; a person has to type the value in the console.
+    AwaitingSecret,
+    /// A person has to connect their account at the provider.
+    AwaitingConnection,
+    /// Requested, never provided, and past its deadline: about to be swept.
+    Expired,
+}
+
+impl CredentialStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ready => "ready",
+            Self::AwaitingSecret => "awaiting_secret",
+            Self::AwaitingConnection => "awaiting_connection",
+            Self::Expired => "expired",
+        }
+    }
 }
 
 /// Every column [`Credential`] reads, for `SELECT … FROM credentials c JOIN providers p`.
@@ -201,7 +230,8 @@ pub const CREDENTIAL_COLUMNS: &str = "c.id, c.owner_id, c.name, c.provider_id, p
      c.connection_authorization_url, c.connection_token_url, c.connection_scopes, c.connection_client_auth, \
      c.connection_provisioned, c.signature_algorithm, c.signature_template, c.signature_encoding, c.signature_header, \
      c.signature_parameter, c.timestamp_header, c.timestamp_parameter, c.authorized_at, c.authorized_subject, \
-     c.secret_path, c.enabled, c.requires_reprovision, c.expires_at, c.expiry_stage_notified, c.created_at, c.updated_at";
+     c.secret_path, c.enabled, c.requires_reprovision, c.expires_at, c.expiry_stage_notified, c.created_at, c.updated_at, \
+     c.awaiting_provision, c.requested_at, c.request_expires_at";
 
 impl Credential {
     pub fn new(
@@ -250,6 +280,9 @@ impl Credential {
             expiry_stage_notified: None,
             created_at: at,
             updated_at: at,
+            awaiting_provision: false,
+            requested_at: None,
+            request_expires_at: None,
         };
         credential.describe(name, strategy, expires_at, enabled);
         credential
@@ -396,6 +429,37 @@ impl Credential {
         self.offers_connection() && self.authorized_at.is_none()
     }
 
+    /// Whether a request for this credential would leave anything for a person to do: a value to
+    /// type, or an account to connect. An open API with no connection is usable the moment it exists.
+    pub fn needs_provision(&self) -> bool {
+        !self.auth_type.anonymous() || self.offers_connection()
+    }
+
+    /// Where this credential stands, as of now.
+    pub fn status(&self) -> CredentialStatus {
+        self.status_at(Utc::now())
+    }
+
+    pub fn status_at(&self, now: DateTime<Utc>) -> CredentialStatus {
+        if self.awaiting_provision {
+            if self.request_expires_at.is_some_and(|deadline| now >= deadline) {
+                return CredentialStatus::Expired;
+            }
+            return if self.auth_type.anonymous() { CredentialStatus::AwaitingConnection } else { CredentialStatus::AwaitingSecret };
+        }
+        // An open API reached only through somebody's account is not usable until they connect it.
+        if self.auth_type.anonymous() && self.awaiting_authorization() {
+            return CredentialStatus::AwaitingConnection;
+        }
+        CredentialStatus::Ready
+    }
+
+    /// The request is answered: the gateway may use it, and it no longer lapses.
+    pub fn provided(&mut self) {
+        self.awaiting_provision = false;
+        self.request_expires_at = None;
+    }
+
     pub fn connected(&self) -> bool {
         self.connection_usable() && self.authorized_at.is_some()
     }
@@ -446,6 +510,9 @@ impl Credential {
             expires_at: self.expires_at,
             created_at: self.created_at,
             updated_at: self.updated_at,
+            status: self.status(),
+            requested_at: self.requested_at,
+            request_expires_at: if self.awaiting_provision { self.request_expires_at } else { None },
         }
     }
 }
@@ -509,6 +576,14 @@ pub struct CredentialResponse {
     pub created_at: DateTime<Utc>,
     #[serde(with = "janus_core::json::instant")]
     pub updated_at: DateTime<Utc>,
+    pub status: CredentialStatus,
+    /// When an assistant asked for it; null for a credential created with its value. Written as
+    /// null rather than omitted, so the console can tell "not a request" from an older backend.
+    #[serde(with = "janus_core::json::instant_opt")]
+    pub requested_at: Option<DateTime<Utc>>,
+    /// Until when a request waits for its value; null once answered, or when not a request.
+    #[serde(with = "janus_core::json::instant_opt")]
+    pub request_expires_at: Option<DateTime<Utc>>,
 }
 
 #[cfg(test)]
@@ -657,6 +732,37 @@ mod tests {
         assert!(!c.enabled);
         assert!(c.requires_reprovision);
         assert_eq!(c.authorized_at, None);
+    }
+
+    #[test]
+    fn a_request_waits_for_its_value_then_lapses() {
+        let mut c = credential_expiring(None);
+        assert_eq!(c.status(), CredentialStatus::Ready);
+        c.awaiting_provision = true;
+        c.requested_at = Some(now());
+        c.request_expires_at = Some(now() + chrono::Duration::days(7));
+        assert_eq!(c.status(), CredentialStatus::AwaitingSecret);
+        assert_eq!(c.status_at(now() + chrono::Duration::days(8)), CredentialStatus::Expired);
+        let r = serde_json::to_value(c.response()).unwrap();
+        assert_eq!(r["status"], "awaiting_secret");
+        assert!(r["requestExpiresAt"].is_string());
+        c.provided();
+        let r = serde_json::to_value(c.response()).unwrap();
+        assert_eq!(r["status"], "ready");
+        assert!(r["requestedAt"].is_string());
+        assert!(r["requestExpiresAt"].is_null());
+
+        let mut provider = ProviderContract::bare("Spotify", "spotify", AuthType::None);
+        provider.connection_authorization_url = Some("https://a/authorize".into());
+        provider.connection_token_url = Some("https://a/token".into());
+        let mut open = Credential::new(Uuid::new_v4(), &provider, "spotify", provider.strategy().unwrap(), None, true);
+        open.apply_connection(&provider.connection());
+        assert!(open.needs_provision());
+        assert_eq!(open.status(), CredentialStatus::AwaitingConnection);
+        open.authorized(Some("me"));
+        assert_eq!(open.status(), CredentialStatus::Ready);
+        let plain = Credential::new(Uuid::new_v4(), &ProviderContract::bare("Poke", "poke", AuthType::None), "poke", Strategy::of(AuthType::None), None, true);
+        assert!(!plain.needs_provision());
     }
 
     #[test]

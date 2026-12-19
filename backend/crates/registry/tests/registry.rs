@@ -885,3 +885,114 @@ async fn the_callback_always_finds_its_way_back_to_the_console() {
     assert!(l.contains("authorizationFailed="));
     e.db.drop().await;
 }
+
+// ------------------------------------------------------------------ requested credentials
+
+#[tokio::test]
+async fn a_requested_credential_waits_for_its_owner_and_is_answered_in_the_console() {
+    use janus_registry::credentials::provision::{self, CredentialAsk};
+    let Some(e) = env().await else { return };
+    let provider = e.provider("billing", "BASIC", false, false).await;
+    let ana = e.user(e.ana, "ana");
+    let asked = provision::request(&e.state, &ana, CredentialAsk { provider_id: provider, enabled: true, ..Default::default() })
+        .await
+        .unwrap();
+    let id = asked.id;
+    assert_eq!(asked.status.as_str(), "awaiting_secret");
+    assert_eq!(asked.name, "billing");
+    assert!(asked.request_expires_at.is_some());
+    assert_eq!(e.vault.calls.load(Ordering::SeqCst), 0, "nothing reaches OpenBao for a request");
+    assert_eq!(e.audit("CREDENTIAL_REQUESTED").await.len(), 1);
+    // The same API twice is the console's own rule.
+    let again = provision::request(&e.state, &ana, CredentialAsk { provider_id: provider, enabled: true, ..Default::default() }).await;
+    assert_eq!(again.unwrap_err().detail(), Some("This API is already active on your account"));
+
+    // Read back through the console, alone and in the list.
+    let r = e.get("ana", &format!("/api/admin/credentials/{id}")).await;
+    assert_eq!(r.body["status"], "awaiting_secret", "{}", r.text);
+    assert!(r.body["requestedAt"].is_string());
+    assert_problem(&e.get("bob", &format!("/api/admin/credentials/{id}")).await, 404, "not_found");
+    let listed = e.get("ana", "/api/admin/credentials").await;
+    assert_eq!(listed.body[0]["status"], "awaiting_secret");
+
+    // Somebody else cannot answer it; a value in the wrong shape is a validation failure.
+    assert_problem(&e.post("bob", &format!("/api/admin/credentials/{id}/secret"), json!({"secret": "u:p"})).await, 404, "not_found");
+    let r = e.post("ana", &format!("/api/admin/credentials/{id}/secret"), json!({"secret": "no-colon"})).await;
+    assert_problem(&r, 400, "validation_failed");
+    assert!(r.body["errors"]["secret"].as_str().unwrap().contains("identifier:secret"), "{}", r.text);
+    assert_problem(&e.post("ana", &format!("/api/admin/credentials/{id}/secret"), json!({"secret": ""})).await, 400, "validation_failed");
+
+    e.take_events();
+    let r = e.post("ana", &format!("/api/admin/credentials/{id}/secret"), json!({"secret": "user:pass"})).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    assert_eq!(r.body["status"], "ready");
+    assert!(r.body["requestExpiresAt"].is_null());
+    assert!(!r.text.contains("user:pass"));
+    assert_eq!(e.vault.writes.lock().unwrap().last().unwrap().1, "user:pass");
+    assert_eq!(e.take_events(), vec![RegistryEvent::CredentialChanged { credential_id: id, provider_id: Some(provider) }]);
+    assert_eq!(e.audit("CREDENTIAL_PROVIDED").await.len(), 1);
+    // Answered once: a second value goes through the ordinary edit form.
+    assert_problem(&e.post("ana", &format!("/api/admin/credentials/{id}/secret"), json!({"secret": "u:p"})).await, 409, "conflict");
+    e.db.drop().await;
+}
+
+#[tokio::test]
+async fn an_open_api_needs_nothing_and_a_connection_is_answered_by_consent() {
+    use janus_registry::credentials::provision::{self, CredentialAsk};
+    let Some(e) = env().await else { return };
+    let ana = e.user(e.ana, "ana");
+    let open = e.provider("pokeapi", "NONE", false, false).await;
+    let ready = provision::request(&e.state, &ana, CredentialAsk { provider_id: open, enabled: true, ..Default::default() }).await.unwrap();
+    assert_eq!(ready.status.as_str(), "ready");
+    assert!(ready.request_expires_at.is_none());
+
+    let spotify = e.provider("spotify", "NONE", true, false).await;
+    let asked = provision::request(&e.state, &ana, CredentialAsk { provider_id: spotify, enabled: true, ..Default::default() }).await.unwrap();
+    assert_eq!(asked.status.as_str(), "awaiting_connection");
+    // A connection is not a secret to type.
+    assert_problem(&e.post("ana", &format!("/api/admin/credentials/{}/secret", asked.id), json!({"secret": "a:b"})).await, 409, "conflict");
+    let path: String = sqlx::query_scalar("SELECT secret_path FROM credentials WHERE id = $1").bind(asked.id).fetch_one(&e.db.pool).await.unwrap();
+    e.vault.values.lock().unwrap().insert(path, "client-abc:secret-xyz".into());
+    let r = e.post("ana", &format!("/api/admin/credentials/{}/authorization", asked.id), json!({})).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    let state = query_param(r.body["authorizationUrl"].as_str().unwrap(), "state");
+    e.tokens.answers.lock().unwrap().push((StatusCode::OK, r#"{"access_token":"at-1","refresh_token":"rt-1"}"#.into()));
+    authorization::complete(&e.state, &state, "the-code").await.unwrap();
+    let r = e.get("ana", &format!("/api/admin/credentials/{}", asked.id)).await;
+    assert_eq!(r.body["status"], "ready", "{}", r.text);
+    assert_eq!(e.audit("CREDENTIAL_PROVIDED").await[0].0, "SYSTEM");
+    e.db.drop().await;
+}
+
+#[tokio::test]
+async fn a_request_nobody_answers_is_swept_with_its_grants_and_its_owner_is_told() {
+    use janus_registry::credentials::provision::{self, CredentialAsk};
+    let Some(e) = env().await else { return };
+    let ana = e.user(e.ana, "ana");
+    let provider = e.provider("billing", "BEARER", false, false).await;
+    let app = e.app_for("ana", "orders").await;
+    let asked = provision::request(&e.state, &ana, CredentialAsk { provider_id: provider, enabled: true, ..Default::default() }).await.unwrap();
+    let grant = e
+        .post("ana", "/api/admin/grants", json!({"applicationId": app["id"], "providerId": provider, "credentialId": asked.id, "enabled": true}))
+        .await;
+    assert_eq!(grant.status, StatusCode::OK, "{}", grant.text);
+    assert_eq!(provision::sweep_expired(&e.state).await.unwrap(), 0, "not yet due");
+
+    sqlx::query("UPDATE credentials SET request_expires_at = now() - interval '1 minute' WHERE id = $1")
+        .bind(asked.id)
+        .execute(&e.db.pool)
+        .await
+        .unwrap();
+    assert_eq!(e.get("ana", &format!("/api/admin/credentials/{}", asked.id)).await.body["status"], "expired");
+    e.take_events();
+    assert_eq!(provision::sweep_expired(&e.state).await.unwrap(), 1);
+    assert_eq!(e.get("ana", "/api/admin/credentials").await.body, json!([]));
+    assert_eq!(e.get("ana", "/api/admin/grants").await.body, json!([]));
+    let events = e.take_events();
+    assert!(events.iter().any(|ev| matches!(ev, RegistryEvent::GrantChanged { .. })), "{events:?}");
+    let (kind, name): (String, String) =
+        sqlx::query_as("SELECT kind, credential_name FROM notifications WHERE owner_id = $1").bind(e.ana).fetch_one(&e.db.pool).await.unwrap();
+    assert_eq!((kind.as_str(), name.as_str()), ("CREDENTIAL_REQUEST_EXPIRED", "billing"));
+    assert_eq!(e.audit("CREDENTIAL_REQUEST_EXPIRED").await.len(), 1);
+    e.db.drop().await;
+}

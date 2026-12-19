@@ -4,12 +4,13 @@
 
 pub mod authorization;
 pub mod model;
+pub mod provision;
 pub mod request;
 pub mod types;
 
 use axum::extract::State;
 use axum::http::StatusCode;
-use axum::routing::{get, put};
+use axum::routing::get;
 use axum::Router;
 use janus_core::prelude::*;
 use sqlx::PgConnection;
@@ -23,7 +24,8 @@ use types::AuthType;
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/admin/credentials", get(list_route).post(create))
-        .route("/api/admin/credentials/{id}", put(update).delete(delete))
+        .route("/api/admin/credentials/{id}", get(get_route).put(update).delete(delete))
+        .merge(provision::routes())
         .merge(authorization::routes())
 }
 
@@ -41,6 +43,20 @@ pub async fn list(state: &AppState, user: &ConsoleUser) -> ApiResult<Vec<Credent
     .fetch_all(&state.db)
     .await?;
     Ok(rows.iter().map(Credential::response).collect())
+}
+
+async fn get_route(
+    State(state): State<AppState>,
+    user: ConsoleUser,
+    ApiPath(id): ApiPath<Uuid>,
+) -> ApiResult<ApiJson<CredentialResponse>> {
+    Ok(ApiJson(find_owned(&state, &user, id).await?))
+}
+
+/// One of the caller's own credentials, metadata only.
+pub async fn find_owned(state: &AppState, user: &ConsoleUser, id: Uuid) -> ApiResult<CredentialResponse> {
+    let mut conn = state.db.acquire().await?;
+    Ok(require(&mut conn, id, user.owner_filter()).await?.response())
 }
 
 async fn create(
@@ -100,13 +116,22 @@ async fn update(
     let strategy = provider.strategy().map_err(ApiError::bad_request)?;
     credential.describe(&provider.slug, strategy, request.expires_at, request.enabled);
     credential.apply_connection(&provider.connection());
+    let answered = credential.awaiting_provision && request.carries_secret();
     if request.carries_secret() {
         state.openbao.write(&credential.secret_path, request.secret.as_deref().unwrap_or_default()).await?;
         credential.requires_reprovision = false;
+        // The edit form is a way of answering a request as well as the page made for it.
+        credential.provided();
     }
     store_connection_secret(&state, &mut credential, &request).await?;
     credential.updated_at = now();
     save(&mut tx, &credential).await?;
+    if answered {
+        state
+            .audit
+            .record_admin(Some(&user), AuditAction::CredentialProvided, Some(credential.provider_id), Some(&credential.id.to_string()))
+            .await?;
+    }
     state
         .audit
         .record_admin(Some(&user), AuditAction::CredentialUpdated, Some(credential.provider_id), Some(&credential.id.to_string()))
@@ -158,7 +183,7 @@ pub(crate) fn changed(state: &AppState, credential: &Credential) {
 }
 
 /// The shape of the value itself, against the strategy the destination was registered with.
-fn validate_secret(provider: &ProviderContract, request: &CredentialRequest) -> ApiResult<()> {
+pub(crate) fn validate_secret(provider: &ProviderContract, request: &CredentialRequest) -> ApiResult<()> {
     if !request.carries_secret() {
         return Ok(());
     }
@@ -174,7 +199,7 @@ fn validate_secret(provider: &ProviderContract, request: &CredentialRequest) -> 
 }
 
 /// Writes the OAuth client an account connection exchanges with, when it needs one of its own.
-async fn store_connection_secret(state: &AppState, credential: &mut Credential, request: &CredentialRequest) -> ApiResult<()> {
+pub(crate) async fn store_connection_secret(state: &AppState, credential: &mut Credential, request: &CredentialRequest) -> ApiResult<()> {
     if !request.carries_connection_secret() {
         return Ok(());
     }
@@ -229,7 +254,8 @@ const WRITABLE: &str = "owner_id, name, provider_id, auth_type, header_name, que
      token_client_auth, client_id_header, connection_authorization_url, connection_token_url, connection_scopes, \
      connection_client_auth, connection_provisioned, signature_algorithm, signature_template, signature_encoding, \
      signature_header, signature_parameter, timestamp_header, timestamp_parameter, authorized_at, authorized_subject, \
-     secret_path, enabled, requires_reprovision, expires_at, expiry_stage_notified, created_at, updated_at";
+     secret_path, enabled, requires_reprovision, expires_at, expiry_stage_notified, created_at, updated_at, \
+     awaiting_provision, requested_at, request_expires_at";
 
 type PgQuery<'q> = sqlx::query::Query<'q, sqlx::Postgres, sqlx::postgres::PgArguments>;
 
@@ -267,9 +293,12 @@ fn bind_all<'q>(query: PgQuery<'q>, c: &'q Credential) -> PgQuery<'q> {
         .bind(c.expiry_stage_notified)
         .bind(c.created_at)
         .bind(c.updated_at)
+        .bind(c.awaiting_provision)
+        .bind(c.requested_at)
+        .bind(c.request_expires_at)
 }
 
-async fn insert(conn: &mut PgConnection, credential: &Credential) -> Result<(), sqlx::Error> {
+pub(crate) async fn insert(conn: &mut PgConnection, credential: &Credential) -> Result<(), sqlx::Error> {
     let count = WRITABLE.split(',').count() + 1;
     let values = (1..=count).map(|i| format!("${i}")).collect::<Vec<_>>().join(", ");
     let sql = format!("INSERT INTO credentials (id, {WRITABLE}) VALUES ({values})");
