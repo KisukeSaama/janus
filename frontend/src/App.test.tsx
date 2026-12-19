@@ -43,6 +43,22 @@ beforeEach(() => {
         }),
       );
     }
+    if (url.endsWith('/enrollments/WDJBMJHT')) {
+      return Promise.resolve(
+        answer(200, {
+          id: 'e1',
+          applicationId: 'a1',
+          applicationName: 'billing-worker',
+          status: 'pending',
+          requestedAt: '2026-12-18T09:00:00Z',
+          expiresAt: '2026-12-18T09:15:00Z',
+          requesterAddress: '203.0.113.7',
+          requesterAgent: 'billing-worker/1.4',
+          otherPending: 0,
+          alreadyEnrolled: false,
+        }),
+      );
+    }
     if (url.includes('/mcp/authorizations/')) {
       return Promise.resolve(
         answer(200, {
@@ -106,5 +122,18 @@ describe('App', () => {
     expect(await screen.findByRole('heading', { name: /secret for stripe|secret de stripe/i })).toBeInTheDocument();
     expect(window.location.pathname).toBe('/credentials/c1/provide');
     expect(screen.queryByRole('navigation')).not.toBeInTheDocument();
+  });
+
+  it('keeps a service’s enrollment code through the sign-in, query string included', async () => {
+    window.history.replaceState(null, '', '/enroll?code=WDJB-MJHT');
+    const user = userEvent.setup();
+    render(<App />, { wrapper: Wrapper });
+
+    await user.type(await screen.findByLabelText(/username|identifiant/i), 'ada');
+    await user.type(screen.getByLabelText(/password|mot de passe/i), 'hunter2');
+    await user.click(screen.getByRole('button', { name: /sign in|se connecter/i }));
+
+    expect(await screen.findByText('WDJB-MJHT')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /billing-worker/ })).toBeInTheDocument();
   });
 });

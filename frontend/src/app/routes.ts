@@ -118,15 +118,19 @@ export const CONSENT_PATH = '/mcp/authorize';
  */
 export const providePath = (credentialId: string) => `/credentials/${encodeURIComponent(credentialId)}/provide`;
 
+/** Where a service starting up sends a person to approve its key, with or without its user code. */
+export const ENROLL_PATH = '/enroll';
+
 /**
  * The pages that are questions rather than places, each answered once by whoever is signed in. All
  * of them are recognised above the console, before any rail is drawn, and all of them keep their
  * address through a sign-in, because the sign-in screen does not move it.
  */
-export type Standalone = { screen: 'consent' } | { screen: 'provide'; credentialId: string };
+export type Standalone = { screen: 'consent' } | { screen: 'provide'; credentialId: string } | { screen: 'enroll' };
 
 export function parseStandalone(pathname: string): Standalone | null {
   if (pathname === CONSENT_PATH) return { screen: 'consent' };
+  if (pathname === ENROLL_PATH || pathname === `${ENROLL_PATH}/`) return { screen: 'enroll' };
   const segments = pathname.split('/').filter(Boolean);
   if (segments.length === 3 && segments[0] === 'credentials' && segments[2] === 'provide') {
     // A malformed escape is not an identifier; the page says the request does not exist.

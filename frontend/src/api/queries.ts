@@ -10,6 +10,7 @@ import type {
   AuditPage,
   Credential,
   CredentialInput,
+  Enrollment,
   Grant,
   GrantInput,
   Identity,
@@ -70,6 +71,7 @@ export const keys = {
   mcpServer: ['mcp-server'] as const,
   mcpConnections: ['mcp-connections'] as const,
   mcpAuthorization: (request: string) => ['mcp-authorization', request] as const,
+  enrollment: (userCode: string) => ['enrollment', userCode] as const,
   audit: (page: number, size: number, filter: AuditFilter) =>
     ['audit', page, size, filter.outcome ?? '', filter.from ?? '', filter.to ?? ''] as const,
 };
@@ -609,5 +611,39 @@ export function useRevokeMcpConnection() {
   return useMutation({
     mutationFn: (id: string) => del(`/mcp/connections/${encodeURIComponent(id)}`),
     onSuccess: () => invalidate(client, keys.mcpConnections),
+  });
+}
+
+/* ── A service asking for its key ──────────────────────────────────────── */
+
+/**
+ * One enrollment, by the code the service printed. A 404 is the server's one answer for a code that
+ * is unknown, expired, or for somebody else's service, so it is not retried. Never cached for long:
+ * a second request for the same service can arrive while the page is open, and that is exactly
+ * what the reader must see before approving.
+ */
+export function useEnrollment(userCode: string) {
+  return useQuery({
+    queryKey: keys.enrollment(userCode),
+    queryFn: () => api<Enrollment>(`/enrollments/${encodeURIComponent(userCode)}`),
+    enabled: userCode !== '',
+    retry: false,
+    staleTime: 0,
+  });
+}
+
+/**
+ * Approving or denying an enrollment. Approval hands the service a key on its next poll, and the
+ * key replaces any it had, so the applications list is stale with it.
+ */
+export function useDecideEnrollment() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ userCode, approve }: { userCode: string; approve: boolean }) =>
+      post<void>(`/enrollments/${encodeURIComponent(userCode)}/${approve ? 'approve' : 'deny'}`),
+    onSettled: (_, __, { userCode }) => {
+      void client.invalidateQueries({ queryKey: keys.enrollment(userCode) });
+      invalidate(client, keys.applications, keys.notifications);
+    },
   });
 }

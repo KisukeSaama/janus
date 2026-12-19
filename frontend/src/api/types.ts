@@ -290,6 +290,29 @@ export type NotificationFeed = { items: Notification[]; unread: number };
 /** The one response that ever contains an API key, on registration and on rotation. */
 export type IssuedApplication = { application: Application; apiKey: string };
 
+/**
+ * A service asking for its key at first boot (RFC 8628's device grant), as the person who approves
+ * it reads it. Nothing here is a secret: the user code is what the service printed in its own log,
+ * and the device code that would redeem the key never leaves the server.
+ */
+export type Enrollment = {
+  id: string;
+  applicationId: string;
+  applicationName: string;
+  status: EnrollmentStatus;
+  requestedAt: string;
+  expiresAt: string;
+  /** Where the request came from and what it called itself: evidence, not identity. */
+  requesterAddress: string;
+  requesterAgent: string;
+  /** Other requests waiting for the same service. Anything above zero is a race, and approval is refused. */
+  otherPending: number;
+  /** Whether this service already received a key once, which makes this a re-key rather than a first boot. */
+  alreadyEnrolled: boolean;
+};
+
+export type EnrollmentStatus = 'pending' | 'approved' | 'denied' | 'delivered' | 'expired';
+
 /* ── What the console sends ────────────────────────────────────────────── */
 
 export type ApplicationInput = {

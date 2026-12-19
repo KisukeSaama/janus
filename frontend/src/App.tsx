@@ -11,6 +11,7 @@ import { isAuthError } from './lib/errors';
 const ConsentPage = lazy(() => import('./app/Consent').then((m) => ({ default: m.ConsentPage })));
 // Reached from an assistant's link and from a service's first boot, so neither is in it either.
 const ProvidePage = lazy(() => import('./features/onboarding/ProvidePage').then((m) => ({ default: m.ProvidePage })));
+const EnrollPage = lazy(() => import('./features/onboarding/EnrollPage').then((m) => ({ default: m.EnrollPage })));
 
 /**
  * One client for the whole console.
@@ -81,6 +82,7 @@ function Gate() {
         {standalone.screen === 'provide' && (
           <ProvidePage identity={session.data} credentialId={standalone.credentialId} />
         )}
+        {standalone.screen === 'enroll' && <EnrollPage identity={session.data} />}
       </Suspense>
     );
   }

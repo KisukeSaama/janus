@@ -13,6 +13,12 @@ describe('parseStandalone', () => {
     expect(parseStandalone('/credentials/c1/provide')).toEqual({ screen: 'provide', credentialId: 'c1' });
   });
 
+  it('recognises the enrollment page, with or without a trailing slash', () => {
+    expect(parseStandalone('/enroll')).toEqual({ screen: 'enroll' });
+    expect(parseStandalone('/enroll/')).toEqual({ screen: 'enroll' });
+    expect(parseStandalone('/enrollments')).toBeNull();
+  });
+
   it('leaves a malformed escape as typed rather than failing to draw anything', () => {
     expect(parseStandalone('/credentials/%E0%A4%A/provide')).toEqual({
       screen: 'provide',
