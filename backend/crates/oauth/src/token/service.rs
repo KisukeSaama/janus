@@ -49,6 +49,7 @@ struct ApplicationRow {
     enabled: bool,
     owner_id: Uuid,
     owner_username: String,
+    owner_enabled: bool,
     allowed_origins: Vec<String>,
 }
 
@@ -131,14 +132,15 @@ async fn refresh_in(state: &AppState, tx: &mut PgConnection, presented: &str) ->
     }
 
     let application = sqlx::query_as::<_, ApplicationRow>(
-        "SELECT a.id, a.name, a.enabled, a.owner_id, o.username AS owner_username, \
+        "SELECT a.id, a.name, a.enabled, a.owner_id, o.username AS owner_username, o.enabled AS owner_enabled, \
                 ARRAY(SELECT origin FROM application_origins WHERE application_id = a.id ORDER BY origin) AS allowed_origins \
          FROM applications a JOIN accounts o ON o.id = a.owner_id WHERE a.id = $1",
     )
     .bind(stored.application_id)
     .fetch_optional(&mut *tx)
     .await?
-    .filter(|a| a.enabled);
+    // A disabled account's services lose their chains with it, as a disabled service does.
+    .filter(|a| a.enabled && a.owner_enabled);
     let Some(application) = application else {
         revoke_family(state, tx, &stored).await?;
         return Err(OAuthError::invalid_grant("The service this token was issued to is no longer available").into());

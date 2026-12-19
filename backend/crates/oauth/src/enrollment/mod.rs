@@ -127,10 +127,11 @@ pub struct Enrollment {
     replay_alerted_at: Option<DateTime<Utc>>,
 }
 
-const COLUMNS: &str = "e.id, e.application_id, a.name AS application_name, a.owner_id, a.enabled AS application_enabled, \
+const COLUMNS: &str = "e.id, e.application_id, a.name AS application_name, a.owner_id, (a.enabled AND o.enabled) AS application_enabled, \
      a.enrolled_at, a.created_at AS application_created_at, a.created_by_mcp_connection, e.status, e.requester_address, \
      e.requester_agent, e.requested_at, e.expires_at, e.decided_at, e.poll_interval_seconds, e.last_polled_at, e.closed_at, \
-     e.replay_alerted_at FROM application_enrollments e JOIN applications a ON a.id = e.application_id";
+     e.replay_alerted_at FROM application_enrollments e JOIN applications a ON a.id = e.application_id \
+     JOIN accounts o ON o.id = a.owner_id";
 
 impl Enrollment {
     pub fn status(&self) -> Status {

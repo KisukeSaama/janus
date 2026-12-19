@@ -140,11 +140,14 @@ struct ApplicationRow {
     enabled: bool,
     owner_id: Uuid,
     owner_username: String,
+    owner_enabled: bool,
     allowed_origins: Vec<String>,
 }
 
-/// `ApplicationAuthenticator.authenticate`: the principal for a valid, enabled application and
-/// key, else `None`. A key verified within the last five minutes, and not invalidated since, is
+/// `ApplicationAuthenticator.authenticate`: the principal for a valid, enabled application of an
+/// enabled account, and its key, else `None`. A disabled account's services are refused with it:
+/// disabling is what an administrator does when a person leaves or is compromised, and a service
+/// that kept calling with their credentials would be the access the disabling meant to end. A key verified within the last five minutes, and not invalidated since, is
 /// answered from memory without reading the application. Otherwise the row is read; an unknown or
 /// disabled application still costs a comparison, so timing does not disclose which identifiers
 /// exist. Throttling is the caller's (key `gateway:<ip>` or `oauth:<ip>`).
@@ -162,14 +165,14 @@ pub async fn authenticate_application(
         return Ok(Some(principal));
     }
     let row = sqlx::query_as::<_, ApplicationRow>(
-        "SELECT a.id, a.name, a.api_key_hash, a.enabled, a.owner_id, o.username AS owner_username, \
+        "SELECT a.id, a.name, a.api_key_hash, a.enabled, a.owner_id, o.username AS owner_username, o.enabled AS owner_enabled, \
                 ARRAY(SELECT origin FROM application_origins WHERE application_id = a.id ORDER BY origin) AS allowed_origins \
          FROM applications a JOIN accounts o ON o.id = a.owner_id WHERE a.id = $1",
     )
     .bind(application_id)
     .fetch_optional(db)
     .await?;
-    let Some(app) = row.filter(|a| a.enabled) else {
+    let Some(app) = row.filter(|a| a.enabled && a.owner_enabled) else {
         passwords.verify_decoy(presented_key).await;
         return Ok(None);
     };

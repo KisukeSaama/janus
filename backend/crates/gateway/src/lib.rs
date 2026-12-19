@@ -94,6 +94,7 @@ fn on_event(gateway: &Gateway, event: &RegistryEvent) {
         }
         RegistryEvent::GrantChanged { grant_id, .. } => gateway.forget_grant(*grant_id),
         RegistryEvent::ApplicationChanged { application_id } => gateway.forget_application(*application_id),
+        RegistryEvent::AccountChanged { account_id } => gateway.forget_owner(*account_id),
         // Ownership moved: what is cached is keyed by records, not owners, but the grants read
         // into memory carry the old owner's credentials.
         RegistryEvent::RecordsTransferred { .. } => gateway.authorizations.clear(),

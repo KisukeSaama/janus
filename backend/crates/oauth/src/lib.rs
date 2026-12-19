@@ -52,6 +52,12 @@ pub fn init(ctx: &mut ModuleContext) -> anyhow::Result<()> {
         RegistryEvent::RecordsTransferred { from_account, .. } => {
             subscribed.revoke_owner(*from_account);
         }
+        // Disabled, deleted, re-roled or re-passworded: its services' bearer tokens go, so a
+        // disabled account's services are refused at once rather than when their tokens lapse.
+        // A service still enabled exchanges its key again, which reads the account afresh.
+        RegistryEvent::AccountChanged { account_id } => {
+            subscribed.revoke_owner(*account_id);
+        }
         _ => {}
     });
 

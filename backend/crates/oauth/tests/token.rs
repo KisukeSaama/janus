@@ -280,6 +280,26 @@ async fn an_application_change_revokes_its_tokens_at_once() {
     w.done().await;
 }
 
+/// A disabled account's services are refused everywhere a service proves itself: the bearer tokens
+/// they hold go with the announcement, their refresh chains are dropped on the next use, and the
+/// client credentials exchange answers as for an unknown service.
+#[tokio::test]
+async fn a_disabled_accounts_services_lose_their_tokens_and_cannot_sign_in() {
+    let Some(w) = world(&[]).await else { return };
+    let (id, key) = w.application().await;
+    let issued = sign_in(&w, id, &key).await;
+    let owner: Uuid = sqlx::query_scalar("SELECT owner_id FROM applications WHERE id = $1").bind(id).fetch_one(&w.db.pool).await.unwrap();
+    sqlx::query("UPDATE accounts SET enabled = false WHERE id = $1").bind(owner).execute(&w.db.pool).await.unwrap();
+    w.state.events.publish(RegistryEvent::AccountChanged { account_id: owner });
+    assert!(application_tokens::resolve(&w.state, issued["access_token"].as_str().unwrap()).is_none());
+    let reply = refresh(&w, issued["refresh_token"].as_str().unwrap()).await;
+    assert_eq!(reply.body["error"], "invalid_grant", "{}", reply.text);
+    assert!(!held(&w, issued["refresh_token"].as_str().unwrap()).await);
+    let reply = w.form("/oauth/token", &format!("grant_type=client_credentials&client_id={id}&client_secret={key}")).await;
+    assert_eq!(reply.body["error"], "invalid_client", "{}", reply.text);
+    w.done().await;
+}
+
 #[tokio::test]
 async fn refresh_tokens_can_be_switched_off_and_expired_rows_are_swept() {
     let Some(w) = world(&[("JANUS_REFRESH_TOKENS_ENABLED", "false")]).await else { return };

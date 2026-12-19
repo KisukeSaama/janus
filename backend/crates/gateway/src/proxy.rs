@@ -384,6 +384,7 @@ async fn stream(gateway: &Gateway, exchange: Exchange, call: &Call<'_>) -> Respo
     let registration = match gateway.streams.open(
         Admission {
             application_id: exchange.application_id,
+            owner_id: call.principal.owner_id,
             grant_id: exchange.grant.id,
             credential_id: exchange.grant.credential.id,
             provider_id: exchange.provider.id,

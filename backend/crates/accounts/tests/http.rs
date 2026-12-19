@@ -955,6 +955,39 @@ async fn a_service_handed_over_answers_as_its_new_owner_at_once() {
     w.finish().await;
 }
 
+/// Disabling an account is what ends a person's access when they leave or are compromised, so it
+/// ends their services' too, on the very next call: the verified key remembered in memory goes
+/// with the event. Enabling it again restores them, since nothing about the service changed.
+#[tokio::test]
+async fn a_disabled_accounts_services_are_refused_at_once() {
+    let Some(w) = world().await else { return };
+    w.account("caller", AccountRole::SuperAdmin).await;
+    let bo = w.account("bobby6", AccountRole::User).await;
+    let app = application(&w, bo, "orders").await;
+    let key = "jns_disabled-owner-test-key";
+    sqlx::query("UPDATE applications SET api_key_hash = $2 WHERE id = $1")
+        .bind(app)
+        .bind(w.state.passwords.hash(key).await.unwrap())
+        .execute(&w.db.pool)
+        .await
+        .unwrap();
+    let auth = || async {
+        janus_core::auth::applications::authenticate_application(&w.state.db, &w.state.passwords, &w.state.api_keys, app, key)
+            .await
+            .unwrap()
+    };
+    assert!(auth().await.is_some());
+    // Verified once more, so the next answer would come from memory if the event did not drop it.
+    assert!(auth().await.is_some());
+    let r = w.send("caller", Method::PUT, &format!("/api/admin/accounts/{bo}"), Some(body("bobby6", "USER", "", false))).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    assert!(auth().await.is_none());
+    let r = w.send("caller", Method::PUT, &format!("/api/admin/accounts/{bo}"), Some(body("bobby6", "USER", "", true))).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    assert!(auth().await.is_some());
+    w.finish().await;
+}
+
 // --- settings -----------------------------------------------------------------------------------
 
 #[tokio::test]

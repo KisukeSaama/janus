@@ -441,6 +441,12 @@ impl Gateway {
         self.streams.close_application(application_id);
     }
 
+    /// An account disabled, deleted or otherwise changed: the streams its services hold close, as
+    /// a disabled service's do; the next call authenticates again and is refused if it is disabled.
+    pub fn forget_owner(&self, owner_id: Uuid) {
+        self.streams.close_owner(owner_id);
+    }
+
     pub fn purge_cache(&self) -> usize {
         self.authorizations.clear();
         self.cache.clear()

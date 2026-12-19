@@ -188,6 +188,7 @@ async fn admit(
     let registration = gateway.streams.open(
         Admission {
             application_id: audit.principal.application_id,
+            owner_id: audit.principal.owner_id,
             grant_id: grant.id,
             credential_id: grant.credential.id,
             provider_id: provider.id,

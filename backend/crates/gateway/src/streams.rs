@@ -19,6 +19,8 @@ use crate::redact;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Admission {
     pub application_id: Uuid,
+    /// The account the calling service belongs to, so disabling it closes what its services hold.
+    pub owner_id: Uuid,
     pub grant_id: Uuid,
     pub credential_id: Uuid,
     pub provider_id: Uuid,
@@ -113,6 +115,10 @@ impl GraphQlStreams {
 
     pub fn close_application(&self, application_id: Uuid) -> usize {
         self.close_where(|a| a.application_id == application_id)
+    }
+
+    pub fn close_owner(&self, owner_id: Uuid) -> usize {
+        self.close_where(|a| a.owner_id == owner_id)
     }
 
     pub fn active(&self) -> usize {
@@ -226,7 +232,7 @@ mod tests {
     use super::*;
 
     fn admission(application_id: Uuid) -> Admission {
-        Admission { application_id, grant_id: Uuid::new_v4(), credential_id: Uuid::new_v4(), provider_id: Uuid::new_v4() }
+        Admission { application_id, owner_id: Uuid::nil(), grant_id: Uuid::new_v4(), credential_id: Uuid::new_v4(), provider_id: Uuid::new_v4() }
     }
 
     #[test]
