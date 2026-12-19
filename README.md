@@ -456,7 +456,7 @@ Four surfaces, for four different questions.
 - `GET /actuator/metrics` requires administrator authentication and carries `janus.gateway.requests`, a timer tagged by provider slug, outcome, cache result, and status. The request path is deliberately never a tag: one time series per URL is how a metrics backend is brought down, and per-path detail is what the audit log is for. The slug is only tagged once a provider was actually resolved, so an unknown destination cannot mint series either.
 - The audit stream answers what happened to one request. Every response carries `X-Janus-Correlation-Id`, the same identifier appears in the application logs, and the console can filter the log by outcome.
 
-Gateway audit events are written off the request path by a bounded single-threaded writer. Saturation runs the write on the calling thread rather than dropping it, and shutdown drains the queue, so a proxied call does not pay for an insert before it can answer and no event is lost to a normal stop.
+Gateway audit events are written off the request path by a bounded single writer that inserts them in batches (up to 256 rows per statement, or whatever arrived within 20 ms). When the queue is full the call waits for room rather than dropping the event, and shutdown drains the queue, so a proxied call does not pay for an insert before it can answer and no event is lost to a normal stop.
 
 ### How long any of it is kept
 

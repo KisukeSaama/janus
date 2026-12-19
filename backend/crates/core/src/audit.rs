@@ -4,8 +4,11 @@
 //! Every record is its own statement on the pool, outside whatever transaction the caller holds,
 //! so a denied or failed operation is still journalled when that transaction rolls back
 //! (`REQUIRES_NEW`). Administrative, system and sign-in records are written inline; gateway
-//! decisions go through a bounded queue (2048) drained by one writer task, written inline when the
-//! queue is full rather than dropped, and drained on shutdown.
+//! decisions go through a bounded queue (2048) drained by one writer task. The writer takes up to
+//! 256 records, or whatever arrived within 20 ms of the first, and writes them with one multi-row
+//! INSERT; a batch that fails is written again row by row, so one bad row loses nothing else. When
+//! the queue is full the request waits for room (backpressure): a record is never dropped. The
+//! queue is flushed on shutdown.
 
 use std::fmt;
 use std::time::Duration;
@@ -14,6 +17,7 @@ use chrono::{DateTime, Utc};
 use sqlx::PgPool;
 use tokio::sync::{Mutex, mpsc};
 use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::auth::ConsoleUser;
@@ -24,6 +28,10 @@ const PATH_LIMIT: usize = 500;
 const DETAIL_LIMIT: usize = 500;
 const LABEL_LIMIT: usize = 120;
 const QUEUE_CAPACITY: usize = 2048;
+/// The most gateway records one INSERT carries.
+const BATCH_ROWS: usize = 256;
+/// How long the writer waits, after the first record of a batch, for more to arrive.
+const BATCH_WINDOW: Duration = Duration::from_millis(20);
 
 macro_rules! text_enum {
     ($(#[$meta:meta])* $name:ident { $($variant:ident = $text:literal),+ $(,)? }) => {
@@ -177,20 +185,11 @@ pub struct AuditService {
 }
 
 impl AuditService {
-    /// Starts the gateway writer on the current runtime.
-    pub fn new(db: PgPool) -> Self {
-        let (queue, mut rx) = mpsc::channel::<AuditRecord>(QUEUE_CAPACITY);
-        let writer_db = db.clone();
-        let worker = tokio::spawn(async move {
-            while let Some(record) = rx.recv().await {
-                if let Err(err) = write(&writer_db, &record).await {
-                    tracing::error!(
-                        "Failed to record a gateway audit event [correlationId={}]: {err}",
-                        record.correlation_id
-                    );
-                }
-            }
-        });
+    /// Starts the gateway writer on the current runtime. Once `shutdown` is cancelled the writer no
+    /// longer waits for a batch to fill: whatever is queued is written at once.
+    pub fn new(db: PgPool, shutdown: CancellationToken) -> Self {
+        let (queue, rx) = mpsc::channel::<AuditRecord>(QUEUE_CAPACITY);
+        let worker = tokio::spawn(run_writer(db.clone(), rx, shutdown));
         Self { db, queue: std::sync::Mutex::new(Some(queue)), worker: Mutex::new(Some(worker)) }
     }
 
@@ -254,8 +253,9 @@ impl AuditService {
         write(&self.db, &record).await
     }
 
-    /// A gateway decision, written off the request path. When the queue is full the write happens
-    /// here instead (CallerRunsPolicy); a failure is logged, never returned.
+    /// A gateway decision, written off the request path. When the queue is full this waits for
+    /// room rather than dropping the record or writing it here; once the writer has been drained
+    /// (shutdown) the record is written inline. A failure is logged, never returned.
     pub async fn record_gateway(&self, decision: GatewayEvent) {
         let mut record = AuditRecord::new(
             AuditActor::Application,
@@ -272,22 +272,14 @@ impl AuditService {
         record.owner_id = decision.owner_id;
         let queue = self.queue.lock().unwrap().clone();
         let refused = match queue {
-            Some(queue) => match queue.try_send(record) {
+            Some(queue) => match queue.send(record).await {
                 Ok(()) => None,
-                Err(mpsc::error::TrySendError::Full(r) | mpsc::error::TrySendError::Closed(r)) => Some(r),
+                Err(mpsc::error::SendError(r)) => Some(r),
             },
             None => Some(record),
         };
-        match refused {
-            None => {}
-            Some(record) => {
-                if let Err(err) = write(&self.db, &record).await {
-                    tracing::error!(
-                        "Failed to record a gateway audit event [correlationId={}]: {err}",
-                        record.correlation_id
-                    );
-                }
-            }
+        if let Some(record) = refused {
+            write_logged(&self.db, &record).await;
         }
     }
 
@@ -307,6 +299,80 @@ impl AuditService {
             }
         }
     }
+}
+
+/// The gateway writer: one batch at a time until every sender is gone and the queue is empty.
+async fn run_writer(db: PgPool, mut rx: mpsc::Receiver<AuditRecord>, shutdown: CancellationToken) {
+    let mut batch = Vec::with_capacity(BATCH_ROWS);
+    loop {
+        if rx.recv_many(&mut batch, BATCH_ROWS).await == 0 {
+            return;
+        }
+        let deadline = tokio::time::Instant::now() + BATCH_WINDOW;
+        while batch.len() < BATCH_ROWS && !shutdown.is_cancelled() {
+            let room = BATCH_ROWS - batch.len();
+            let more = tokio::select! {
+                n = rx.recv_many(&mut batch, room) => n,
+                () = tokio::time::sleep_until(deadline) => break,
+                () = shutdown.cancelled() => break,
+            };
+            if more == 0 {
+                break;
+            }
+        }
+        write_batch(&db, &batch).await;
+        batch.clear();
+    }
+}
+
+/// One multi-row INSERT; when it fails, each row on its own, so that only a row that cannot be
+/// written is lost (and logged, as a single write would be).
+async fn write_batch(db: &PgPool, batch: &[AuditRecord]) {
+    match batch {
+        [] => {}
+        [one] => write_logged(db, one).await,
+        _ => {
+            if let Err(err) = insert_many(db, batch).await {
+                tracing::warn!("Failed to record {} gateway audit events at once, writing them one by one: {err}", batch.len());
+                for record in batch {
+                    write_logged(db, record).await;
+                }
+            }
+        }
+    }
+}
+
+async fn write_logged(db: &PgPool, record: &AuditRecord) {
+    if let Err(err) = write(db, record).await {
+        tracing::error!("Failed to record a gateway audit event [correlationId={}]: {err}", record.correlation_id);
+    }
+}
+
+async fn insert_many(db: &PgPool, batch: &[AuditRecord]) -> Result<(), sqlx::Error> {
+    let column = |f: fn(&AuditRecord) -> Option<&str>| batch.iter().map(f).collect::<Vec<_>>();
+    sqlx::query(
+        "INSERT INTO audit_events (id, occurred_at, actor_type, actor_id, actor_label, owner_id, action, outcome, \
+         provider_id, request_method, request_path, status_code, detail, correlation_id) \
+         SELECT * FROM UNNEST($1::uuid[], $2::timestamptz[], $3::text[], $4::text[], $5::text[], $6::uuid[], \
+         $7::text[], $8::text[], $9::uuid[], $10::text[], $11::text[], $12::int4[], $13::text[], $14::text[])",
+    )
+    .bind(batch.iter().map(|r| r.id).collect::<Vec<_>>())
+    .bind(batch.iter().map(|r| r.occurred_at).collect::<Vec<_>>())
+    .bind(batch.iter().map(|r| r.actor_type.as_str()).collect::<Vec<_>>())
+    .bind(column(|r| r.actor_id.as_deref()))
+    .bind(column(|r| r.actor_label.as_deref()))
+    .bind(batch.iter().map(|r| r.owner_id).collect::<Vec<_>>())
+    .bind(batch.iter().map(|r| r.action.as_str()).collect::<Vec<_>>())
+    .bind(batch.iter().map(|r| r.outcome.as_str()).collect::<Vec<_>>())
+    .bind(batch.iter().map(|r| r.provider_id).collect::<Vec<_>>())
+    .bind(column(|r| r.request_method.as_deref()))
+    .bind(column(|r| r.request_path.as_deref()))
+    .bind(batch.iter().map(|r| r.status_code).collect::<Vec<_>>())
+    .bind(column(|r| r.detail.as_deref()))
+    .bind(batch.iter().map(|r| r.correlation_id.as_str()).collect::<Vec<_>>())
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 async fn write(db: &PgPool, r: &AuditRecord) -> Result<(), sqlx::Error> {

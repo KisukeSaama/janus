@@ -70,6 +70,7 @@ impl AppState {
             .timeout(config.gateway.response_timeout)
             .build()?;
         let security = &config.security;
+        let shutdown = CancellationToken::new();
         let inner = Arc::new(Inner {
             sessions: SessionStore::new(config.session.timeout, config.session.cookie_secure),
             throttle: AuthenticationThrottle::new(
@@ -77,7 +78,7 @@ impl AppState {
                 security.auth_failure_window,
                 security.auth_block,
             ),
-            audit: AuditService::new(db.clone()),
+            audit: AuditService::new(db.clone(), shutdown.clone()),
             secret_deletions: Arc::new(SecretDeletionQueue::new(db.clone(), openbao.clone())),
             openbao,
             http,
@@ -86,7 +87,7 @@ impl AppState {
             api_keys: ApiKeyCache::default(),
             events: EventBus::default(),
             extensions: Extensions::default(),
-            shutdown: CancellationToken::new(),
+            shutdown,
             bearer: OnceLock::new(),
             config: Arc::new(config),
             db,

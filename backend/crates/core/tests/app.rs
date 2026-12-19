@@ -533,3 +533,80 @@ async fn audit_records_are_written_the_java_way() {
     assert_eq!(system, "SYSTEM");
     db.drop().await;
 }
+
+#[tokio::test]
+async fn gateway_records_are_batched_without_losing_any() {
+    let Some((db, state, _)) = online().await else { return };
+    let application = uuid::Uuid::new_v4();
+    let owner = uuid::Uuid::new_v4();
+    let provider = uuid::Uuid::new_v4();
+    // More than the queue holds, so some requests wait for room; one row cannot be stored (the
+    // method column is 12 characters) and must not take its batch down with it.
+    let tasks: Vec<_> = (0..3000)
+        .map(|i| {
+            let state = state.clone();
+            tokio::spawn(async move {
+                state
+                    .audit
+                    .record_gateway(GatewayEvent {
+                        application_id: Some(application),
+                        owner_id: Some(owner),
+                        outcome: if i % 2 == 0 { AuditOutcome::Success } else { AuditOutcome::Denied },
+                        provider_id: (i % 3 != 0).then_some(provider),
+                        method: Some(if i == 7 { "M".repeat(20) } else { "GET".into() }),
+                        path: Some(format!("/gateway/x/{i}")),
+                        status: (i % 5 != 0).then_some(200),
+                        detail: (i % 4 != 0).then(|| "MISS".to_string()),
+                        correlation_id: format!("corr-{i}"),
+                    })
+                    .await;
+            })
+        })
+        .collect();
+    for task in tasks {
+        task.await.unwrap();
+    }
+    state.audit.drain().await;
+    let written: i64 = sqlx::query_scalar("SELECT count(DISTINCT correlation_id) FROM audit_events WHERE action = 'GATEWAY_REQUEST'")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(written, 2999);
+    type Row = (
+        String,
+        Option<String>,
+        Option<String>,
+        Option<uuid::Uuid>,
+        String,
+        Option<uuid::Uuid>,
+        Option<String>,
+        Option<String>,
+        Option<i32>,
+        Option<String>,
+    );
+    let row = |corr: &'static str| {
+        let pool = db.pool.clone();
+        async move {
+            sqlx::query_as::<_, Row>(
+                "SELECT actor_type, actor_id, actor_label, owner_id, outcome, provider_id, request_method, request_path, \
+                 status_code, detail FROM audit_events WHERE correlation_id = $1 AND action = 'GATEWAY_REQUEST'",
+            )
+            .bind(corr)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    let app = Some(application.to_string());
+    assert_eq!(
+        row("corr-15").await,
+        ("APPLICATION".into(), app.clone(), None, Some(owner), "DENIED".into(), None, Some("GET".into()),
+         Some("/gateway/x/15".into()), None, Some("MISS".into()))
+    );
+    assert_eq!(
+        row("corr-8").await,
+        ("APPLICATION".into(), app, None, Some(owner), "SUCCESS".into(), Some(provider), Some("GET".into()),
+         Some("/gateway/x/8".into()), Some(200), None)
+    );
+    db.drop().await;
+}

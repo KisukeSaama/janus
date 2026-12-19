@@ -185,11 +185,11 @@ The enum is `non_exhaustive`, so add a variant when you need one. Core subscribe
 state.audit.record_admin(Some(&user), AuditAction::ProviderCreated, Some(provider_id), Some(&stated)).await?;
 state.audit.record_system(AuditAction::CredentialExpired, provider_id, Some(detail)).await?;
 state.audit.record_authentication_denied(actor, action, method, path, status, detail).await?;
-state.audit.record_gateway(GatewayEvent { .. }).await;   // async bounded queue (2048), inline write when full
+state.audit.record_gateway(GatewayEvent { .. }).await;   // bounded queue (2048), batched writer; waits for room when full
 state.audit.write(&AuditRecord::new(..)).await?;         // anything else
 ```
 
-Admin, system and sign-in records are written synchronously, as the Java code did. Gateway records go through a bounded queue, which is drained on shutdown. Text columns are truncated to the Java limits, counted in UTF-16 units. The correlation id comes from the request context.
+Admin, system and sign-in records are written synchronously, as the Java code did. Gateway records go through a bounded queue (2048). One writer takes up to 256 records, or what arrived within 20 ms of the first, and writes them with one `INSERT ... SELECT * FROM UNNEST(...)`; a failed batch is written again row by row, and a row that still fails is logged. A full queue makes the request wait for room, so no record is dropped. Once the shutdown token is cancelled the writer stops waiting for batches to fill, and the queue is drained on shutdown. Text columns are truncated to the Java limits, counted in UTF-16 units. The correlation id comes from the request context.
 
 ### OpenBao (`openbao.rs`)
 
