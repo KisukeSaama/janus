@@ -89,6 +89,7 @@ Everything below has a working default for development; the ones without a safe 
 | `JANUS_ADMIN_EMAIL` | `admin@localhost` | where the bootstrap account's own expiry notices go. Applied while that account still carries the address the migration wrote; once a real one is set, here or from the console, that one stands. |
 | `JANUS_CORS_ORIGINS` | `http://localhost:5173` | comma-separated console origins. `*` is refused. |
 | `OPENBAO_ADDR` / `OPENBAO_TOKEN` / `OPENBAO_KV_MOUNT` | local dev server | KV v2 integration |
+| `JANUS_SECRET_CACHE_TTL_SECONDS` | 60 | how long the gateway keeps a secret it read from OpenBao in memory (at most 4096, wiped on eviction). Changes made through Janus apply at once; one made directly in OpenBao is seen within this delay. `0` reads OpenBao on every call. |
 | `JANUS_ALLOW_PRIVATE_DESTINATIONS` | `false` | **Disables SSRF address filtering,** loopback included. Only for pointing a development provider at a private host. |
 | `JANUS_PRIVATE_DESTINATIONS_ENABLED` | `false` | Lets an API be registered as living on your local network, for a self-hosted service that exists nowhere else. Decided per API, never admits loopback or link-local, and hidden from the console while off. |
 | `JANUS_MAX_REQUEST_BYTES` / `JANUS_MAX_RESPONSE_BYTES` | 10 MiB | proxied body limits |

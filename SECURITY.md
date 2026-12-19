@@ -35,6 +35,7 @@ JVM's memory.
 | Destination control | Callers name a provider slug, never a URL. HTTPS only, no user info, query, or fragment. Private, loopback, link-local, CGNAT, benchmark, multicast, reserved, and the IPv6 transition ranges are refused — at registration and again at connection time. Redirects are never followed. One exception exists for self-hosted deployments and is off unless configured: a single catalogue entry declared as living on the local network, which for that entry alone admits the site-local, CGNAT, and unique-local ranges and may be plain HTTP, since no authority issues a certificate for an address one network resolves. Loopback, link-local, and the unspecified address stay refused there too, so the exception reaches somebody's LAN and never Janus, OpenBao, or a cloud metadata service. |
 | Request hygiene | Ambiguous URIs refused before routing. Encoded separators refused. Hop-by-hop and inbound-hop headers stripped outbound; authentication and session headers stripped inbound. The whole `X-Janus-` namespace is reserved in both directions, so neither side can speak in the gateway's voice. |
 | Resource limits | Bounded request and response bodies, connect and response timeouts, bounded audit page size, per-client authentication throttling, and a per-address volume ceiling on every surface the backend answers on — gateway, console, and token exchange. |
+| Secret cache | A credential's secret read for a proxied call is kept in the gateway's memory for `JANUS_SECRET_CACHE_TTL_SECONDS` (60 s; `0` turns it off), for at most 4096 paths, in a buffer wiped when the entry is evicted, expires or is replaced. It is never logged or printed. Every write or deletion Janus makes — providing or replacing a secret, connecting an account, rotating a refresh token, the deletion queue — drops the path at once, and any credential or API change drops them all. A read already in flight when a path is invalidated does not put the old value back. |
 | Observability | Every gateway decision and administrative mutation is audited with a correlation identifier, attributed to the actor, and never contains credential material. |
 
 ## What the review found
@@ -168,6 +169,11 @@ These are known, accepted for this milestone, and listed in the README's next st
 
 - **Secrets are held in `String`** for the duration of one request and are subject to the JVM's memory
   lifetime; they cannot be zeroed.
+- **A secret changed directly in OpenBao**, behind Janus's back, can keep being presented for up to
+  `JANUS_SECRET_CACHE_TTL_SECONDS` (60 s by default). Every change made through Janus takes effect at
+  once; set the TTL to `0` where an out-of-band rotation must be seen on the next call. The cache does
+  not change the kind of exposure a memory dump gives: the process already holds every secret it
+  presents while a call is in flight, and now holds recently used ones for up to the TTL.
 - **Secret redaction is a safety net, not a boundary.** It catches an upstream that echoes the exact
   credential in a textual, unencoded body or response header. A transformed or compressed echo is not
   caught, and neither is a value under eight characters. The actual boundary is that the caller never

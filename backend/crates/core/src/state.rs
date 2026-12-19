@@ -102,6 +102,14 @@ impl AppState {
                 _ => {}
             }
         });
+        // A credential or an API changed: whatever secret was read for it may be stale.
+        let weak = Arc::downgrade(&inner);
+        inner.events.subscribe("secret-cache", move |event| {
+            let Some(inner) = weak.upgrade() else { return };
+            if matches!(event, RegistryEvent::CredentialChanged { .. } | RegistryEvent::ProviderChanged { .. }) {
+                inner.openbao.forget_secrets();
+            }
+        });
         Ok(Self(inner))
     }
 

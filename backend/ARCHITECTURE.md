@@ -194,6 +194,7 @@ Admin, system and sign-in records are written synchronously, as the Java code di
 ### OpenBao (`openbao.rs`)
 
 - **KV v2 calls:** `state.openbao.write(path, value)`, `read(path) -> String`, `delete(path)`. A failure is `OpenBaoError::Unavailable`, which answers 503 `secret_store_unavailable`.
+- **Secret cache:** `read_cached(path)` is the gateway's read. It keeps a successful read for `JANUS_SECRET_CACHE_TTL_SECONDS` (60, `0` off), at most 4096 paths, in a zeroize-on-drop buffer. `write` and `delete` forget the path, `destroy_after_commit` forgets the queued paths before reaching the vault, and core forgets everything on `CredentialChanged` and `ProviderChanged`. A new path that stores a secret must go through `write`, never around the client.
 - **Deleting secrets with a DB change**, as `PendingSecretDeletions` did:
   1. Inside the transaction: `let pending = state.secret_deletions.enqueue(&mut tx, &paths).await?;`
   2. Commit.
