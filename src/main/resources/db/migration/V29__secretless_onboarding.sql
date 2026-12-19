@@ -46,7 +46,9 @@ ALTER TABLE applications
 
 -- One device authorization (RFC 8628) per row. The device code is the service's bearer for the key it
 -- will be handed, so only its SHA-256 is kept; the user code is what a person compares with what the
--- service printed, and is kept hashed too, because it is enough to approve with.
+-- service printed. It is hashed as well, which keeps it out of a casual read but not from a dump (eight
+-- of twenty letters are enumerated in seconds): it expires within minutes and approves nothing without
+-- the owner's own console session.
 CREATE TABLE application_enrollments (
   id UUID PRIMARY KEY,
   application_id UUID NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
