@@ -66,6 +66,9 @@ export const fr: Messages = {
     live: 'En service',
     paused: 'En pause',
     stalled: 'Ne transmet rien',
+    awaitingSecret: 'Secret attendu',
+    awaitingConnection: 'Connexion attendue',
+    requestExpired: 'Demande expirée',
   },
   attention: {
     title: 'À traiter',
@@ -598,6 +601,8 @@ export const fr: Messages = {
     personalIntro: 'Credentials pour {api}, propres à votre compte.',
     groupAccount: 'Votre compte',
     groupAdmin: 'Tout le déploiement',
+    provide: 'Fournir',
+    connect: 'Connecter',
     deactivate: 'Retirer de mon compte',
     deleteApi: 'Retirer du catalogue',
     deactivateConsequence: 'Vos credentials sont détruits et les abonnements de vos applications sont arrêtés.',

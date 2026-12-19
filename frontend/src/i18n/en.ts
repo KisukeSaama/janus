@@ -69,6 +69,9 @@ export const en = {
     live: 'Live',
     paused: 'Paused',
     stalled: 'Not forwarding',
+    awaitingSecret: 'Awaiting secret',
+    awaitingConnection: 'Awaiting connection',
+    requestExpired: 'Request expired',
   },
   attention: {
     title: 'Needs attention',
@@ -600,6 +603,8 @@ export const en = {
     personalIntro: 'Credentials for {api}, private to your account.',
     groupAccount: 'Your account',
     groupAdmin: 'Whole deployment',
+    provide: 'Provide',
+    connect: 'Connect',
     deactivate: 'Turn off for my account',
     deleteApi: 'Remove from the catalogue',
     deactivateConsequence: 'Your credentials are destroyed and your application subscriptions stop.',
