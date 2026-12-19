@@ -13,7 +13,8 @@
 //!   connection created, recently, that never had a key, with exactly one enrolment waiting;
 //! - an API that already holds somebody's credential cannot be pointed somewhere else over MCP,
 //!   since the gateway would then present that credential to the new destination;
-//! - one connection creates at most `JANUS_MCP_MAX_GRANTS_PER_DAY` grants a day;
+//! - one connection creates at most `JANUS_MCP_MAX_GRANTS_PER_DAY` grants a day, and cannot move an
+//!   existing grant to another application, API or credential instead;
 //! - asking for credentials and approving enrolments are rate limited per connection.
 //!
 //! Every refusal names a stable `code` and the console page where a person can do it instead: the
@@ -332,6 +333,39 @@ pub async fn guard_destination(
             changed.join(", ")
         ),
         apis_url(state),
+    ))
+}
+
+/// What a grant binds: changing one of these makes it a different grant.
+const BINDING: [&str; 3] = ["applicationId", "providerId", "credentialId"];
+
+/// `update_grant` over MCP changes what a grant allows, never what it binds. Moving an existing grant
+/// onto another application would hand that application a credential somebody set up for a
+/// different service, outside the daily ceiling `create_grant` counts against; with `enroll`, onto
+/// an application whose key the assistant's own process just fetched.
+pub fn guard_binding(
+    state: &AppState,
+    current: &janus_registry::grants::GrantResponse,
+    a: &Map<String, Value>,
+) -> Result<(), ToolFailure> {
+    let stored = [current.application_id, current.provider_id, current.credential_id];
+    let mut changed = Vec::new();
+    for (field, stored) in BINDING.into_iter().zip(stored) {
+        if a.get(field).is_some_and(|v| !v.is_null()) && args::uuid(a, field)? != stored {
+            changed.push(field);
+        }
+    }
+    if changed.is_empty() {
+        return Ok(());
+    }
+    Err(refusal(
+        "approval_required",
+        format!(
+            "Changing {} would move this grant to something else. Ask the user to do it in the console, or create a new \
+             grant (which counts against the day's ceiling).",
+            changed.join(", ")
+        ),
+        applications_url(state),
     ))
 }
 

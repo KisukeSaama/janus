@@ -455,3 +455,97 @@ async fn the_agent_file_arrives_as_its_own_block() {
     assert_eq!(m, "Application not found");
     db.drop().await;
 }
+
+/// A guardrail's refusal: its code and the console page it points at.
+fn guardrail(result: Result<Vec<String>, ToolFailure>) -> (&'static str, String, String) {
+    match result {
+        Err(ToolFailure::Refused { code, message, console_url }) => (code, message, console_url),
+        other => panic!("expected a guardrail, got {other:?}"),
+    }
+}
+
+async fn credential_of(state: &AppState, owner: Uuid, provider: &str, name: &str) -> String {
+    let id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO credentials (id, name, provider_id, auth_type, secret_path, owner_id) VALUES ($1, $2, $3::uuid, 'NONE', $4, $5)",
+    )
+    .bind(id)
+    .bind(name)
+    .bind(provider)
+    .bind(format!("janus/{name}/{id}"))
+    .bind(owner)
+    .execute(&state.db)
+    .await
+    .unwrap();
+    id.to_string()
+}
+
+#[tokio::test]
+async fn a_grant_is_rescoped_over_mcp_but_never_moved() {
+    let Some(db) = TestDb::create().await else { return };
+    let state = db_state(&db);
+    let admin = account(&state, AccountRole::Admin).await;
+    let tools = tools();
+    let mut apis = Vec::new();
+    for slug in ["spotify", "twitch"] {
+        let api = parse(
+            tools
+                .call(
+                    &state,
+                    &admin,
+                    "create_api",
+                    &args(json!({"name": slug, "slug": slug, "baseUrl": format!("https://{slug}.example.com"), "authType": "NONE"})),
+                )
+                .await
+                .unwrap(),
+        );
+        apis.push(api["id"].as_str().unwrap().to_string());
+    }
+    let spotify = credential_of(&state, admin.id, &apis[0], "spotify").await;
+    let twitch = credential_of(&state, admin.id, &apis[1], "twitch").await;
+    let orders = parse(tools.call(&state, &admin, "create_app", &args(json!({"name": "orders"}))).await.unwrap());
+    let orders = orders["application"]["id"].as_str().unwrap().to_string();
+    let mine = parse(tools.call(&state, &admin, "create_app", &args(json!({"name": "mine"}))).await.unwrap());
+    let mine = mine["application"]["id"].as_str().unwrap().to_string();
+    let grant = parse(
+        tools
+            .call(&state, &admin, "create_grant", &args(json!({"applicationId": orders, "providerId": apis[0], "credentialId": spotify})))
+            .await
+            .unwrap(),
+    );
+    let id = grant["id"].as_str().unwrap().to_string();
+
+    // Pulling somebody's existing access onto another app, or onto another API, is a person's call.
+    for moved in [
+        json!({"id": id, "applicationId": mine}),
+        json!({"id": id, "providerId": apis[1], "credentialId": twitch}),
+        json!({"id": id, "credentialId": twitch, "methods": ["GET"]}),
+    ] {
+        let (code, message, url) = guardrail(tools.call(&state, &admin, "update_grant", &args(moved.clone())).await);
+        assert_eq!(code, "approval_required", "{moved}");
+        assert!(message.starts_with("Changing "), "{message}");
+        assert!(url.ends_with("/registry/applications"), "{url}");
+    }
+    let stored = parse(tools.call(&state, &admin, "list_grants", &Map::new()).await.unwrap());
+    assert_eq!(stored["grants"][0]["applicationId"], orders);
+    assert_eq!(stored["grants"][0]["credentialId"], spotify);
+    assert_eq!(stored["grants"][0]["methods"], json!([]));
+
+    // Restating what is stored, and changing what the grant allows, are fine.
+    let rescoped = parse(
+        tools
+            .call(&state, &admin, "update_grant", &args(json!({"id": id, "applicationId": orders, "methods": ["GET"], "enabled": false})))
+            .await
+            .unwrap(),
+    );
+    assert_eq!((rescoped["methods"].clone(), rescoped["enabled"].clone()), (json!(["GET"]), json!(false)));
+
+    // And a re-binding made meanwhile in the console is not undone by a stale patch.
+    let request: janus_registry::grants::GrantRequest = serde_json::from_value(
+        json!({"applicationId": mine, "providerId": apis[0], "credentialId": spotify, "enabled": true}),
+    )
+    .unwrap();
+    let raced = janus_registry::grants::update_scope(&state, &admin, id.parse().unwrap(), request).await.unwrap_err();
+    assert_eq!(raced.status(), axum::http::StatusCode::CONFLICT);
+    db.drop().await;
+}

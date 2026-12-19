@@ -274,7 +274,8 @@ impl Tools {
                     .into_iter()
                     .find(|g| g.id == id)
                     .ok_or_else(|| refuse("Grant not found"))?;
-                json_of(&grants::update(s, user, id, patch(&current, args, GRANT)?).await?)
+                onboarding::guard_binding(s, &current, args)?;
+                json_of(&grants::update_scope(s, user, id, patch(&current, args, GRANT)?).await?)
             }
             "delete_grant" => {
                 grants::delete(s, user, args::uuid(args, "id")?).await?;

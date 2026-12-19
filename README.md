@@ -358,7 +358,9 @@ because it only ever handles references:
 The other guardrails assume the assistant may be talked into anything by what it reads. Over MCP,
 an API that holds credentials cannot be pointed elsewhere (address, authentication strategy and
 where the secret goes, token and connection endpoints, GraphQL path); one connection creates at most
-`JANUS_MCP_MAX_GRANTS_PER_DAY` grants a day, its owner told when it reaches that; and asking for
+`JANUS_MCP_MAX_GRANTS_PER_DAY` grants a day, its owner told when it reaches that, and cannot move an
+existing grant to another app, API or credential instead (`update_grant` changes what a grant allows,
+never what it binds); and asking for
 credentials and approving enrolments are rate-limited per connection. Every refusal is a tool error
 carrying `{"code", "message", "consoleUrl"}`: what an assistant may not do alone, a person still can.
 

@@ -191,7 +191,7 @@
     {
       "name": "update_grant",
       "title": "Change a grant",
-      "description": "Change a grant's limits or scope. Only the fields you pass change.",
+      "description": "Change a grant's limits or scope. Only the fields you pass change. Its app, API and credential stay as they are: moving a grant to another one is done by the user in the console.",
       "shape": "grant",
       "mode": "update"
     },
