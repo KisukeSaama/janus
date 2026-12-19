@@ -1,7 +1,7 @@
 //! Security response headers.
 //!
-//! Every response carries what nginx added in front of both surfaces
-//! (`frontend/security-headers.conf`): HSTS, nosniff, `X-Frame-Options: DENY`, no referrer, the
+//! Every response carries what nginx added in front of both surfaces in the Java deployment (its
+//! `security-headers.conf`, now gone): HSTS, nosniff, `X-Frame-Options: DENY`, no referrer, the
 //! permissions policy, COOP/CORP, `X-Robots-Tag` and the console's CSP. Backend-owned paths
 //! additionally carry Spring Security's defaults (no-cache trio, `X-XSS-Protection: 0`), and the
 //! admin chain replaces the CSP with its own `default-src 'none'; frame-ancestors 'none'`. A header

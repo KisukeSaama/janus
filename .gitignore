@@ -12,7 +12,6 @@ frontend/vite.config.js
 frontend/vite.config.d.ts
 .idea/
 .vscode/
-*.iml
 *.log
 openbao-data/
 postgres-data/

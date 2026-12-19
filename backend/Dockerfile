@@ -44,7 +44,8 @@ RUN --mount=type=cache,id=janus-cargo-registry,target=/usr/local/cargo/registry 
 # matches the bookworm toolchain the binary was linked against.
 FROM gcr.io/distroless/cc-debian12
 COPY --from=server /out/janus /usr/local/bin/janus
-# The same uid as the Java image, so the secret files the deploy job hands to 10001 stay readable.
+# uid 10001 is the one the deploy job hands the secret files to (.gitlab-ci.yml), so they stay
+# readable without being readable by everybody.
 # Nothing is written outside /tmp, so a read-only root filesystem works as it is.
 USER 10001:10001
 EXPOSE 8080

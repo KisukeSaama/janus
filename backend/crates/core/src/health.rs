@@ -2,8 +2,8 @@
 //! `show-details: never`: `{"status":"UP"}`, or 503 `{"status":"DOWN"}` when the database does not
 //! answer. Liveness and readiness report the application's own state, as the probe groups do.
 //!
-//! `/actuator/metrics` is a stub (`{"names":[]}`, SUPER_ADMIN only) until the gateway metrics are
-//! ported.
+//! `/actuator/metrics` lists no names (`{"names":[]}`, SUPER_ADMIN only); the one metric there is,
+//! `janus.gateway.requests`, is served by the gateway crate at its own path.
 
 use std::time::Duration;
 

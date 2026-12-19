@@ -1,5 +1,5 @@
-//! The built console (`frontend/dist`), embedded in the binary, served as `frontend/nginx.conf`
-//! served it:
+//! The built console (`frontend/dist`), embedded in the binary and served as the nginx image of the
+//! Java deployment served it:
 //!
 //! - `/robots.txt`: `User-agent: *` / `Disallow: /`, as text.
 //! - `/assets/*`: content-hashed files, `Cache-Control: public, max-age=31536000, immutable`; a

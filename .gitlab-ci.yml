@@ -96,7 +96,7 @@ variables:
           exit 1
         fi
 
-        # Deployed instances run the production profile, whose PasswordPolicy refuses a weak
+        # Deployed instances run the production profile, whose password policy refuses a weak
         # bootstrap password. Restating the shape here is duplication, and worth it: caught at
         # startup instead, it is a container restarting behind a health check that can only say
         # "unhealthy", with the reason buried in a log the runner never reads.
@@ -268,7 +268,7 @@ test_backend:
   script:
     - cd backend
     - cargo clippy --locked --workspace --all-targets -- -D warnings
-    # nextest writes the JUnit report GitLab shows on the pipeline, as Surefire did for Maven.
+    # nextest writes the JUnit report GitLab shows on the pipeline.
     - cargo nextest run --locked --workspace --profile ci
     - '[ -z "${RUSTC_WRAPPER:-}" ] || sccache --show-stats'
   artifacts:
