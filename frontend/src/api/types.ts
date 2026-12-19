@@ -60,6 +60,13 @@ export type Application = {
   allowedOrigins: string[];
   /** When the key currently in the application's hands was issued. Moves on every rotation. */
   apiKeyRotatedAt: string;
+  /**
+   * When the service last fetched its own key through the device grant. Null until it has: a service
+   * registered by an assistant holds no usable key before then, since nobody was ever shown one.
+   */
+  enrolledAt?: string | null;
+  /** Where it was registered: in this console, which showed its key once, or by an assistant over MCP. */
+  createdVia?: 'console' | 'mcp';
   createdAt: string;
   updatedAt?: string;
 };

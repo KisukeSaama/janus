@@ -457,6 +457,9 @@ export const en = {
     searchPlaceholder: 'Search by name or API',
     noResults: 'No application matches this search',
     noResultsHint: 'Try another name, or the name of an API it calls.',
+    viaMcp: 'By an assistant',
+    awaitingFirstKey: 'Waiting for its first key',
+    enrolled: 'fetched by the service {age}',
   },
   providers: {
     title: 'APIs',

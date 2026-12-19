@@ -459,6 +459,9 @@ export const fr: Messages = {
     searchPlaceholder: 'Rechercher par nom ou par API',
     noResults: 'Aucune application ne correspond à cette recherche',
     noResultsHint: 'Essayez un autre nom, ou celui d’une API qu’elle appelle.',
+    viaMcp: 'Par un assistant',
+    awaitingFirstKey: 'Attend sa première clé',
+    enrolled: 'récupérée par le service {age}',
   },
   providers: {
     title: 'API',
