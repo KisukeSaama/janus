@@ -433,3 +433,105 @@ async fn the_ceiling_on_waiting_enrolments_holds_when_they_arrive_at_once() {
     assert_eq!(w.count("SELECT count(*) FROM application_enrollments WHERE application_id = $1", app).await, 5);
     w.done().await;
 }
+
+/// Every spelling of the two codes of an enrolment, and what is stored of them.
+fn secrets_of(device_code: &str, user_code: &str) -> Vec<String> {
+    let bare = janus_oauth::enrollment::normalise_user_code(user_code).expect("a user code");
+    vec![
+        device_code.to_string(),
+        janus_oauth::digest(device_code),
+        user_code.to_string(),
+        bare.clone(),
+        bare.to_lowercase(),
+        janus_oauth::digest(&bare),
+    ]
+}
+
+#[tokio::test]
+async fn the_console_lists_what_waits_without_any_code() {
+    let Some(w) = world(VARS).await else { return };
+    let ana = w.console_account(AccountRole::User).await;
+    let orders = w.application_of(ana.id, "orders").await;
+    let mailer = w.application_of(ana.id, "mailer").await;
+    let none = w.console(&ana, Method::GET, "/api/admin/enrollments", None).await;
+    assert_eq!((none.status, none.text.as_str()), (StatusCode::OK, "[]"));
+
+    let (orders_device, orders_user) = asked(&w, orders).await;
+    let (mailer_device, mailer_user) = asked(&w, mailer).await;
+    let approved = w.console(&ana, Method::POST, &format!("/api/admin/enrollments/{mailer_user}/approve"), None).await;
+    assert_eq!(approved.status, StatusCode::NO_CONTENT, "{}", approved.text);
+
+    let listed = w.console(&ana, Method::GET, "/api/admin/enrollments", None).await;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.text);
+    let items = listed.body.as_array().unwrap();
+    assert_eq!(items.len(), 2, "{}", listed.text);
+    let of = |application: Uuid| items.iter().find(|i| i["applicationId"] == application.to_string()).unwrap();
+    assert_eq!(of(orders)["applicationName"], "orders");
+    assert_eq!(of(orders)["status"], "pending");
+    assert_eq!(of(mailer)["status"], "approved");
+    assert!(of(orders)["requesterAddress"].is_string(), "{}", listed.text);
+    for item in items {
+        // Exactly the six fields: nothing that names the enrolment, let alone opens it.
+        let mut fields: Vec<&str> = item.as_object().unwrap().keys().map(String::as_str).collect();
+        fields.sort_unstable();
+        assert_eq!(
+            fields,
+            ["applicationId", "applicationName", "expiresAt", "requestedAt", "requesterAddress", "status"]
+        );
+        let requested = chrono::DateTime::parse_from_rfc3339(item["requestedAt"].as_str().unwrap()).unwrap();
+        let expires = chrono::DateTime::parse_from_rfc3339(item["expiresAt"].as_str().unwrap()).unwrap();
+        assert!(expires > requested);
+    }
+
+    // No code, in any spelling, and no hash of one: the person still has to type what their
+    // service printed.
+    let stored: Vec<(Uuid, String, String)> =
+        sqlx::query_as("SELECT id, device_code_hash, user_code_hash FROM application_enrollments")
+            .fetch_all(&w.db.pool)
+            .await
+            .unwrap();
+    assert_eq!(stored.len(), 2);
+    let mut forbidden = secrets_of(&orders_device, &orders_user);
+    forbidden.extend(secrets_of(&mailer_device, &mailer_user));
+    for (id, device_hash, user_hash) in stored {
+        forbidden.extend([id.to_string(), device_hash, user_hash]);
+    }
+    let answered = listed.text.to_lowercase();
+    for secret in &forbidden {
+        assert!(!answered.contains(&secret.to_lowercase()), "the list carries {secret}: {}", listed.text);
+    }
+    for word in ["code", "hash", "device"] {
+        assert!(!answered.contains(word), "the list names a {word}: {}", listed.text);
+    }
+
+    // Somebody else sees none of it, and an administrator is somebody else.
+    let bo = w.console_account(AccountRole::User).await;
+    let root = w.console_account(AccountRole::SuperAdmin).await;
+    for other in [&bo, &root] {
+        let theirs = w.console(other, Method::GET, "/api/admin/enrollments", None).await;
+        assert_eq!((theirs.status, theirs.text.as_str()), (StatusCode::OK, "[]"));
+    }
+    let anonymous = w.send(request(Method::GET, "/api/admin/enrollments").body(Body::empty()).unwrap()).await;
+    assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
+
+    // What is collected, denied or expired no longer waits.
+    wait_interval(&w, &mailer_device).await;
+    assert_eq!(poll(&w, mailer, &mailer_device).await.status, StatusCode::OK);
+    let listed = w.console(&ana, Method::GET, "/api/admin/enrollments", None).await;
+    assert_eq!(listed.body.as_array().unwrap().len(), 1, "{}", listed.text);
+    assert_eq!(listed.body[0]["applicationId"], orders.to_string());
+    sqlx::query(
+        "UPDATE application_enrollments SET expires_at = now() - interval '1 second' WHERE device_code_hash = $1",
+    )
+    .bind(janus_oauth::digest(&orders_device))
+    .execute(&w.db.pool)
+    .await
+    .unwrap();
+    assert_eq!(w.console(&ana, Method::GET, "/api/admin/enrollments", None).await.text, "[]");
+    let (_, again) = asked(&w, orders).await;
+    assert_eq!(w.console(&ana, Method::GET, "/api/admin/enrollments", None).await.body.as_array().unwrap().len(), 1);
+    let denied = w.console(&ana, Method::POST, &format!("/api/admin/enrollments/{again}/deny"), None).await;
+    assert_eq!(denied.status, StatusCode::NO_CONTENT, "{}", denied.text);
+    assert_eq!(w.console(&ana, Method::GET, "/api/admin/enrollments", None).await.text, "[]");
+    w.done().await;
+}
