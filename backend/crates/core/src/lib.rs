@@ -20,6 +20,7 @@ pub mod provider_cache;
 pub mod scheduler;
 pub mod state;
 pub mod testing;
+pub mod upstream_tokens;
 pub mod validation;
 
 /// What a module crate usually imports.
