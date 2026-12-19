@@ -282,7 +282,7 @@ Outermost first (`http::app`):
 
 ## Database and migrations
 
-`crates/core` embeds `backend/migrations` (`V1__...` to `V29__...`) at compile time. The files were moved there from the Java tree byte for byte, because deployed databases recorded Flyway's checksum of each one.
+`crates/core` embeds `backend/migrations` (`V1__...` to `V29__...`) at compile time. The files were moved there from the Java tree byte for byte: deployed databases recorded Flyway's checksum of each one, and `applied_migrations_keep_their_checksums` (in `db/migrate.rs`) pins those values, so an accidental edit or a change of line endings fails the build instead of logging a mismatch on every start.
 
 `db::migrate::run` behaves as Flyway did:
 

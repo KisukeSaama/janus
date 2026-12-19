@@ -267,4 +267,47 @@ mod tests {
         assert_eq!(lf, h.finalize() as i32);
     }
 
+    /// The checksums Flyway recorded for these files on deployed databases (V1 to V28 read back from
+    /// a `flyway_schema_history` that Flyway wrote; V29, which Flyway never applied, as computed from
+    /// the file). A file edited,
+    /// re-encoded or given other line endings by accident fails here instead of logging a mismatch
+    /// on every start of every deployment.
+    #[test]
+    fn applied_migrations_keep_their_checksums() {
+        const RECORDED: &[(i64, i32)] = &[
+            (1, 663192684),
+            (2, 1536430709),
+            (3, 359106706),
+            (4, 964085309),
+            (5, -1683486852),
+            (6, -1476293545),
+            (7, -1393157748),
+            (8, 351443710),
+            (9, -1319193457),
+            (10, 1304514345),
+            (11, 1179712904),
+            (12, 1496556929),
+            (13, -1663414381),
+            (14, -1650002371),
+            (15, 1051790337),
+            (16, 1377434136),
+            (17, -527155821),
+            (18, 1732948851),
+            (19, 1623521527),
+            (20, 637751554),
+            (21, -260192818),
+            (22, 2077987510),
+            (23, 1962751757),
+            (24, 1225018183),
+            (25, 871983865),
+            (26, 1981078044),
+            (27, -781770552),
+            (28, 294150347),
+            (29, -1048812612),
+        ];
+        let all = embedded().unwrap();
+        // A later migration extends the list; it never changes what is already here.
+        let actual: Vec<(i64, i32)> = all.iter().take(RECORDED.len()).map(|m| (m.version, m.checksum)).collect();
+        assert_eq!(actual, RECORDED);
+    }
 }
