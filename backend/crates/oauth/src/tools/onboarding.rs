@@ -10,7 +10,8 @@
 //! issue, a web page. So each is decided here, from records, never from what the assistant says:
 //!
 //! - approving an enrolment needs a capability the person ticked at consent, and a service this very
-//!   connection created, recently, that never had a key, with exactly one enrolment waiting;
+//!   connection created, recently, that never had a key, with exactly one enrolment waiting and none
+//!   approved;
 //! - an API that already holds somebody's credential cannot be pointed somewhere else over MCP,
 //!   since the gateway would then present that credential to the new destination;
 //! - one connection creates at most `JANUS_MCP_MAX_GRANTS_PER_DAY` grants a day, and cannot move an
@@ -246,6 +247,11 @@ pub async fn approve_enrollment(state: &AppState, user: &ConsoleUser, a: &Map<St
     if found.enrolled_at.is_some() {
         return Err(person("This app already received a key once, so a new one replaces it"));
     }
+    // Approved and not yet collected is a key on its way: a second approval would be a re-key, and
+    // whichever service polls second would cut the first one off.
+    if enrollment::approved_before(state, &found).await.map_err(|e| ToolFailure::Internal(e.into()))? {
+        return Err(person("Another enrolment of this app was already approved"));
+    }
     let window = chrono::Duration::from_std(state.config.onboarding.mcp_enrollment_window).unwrap_or(chrono::Duration::hours(24));
     if Utc::now() - found.application_created_at > window {
         return Err(person("This app was created too long ago for an assistant to approve its first key"));
@@ -257,7 +263,7 @@ pub async fn approve_enrollment(state: &AppState, user: &ConsoleUser, a: &Map<St
             "next": "The service receives its key on its next poll and stores it itself. You will not see it, and need not.",
         })),
         Err(Refusal::Contested(n)) => Err(person(&format!(
-            "{n} other enrolment(s) wait for this app at the same time, which is how a stolen identity looks"
+            "{n} other enrolment(s) wait or are approved for this app at the same time, which is how a stolen identity looks"
         ))),
         Err(Refusal::NotPending) => Err(refusal("not_pending", "This enrolment is no longer pending", link.clone())),
         Err(Refusal::Failed(e)) => Err(e.into()),

@@ -352,8 +352,10 @@ because it only ever handles references:
 3. **An assistant may approve only a first key, for a service it just registered.**
    `approve_enrollment` needs the *enroll* capability, which the person ticks on the consent screen
    (unticked by default), and a service created by this same connection within
-   `JANUS_MCP_ENROLLMENT_WINDOW`, never enrolled, with exactly one enrolment waiting. Everything else
-   is refused with the console link where a person approves it.
+   `JANUS_MCP_ENROLLMENT_WINDOW`, never enrolled, with exactly one enrolment waiting and none
+   approved. Everything else is refused with the console link where a person approves it. An
+   approved enrolment that its service has not collected yet still counts as waiting, for a person
+   too: two keys going out for one service would cut off whichever collected first.
 
 The other guardrails assume the assistant may be talked into anything by what it reads. Over MCP,
 an API that holds credentials cannot be pointed elsewhere (address, authentication strategy and

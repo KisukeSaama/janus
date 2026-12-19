@@ -119,6 +119,7 @@ pub struct Enrollment {
     pub requester_agent: Option<String>,
     pub requested_at: DateTime<Utc>,
     pub expires_at: DateTime<Utc>,
+    decided_at: Option<DateTime<Utc>>,
     poll_interval_seconds: i32,
     last_polled_at: Option<DateTime<Utc>>,
     closed_at: Option<DateTime<Utc>>,
@@ -127,7 +128,7 @@ pub struct Enrollment {
 
 const COLUMNS: &str = "e.id, e.application_id, a.name AS application_name, a.owner_id, a.enabled AS application_enabled, \
      a.enrolled_at, a.created_at AS application_created_at, a.created_by_mcp_connection, e.status, e.requester_address, \
-     e.requester_agent, e.requested_at, e.expires_at, e.poll_interval_seconds, e.last_polled_at, e.closed_at, \
+     e.requester_agent, e.requested_at, e.expires_at, e.decided_at, e.poll_interval_seconds, e.last_polled_at, e.closed_at, \
      e.replay_alerted_at FROM application_enrollments e JOIN applications a ON a.id = e.application_id";
 
 impl Enrollment {
@@ -172,14 +173,31 @@ pub async fn find(state: &AppState, owner: Uuid, user_code: &str) -> Result<Opti
     Ok(found)
 }
 
-/// How many other enrolments for the same service are waiting beside this one.
+/// What still contends for a service's key: waiting for a decision, or approved and not yet
+/// collected. An approved enrolment is a key about to be issued, so a second one beside it is as
+/// much a race for the identity as two waiting at once. `$1` is the service, `$2` an enrolment to
+/// leave out, `$3` now.
+const CONTENDING: &str = "SELECT count(*) FROM application_enrollments WHERE application_id = $1 AND id <> $2 \
+     AND (status = 'PENDING' OR (status = 'APPROVED' AND closed_at IS NULL)) AND expires_at > $3";
+
+/// How many other enrolments for the same service contend with this one.
 pub async fn others_pending(state: &AppState, enrollment: &Enrollment) -> Result<i64, sqlx::Error> {
+    contending(&state.db, enrollment).await
+}
+
+async fn contending<'e>(db: impl sqlx::PgExecutor<'e>, enrollment: &Enrollment) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(CONTENDING).bind(enrollment.application_id).bind(enrollment.id).bind(Utc::now()).fetch_one(db).await
+}
+
+/// Whether this service has an enrolment other than this one that a person or an assistant has
+/// already let through, collected or not: approving another is then a re-key, never a first key.
+pub async fn approved_before(state: &AppState, enrollment: &Enrollment) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(
-        "SELECT count(*) FROM application_enrollments WHERE application_id = $1 AND id <> $2 AND status = 'PENDING' AND expires_at > $3",
+        "SELECT EXISTS (SELECT 1 FROM application_enrollments WHERE application_id = $1 AND id <> $2 \
+         AND status IN ('APPROVED', 'DELIVERED'))",
     )
     .bind(enrollment.application_id)
     .bind(enrollment.id)
-    .bind(Utc::now())
     .fetch_one(&state.db)
     .await
 }
@@ -460,6 +478,12 @@ struct PrincipalRow {
 }
 
 /// The key, once: issued as a rotation issues it, recorded as delivered in the same transaction.
+///
+/// The service's row is locked first, so two approved enrolments collected at once are answered one
+/// after the other, and the second finds the service already keyed. A key issued after this
+/// enrolment was approved (another enrolment collected, or a rotation in the console) means this one
+/// is no longer the decision it was: it is closed rather than delivered, which would retire the key
+/// somebody else is now using.
 async fn deliver(
     state: &AppState,
     mut tx: sqlx::Transaction<'static, sqlx::Postgres>,
@@ -467,6 +491,33 @@ async fn deliver(
     address: &str,
     at: DateTime<Utc>,
 ) -> Result<DeviceTokenResponse, Failure> {
+    let keyed_at: DateTime<Utc> = sqlx::query_scalar("SELECT api_key_rotated_at FROM applications WHERE id = $1 FOR UPDATE")
+        .bind(enrollment.application_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    if enrollment.decided_at.is_none_or(|decided| keyed_at > decided) {
+        close(&mut tx, enrollment.id, at).await?;
+        tx.commit().await?;
+        let detail = format!("A key was issued after this enrolment was approved; nothing was delivered to {address}");
+        let journalled = journal(
+            state,
+            AuditAction::EnrollmentDelivered,
+            AuditOutcome::Denied,
+            (enrollment.application_id, enrollment.owner_id),
+            TOKEN_PATH,
+            400,
+            detail.clone(),
+        )
+        .await;
+        if let Err(err) = journalled {
+            tracing::error!("Could not journal a contested delivery for application {}: {err}", enrollment.application_id);
+        }
+        let alert = Alert::new(AlertKind::EnrollmentContested, enrollment.owner_id)
+            .application(enrollment.application_id, &enrollment.application_name)
+            .detail(detail);
+        alerts::raise_or_log(&state.db, &alert).await;
+        return Err(device_error("access_denied", "The service received another key after this enrolment was approved"));
+    }
     let claimed = sqlx::query(
         "UPDATE application_enrollments SET status = 'DELIVERED', closed_at = $2, last_polled_at = $2 WHERE id = $1 AND status = 'APPROVED'",
     )
@@ -539,7 +590,7 @@ impl Via {
 pub enum Refusal {
     /// Already decided, delivered, or expired.
     NotPending,
-    /// Others wait for the same service: which of them is the real one is not knowable here.
+    /// Others wait, or are approved, for the same service: which of them is the real one is not knowable here.
     Contested(i64),
     Failed(ApiError),
 }
@@ -559,7 +610,7 @@ impl From<Refusal> for ApiError {
             Refusal::Contested(n) => ApiError::new(
                 StatusCode::CONFLICT,
                 janus_core::error::ErrorCode::Conflict,
-                format!("{n} other enrolment(s) are waiting for the same service; deny the ones you do not recognise first"),
+                format!("{n} other enrolment(s) are waiting or approved for the same service; deny the ones you do not recognise first"),
             ),
             Refusal::Failed(e) => e,
         }
@@ -577,20 +628,38 @@ async fn journal_refused(state: &AppState, user: &ConsoleUser, enrollment: &Enro
 
 /// Approves a pending enrolment. Refused while another is waiting for the same service, and the
 /// owner is told: two services asking at once for one identity is what a race to take it looks like.
+///
+/// The enrolment and then its service are locked for the decision, in the order a poll takes them,
+/// so two approvals at once cannot each see the other as not yet approved.
 pub async fn approve(state: &AppState, user: &ConsoleUser, enrollment: &Enrollment, via: Via) -> Result<(), Refusal> {
     if !enrollment.pending() {
         return Err(Refusal::NotPending);
     }
-    let others = others_pending(state, enrollment).await?;
+    let mut tx = state.db.begin().await?;
+    let still: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM application_enrollments WHERE id = $1 AND status = 'PENDING' AND closed_at IS NULL \
+         AND expires_at > $2 FOR UPDATE",
+    )
+    .bind(enrollment.id)
+    .bind(Utc::now())
+    .fetch_optional(&mut *tx)
+    .await?;
+    if still.is_none() {
+        return Err(Refusal::NotPending);
+    }
+    sqlx::query("SELECT 1 FROM applications WHERE id = $1 FOR UPDATE").bind(enrollment.application_id).execute(&mut *tx).await?;
+    let others = contending(&mut *tx, enrollment).await?;
     if others > 0 {
-        journal_refused(state, user, enrollment, &format!("{others} other enrolment(s) waiting")).await?;
+        drop(tx);
+        journal_refused(state, user, enrollment, &format!("{others} other enrolment(s) waiting or approved")).await?;
         let alert = Alert::new(AlertKind::EnrollmentContested, enrollment.owner_id)
             .application(enrollment.application_id, &enrollment.application_name)
-            .detail(format!("{} enrolments were waiting at once", others + 1));
+            .detail(format!("{} enrolments were waiting or approved at once", others + 1));
         alerts::raise_or_log(&state.db, &alert).await;
         return Err(Refusal::Contested(others));
     }
-    decide(state, user, enrollment, "APPROVED", via).await?;
+    decide(&mut tx, user, enrollment, "APPROVED", via).await?;
+    tx.commit().await?;
     state
         .audit
         .record_admin(Some(user), AuditAction::EnrollmentApproved, None, Some(&enrollment.application_id.to_string()))
@@ -603,7 +672,7 @@ pub async fn deny(state: &AppState, user: &ConsoleUser, enrollment: &Enrollment)
     if !matches!(enrollment.status(), Status::Pending | Status::Approved) || enrollment.expired_at(Utc::now()) {
         return Err(Refusal::NotPending);
     }
-    decide(state, user, enrollment, "DENIED", Via::Console).await?;
+    decide(&mut *state.db.acquire().await?, user, enrollment, "DENIED", Via::Console).await?;
     state
         .audit
         .record_admin(Some(user), AuditAction::EnrollmentDenied, None, Some(&enrollment.application_id.to_string()))
@@ -611,7 +680,7 @@ pub async fn deny(state: &AppState, user: &ConsoleUser, enrollment: &Enrollment)
     Ok(())
 }
 
-async fn decide(state: &AppState, user: &ConsoleUser, enrollment: &Enrollment, status: &str, via: Via) -> Result<(), Refusal> {
+async fn decide(conn: &mut sqlx::PgConnection, user: &ConsoleUser, enrollment: &Enrollment, status: &str, via: Via) -> Result<(), Refusal> {
     let decided = sqlx::query(
         "UPDATE application_enrollments SET status = $2, decided_at = $3, decided_by = $4, decided_via = $5 \
          WHERE id = $1 AND status IN ('PENDING', 'APPROVED') AND closed_at IS NULL",
@@ -621,7 +690,7 @@ async fn decide(state: &AppState, user: &ConsoleUser, enrollment: &Enrollment, s
     .bind(now())
     .bind(user.id)
     .bind(via.as_str())
-    .execute(&state.db)
+    .execute(&mut *conn)
     .await?
     .rows_affected();
     if decided == 1 { Ok(()) } else { Err(Refusal::NotPending) }

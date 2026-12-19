@@ -239,3 +239,65 @@ async fn only_a_live_service_may_ask_and_only_its_own_code_is_redeemed() {
     janus_oauth::enrollment::sweep(&w.db.pool).await.unwrap();
     w.done().await;
 }
+
+#[tokio::test]
+async fn an_approved_enrolment_not_yet_collected_still_contends() {
+    let Some(w) = world(VARS).await else { return };
+    let ana = w.console_account(AccountRole::User).await;
+    let app = w.application_of(ana.id, "orders").await;
+    let (device_code, first) = asked(&w, app).await;
+    let approved = w.console(&ana, Method::POST, &format!("/api/admin/enrollments/{first}/approve"), None).await;
+    assert_eq!(approved.status, StatusCode::NO_CONTENT, "{}", approved.text);
+
+    // A second one arriving before the first service collected its key is the race itself.
+    let (_, second) = asked(&w, app).await;
+    let view = w.console(&ana, Method::GET, &format!("/api/admin/enrollments/{second}"), None).await;
+    assert_eq!(view.body["otherPending"], 1, "{}", view.text);
+    let refused = w.console(&ana, Method::POST, &format!("/api/admin/enrollments/{second}/approve"), None).await;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.text);
+    assert_eq!(notifications(&w, ana.id, "ENROLLMENT_CONTESTED").await.len(), 1);
+
+    // Once the first is collected, nothing contends any more: the second is a person's re-key.
+    wait_interval(&w, &device_code).await;
+    assert_eq!(poll(&w, app, &device_code).await.status, StatusCode::OK);
+    let view = w.console(&ana, Method::GET, &format!("/api/admin/enrollments/{second}"), None).await;
+    assert_eq!(view.body["otherPending"], 0, "{}", view.text);
+    w.done().await;
+}
+
+#[tokio::test]
+async fn of_two_approved_enrolments_only_the_first_collected_gets_a_key() {
+    let Some(w) = world(VARS).await else { return };
+    let ana = w.console_account(AccountRole::User).await;
+    let app = w.application_of(ana.id, "orders").await;
+    let (first, _) = asked(&w, app).await;
+    let (second, _) = asked(&w, app).await;
+    // As two approvals racing past each other would leave them.
+    sqlx::query("UPDATE application_enrollments SET status = 'APPROVED', decided_at = now(), decided_by = $2, decided_via = 'console' WHERE application_id = $1")
+        .bind(app)
+        .bind(ana.id)
+        .execute(&w.db.pool)
+        .await
+        .unwrap();
+    wait_interval(&w, &first).await;
+    wait_interval(&w, &second).await;
+    let delivered = poll(&w, app, &first).await;
+    assert_eq!(delivered.status, StatusCode::OK, "{}", delivered.text);
+    let key = delivered.body["client_secret"].as_str().unwrap().to_string();
+
+    let late = poll(&w, app, &second).await;
+    assert_eq!((late.status, error(&late)), (StatusCode::BAD_REQUEST, "access_denied"), "{}", late.text);
+    assert!(late.body.get("client_secret").is_none());
+    assert_eq!(notifications(&w, ana.id, "ENROLLMENT_CONTESTED").await.len(), 1);
+    assert_eq!(
+        w.count("SELECT count(*) FROM audit_events WHERE owner_id = $1 AND action = 'ENROLLMENT_DELIVERED' AND outcome = 'DENIED'", ana.id)
+            .await,
+        1
+    );
+    // The service that collected first keeps working.
+    let signed_in = w.form("/oauth/token", &format!("grant_type=client_credentials&client_id={app}&client_secret={key}")).await;
+    assert_eq!(signed_in.status, StatusCode::OK, "{}", signed_in.text);
+    // And the closed one is a replay from now on.
+    assert_eq!(error(&poll(&w, app, &second).await), "invalid_grant");
+    w.done().await;
+}

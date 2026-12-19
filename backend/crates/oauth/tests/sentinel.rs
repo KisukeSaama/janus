@@ -492,3 +492,28 @@ fn every_tool_in_the_catalogue_is_driven_by_this_suite() {
     let covered: BTreeSet<&str> = COVERED.into_iter().collect();
     assert_eq!(declared, covered, "add the new tool to the sentinel suite, with its refusals");
 }
+
+/// An approved enrolment is a key on its way: beside one, an assistant approves nothing.
+#[tokio::test]
+async fn an_assistant_approves_nothing_beside_an_approved_enrolment() {
+    let Some(s) = suite().await else { return };
+    let a = s.connect("Claude Code", &["enroll"]).await;
+    let app = id(&s.ok(&a, "create_app", json!({"name": "orders"})).await["application"]);
+    let (_, first) = s.enrol(&app).await;
+    let approved = s.console(Method::POST, &format!("/api/admin/enrollments/{first}/approve"), None).await;
+    assert_eq!(approved.status, StatusCode::NO_CONTENT, "{}", approved.text);
+    let (_, second) = s.enrol(&app).await;
+    s.refused(&a, "approve_enrollment", json!({"app": app, "userCode": second}), "approval_required").await;
+
+    // Even once the approved one lapsed uncollected and the other was denied: that is a person's call.
+    assert_eq!(s.console(Method::POST, &format!("/api/admin/enrollments/{second}/deny"), None).await.status, StatusCode::NO_CONTENT);
+    sqlx::query("UPDATE application_enrollments SET expires_at = now() - interval '1 second', closed_at = now() WHERE status = 'APPROVED'")
+        .execute(&s.db.pool)
+        .await
+        .unwrap();
+    let (_, third) = s.enrol(&app).await;
+    let refusal = s.refused(&a, "approve_enrollment", json!({"app": app, "userCode": third}), "approval_required").await;
+    assert!(refusal["message"].as_str().unwrap().contains("already approved"), "{refusal}");
+    let Suite { db, .. } = s;
+    db.drop().await;
+}
