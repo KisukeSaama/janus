@@ -108,7 +108,7 @@ export function Terms({ items }: { items: { term: string; note: string }[] }) {
 export function Sample({ file, code, copyLabel }: { file?: string; code: string; copyLabel: string }) {
   return (
     <div className="flex flex-col gap-1">
-      {file && <code className="t-meta">{file}</code>}
+      {file && <code className="docs-caption">{file}</code>}
       <CodeBlock code={code} copyLabel={copyLabel} />
     </div>
   );

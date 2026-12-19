@@ -68,6 +68,16 @@
   background: var(--surface-muted);
   overflow-wrap: anywhere;
 }
+.docs-prose .docs-caption {
+  align-self: flex-start;
+  padding: 0;
+  background: none;
+  color: var(--text-subtle);
+}
+.docs-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
 .docs-steps {
   display: flex;
   flex-direction: column;
@@ -126,7 +136,7 @@
     flex-wrap: wrap;
   }
   /* On a small screen the list of sections would stand between the reader and the first sentence. */
-  .docs-nav-sections {
+  .docs-nav .docs-nav-sections {
     display: none;
   }
   .docs-terms {

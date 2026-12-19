@@ -8,6 +8,7 @@ import { useI18n } from '../../i18n';
 import { AccountsTab } from './AccountsTab';
 import { AssistantsTab } from './AssistantsTab';
 import { DeploymentTab } from './DeploymentTab';
+import './settings.css';
 
 /**
  * Settings: Accounts, Assistants, Deployment. The tab is in the address; a tab the account may not
@@ -31,7 +32,7 @@ export function SettingsPage({ identity, tab }: PageProps & { tab: SettingsTab }
         value={current}
         onChange={(id) => navigate(paths.settings(id))}
       />
-      <div role="tabpanel" aria-labelledby={tabId(current)} className="section">
+      <div role="tabpanel" aria-labelledby={tabId(current)} className="section settings-panel">
         {current === 'accounts' && <AccountsTab identity={identity} />}
         {current === 'assistants' && <AssistantsTab />}
         {current === 'deployment' && <DeploymentTab />}

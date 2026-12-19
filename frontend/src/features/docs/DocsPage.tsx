@@ -65,7 +65,9 @@ export function DocsPage(_props: PageProps) {
               />
             </Field>
           )}
-          <SegmentedControl label={t('docs.call.language')} options={languages.map((l) => ({ value: l.id, label: l.label }))} value={sample.id} onChange={setLanguage} />
+          <div className="docs-scroll">
+            <SegmentedControl label={t('docs.call.language')} options={languages.map((l) => ({ value: l.id, label: l.label }))} value={sample.id} onChange={setLanguage} />
+          </div>
         </div>
         {choices.length === 0 && !accesses.isPending && <p className="t-meta">{t('docs.examples.none')}</p>}
         {sample.snippets.map((snippet) => (

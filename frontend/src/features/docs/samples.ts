@@ -112,7 +112,7 @@ export function samples(ctx: SampleContext): Sample[] {
     },
     {
       id: 'php',
-      label: 'PHP (Laravel)',
+      label: 'PHP',
       snippets: [
         {
           file: 'config/services.php',
