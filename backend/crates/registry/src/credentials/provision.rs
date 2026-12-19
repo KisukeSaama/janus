@@ -48,6 +48,21 @@ pub async fn request(state: &AppState, user: &ConsoleUser, ask: CredentialAsk) -
     no_control(&mut v, "name", name.as_deref());
     v.finish()?;
 
+    // A request of the same API that lapsed is swept now rather than at the next sweep, so asking
+    // again after "expired" works at once instead of being refused as already active.
+    let lapsed: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM credentials WHERE provider_id = $1 AND owner_id = $2 AND awaiting_provision \
+         AND request_expires_at <= $3)",
+    )
+    .bind(ask.provider_id)
+    .bind(user.id)
+    .bind(Utc::now())
+    .fetch_one(&state.db)
+    .await?;
+    if lapsed {
+        sweep_expired(state).await?;
+    }
+
     let mut tx = state.db.begin().await?;
     let provider = super::provider(&mut tx, ask.provider_id).await?;
     let active: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM credentials WHERE provider_id = $1 AND owner_id = $2)")
