@@ -8,6 +8,10 @@ use tower::ServiceExt;
 
 fn app() -> axum::Router {
     let state = janus_core::testing::state(janus_core::testing::lazy_pool());
+    // As `run` does: the modules' own state has to exist before their handlers are reached.
+    let mut scheduler = janus_core::scheduler::Scheduler::new(state.shutdown.clone());
+    janus_server::init_modules(&mut janus_core::module::ModuleContext { state: state.clone(), scheduler: &mut scheduler })
+        .expect("modules initialise");
     janus_server::app(state)
 }
 
