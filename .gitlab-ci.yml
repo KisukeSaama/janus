@@ -210,13 +210,12 @@ variables:
       }
 
 # ---- test -----------------------------------------------------------------
-# The Rust workspace (backend/): lint, then every test against a real PostgreSQL. Tests that need a
+# The Rust workspace (backend/): formatting, lint, then every test against a real PostgreSQL. Tests that need a
 # database create and drop their own inside the service, so they run in parallel; without
 # JANUS_TEST_DATABASE_URL they would skip, which is why it is set here and not left to chance.
 #
-# Not `cargo fmt --check`: the workspace is not rustfmt-clean at its default width, and
-# reformatting it while modules are still being ported in parallel would conflict with every one
-# of them. Add the check (with a rustfmt.toml) once the port has landed.
+# Formatting is checked first because it is the cheapest to fail on and needs no compilation. Its
+# settings are backend/rustfmt.toml; `backend/scripts/cargo.sh fmt --all` fixes what it reports.
 #
 # What is cached is what is expensive to fetch or compile, not target/: a debug target is several
 # gigabytes, and zipping it into the runner cache on every job costs more than it saves. The
@@ -252,7 +251,7 @@ test_backend:
       - .cargo/git/db/
       - .sccache/
   before_script:
-    - rustup component add clippy
+    - rustup component add clippy rustfmt
     - command -v cargo-nextest >/dev/null || PATH="$CARGO_HOME/bin:$PATH" command -v cargo-nextest >/dev/null || cargo install --locked cargo-nextest
     - |
       # The image's own tools live in /usr/local/cargo/bin; CARGO_HOME moved for the cache.
@@ -267,6 +266,7 @@ test_backend:
       else echo "sccache unavailable, building without it" >&2; fi
   script:
     - cd backend
+    - cargo fmt --all -- --check
     - cargo clippy --locked --workspace --all-targets -- -D warnings
     # nextest writes the JUnit report GitLab shows on the pipeline.
     - cargo nextest run --locked --workspace --profile ci
