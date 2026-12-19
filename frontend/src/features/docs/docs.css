@@ -1,0 +1,139 @@
+/* Read mode: a sub-navigation on the left, and a column held to a reading measure. */
+.docs {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 72ch);
+  gap: var(--s6);
+  align-items: start;
+}
+.docs-nav {
+  position: sticky;
+  top: var(--s6);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.docs-nav ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.docs-nav a {
+  display: flex;
+  align-items: center;
+  min-height: var(--s6);
+  padding: var(--s1) var(--s3);
+  border-radius: var(--radius);
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--text-muted);
+  transition: background-color var(--ease), color var(--ease);
+}
+.docs-nav a:hover {
+  background: var(--surface-muted);
+  color: var(--text);
+}
+.docs-nav a[aria-current='page'] {
+  color: var(--text);
+  font-weight: 600;
+}
+.docs-nav-sections a {
+  padding-left: var(--s5);
+}
+.docs-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+  min-width: 0;
+}
+.docs-anchor {
+  scroll-margin-top: var(--s5);
+}
+.docs-prose {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+}
+.docs-prose p,
+.docs-prose li {
+  max-width: 72ch;
+}
+.docs-prose h3 {
+  margin-top: var(--s2);
+}
+.docs-prose code {
+  font-family: var(--font-code);
+  font-size: 12px;
+  padding: 0 var(--s1);
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  overflow-wrap: anywhere;
+}
+.docs-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding-left: var(--s5);
+  list-style: decimal;
+}
+.docs-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding-left: var(--s5);
+  list-style: disc;
+}
+.docs-steps li::marker,
+.docs-list li::marker {
+  color: var(--text-subtle);
+}
+/* A term and what it means: two columns where they fit, one where they do not. */
+.docs-terms {
+  display: grid;
+  grid-template-columns: minmax(0, 22ch) minmax(0, 1fr);
+  border-top: 1px solid var(--border);
+}
+.docs-terms dt,
+.docs-terms dd {
+  padding: var(--s2) 0;
+  border-bottom: 1px solid var(--border);
+}
+.docs-terms dt {
+  padding-right: var(--s4);
+  font-family: var(--font-code);
+  font-size: 12px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+.docs-terms dd {
+  color: var(--text-muted);
+}
+.docs-file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--s4);
+}
+
+@media (max-width: 899px) {
+  .docs {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--s4);
+  }
+  .docs-nav {
+    position: static;
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+  /* On a small screen the list of sections would stand between the reader and the first sentence. */
+  .docs-nav-sections {
+    display: none;
+  }
+  .docs-terms {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .docs-terms dt {
+    border-bottom: 0;
+    padding-bottom: 0;
+  }
+}
