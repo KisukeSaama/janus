@@ -10,6 +10,7 @@ import {
   Card,
   EmptyState,
   ErrorState,
+  LinkButton,
   Page,
   PageHeader,
   Pagination,
@@ -24,17 +25,16 @@ import { useI18n } from '../../i18n';
 import { API_STATE_TONE, apiStateLabel, buildApis, needsSecret, type Api, type ApiState } from '../../lib/domain';
 import { useErrorMessage } from '../../lib/errors';
 import { gatewayPath } from '../../lib/gateway';
-import { listOf } from '../services/records';
+import { holdsSecret } from '../../lib/secret';
 
 import { NewApiDrawer } from './ApiForm';
 import { SecretModal } from './SecretModal';
-import { holdsSecret } from './secretWords';
 
 const PAGE_SIZE = 25;
 const STATES: ApiState[] = ['ready', 'secretMissing', 'requested', 'waitingSignIn', 'expiresSoon', 'expired', 'paused'];
 
 /** Whether the row's own action is "Add secret": an API that stores one, and the account holds none. */
-const wantsSecret = (api: Api) => needsSecret(api.provider) && !holdsSecret(api) && api.credential?.status !== 'awaiting_connection';
+const wantsSecret = (api: Api) => needsSecret(api.provider) && !holdsSecret(api.credential) && api.credential?.status !== 'awaiting_connection';
 
 /** APIs: every destination the account can use, and whether its secret is there. */
 export function ApisPage({ identity }: PageProps) {
@@ -51,7 +51,7 @@ export function ApisPage({ identity }: PageProps) {
   const [creating, setCreating] = useState(false);
   const [secretFor, setSecretFor] = useState<string | null>(null);
 
-  const all = useMemo(() => buildApis(listOf(providers.data), listOf(credentials.data), listOf(grants.data)), [providers.data, credentials.data, grants.data]);
+  const all = useMemo(() => buildApis(providers.data ?? [], credentials.data ?? [], grants.data ?? []), [providers.data, credentials.data, grants.data]);
   const needle = query.trim().toLowerCase();
   const matching = all.filter(
     (api) => (!state || api.state === state) && (!needle || [api.provider.name, api.provider.slug, api.provider.baseUrl].some((value) => value.toLowerCase().includes(needle))),
@@ -73,7 +73,7 @@ export function ApisPage({ identity }: PageProps) {
       cell: (api) => (
         <span className="flex items-center gap-2">
           <Badge tone={API_STATE_TONE[api.state]}>{t(apiStateLabel(api.state))}</Badge>
-          {api.credential?.expiresAt && holdsSecret(api) && (
+          {api.credential?.expiresAt && holdsSecret(api.credential) && (
             <span className="t-meta">{t('apis.list.expires', { date: formatDate(api.credential.expiresAt) })}</span>
           )}
         </span>
@@ -85,23 +85,20 @@ export function ApisPage({ identity }: PageProps) {
       header: '',
       label: t('apis.list.actions'),
       actions: true,
-      // An empty fragment rather than nothing: a row with no action of its own is not a missing value.
       cell: (api) =>
-        wantsSecret(api) ? (
+        wantsSecret(api) && (
           <Button onClick={() => setSecretFor(api.id)} aria-label={t('apis.list.addSecretFor', { name: api.provider.name })}>
-            {t('apis.secret.add')}
+            {t('common.todo.verb.addSecret')}
           </Button>
-        ) : (
-          <></>
         ),
     },
   ];
 
-  const newButton = administrator ? (
-    <Button variant="primary" icon={Plus} onClick={() => setCreating(true)}>
+  const newButton = (primary: boolean) => (
+    <Button variant={primary ? 'primary' : 'secondary'} icon={Plus} onClick={() => setCreating(true)}>
       {t('apis.list.new')}
     </Button>
-  ) : undefined;
+  );
 
   const empty = !loading && !failed && all.length === 0;
 
@@ -114,7 +111,21 @@ export function ApisPage({ identity }: PageProps) {
         </Card>
       ) : empty ? (
         <Card>
-          <EmptyState action={newButton}>{administrator ? t('apis.list.empty') : t('apis.list.emptyUser')}</EmptyState>
+          {/* Only an administrator adds an API to the catalogue, so only one is offered the way to. */}
+          <EmptyState
+            action={
+              administrator && (
+                <div className="flex flex-wrap gap-2">
+                  <LinkButton to={paths.setup} variant="primary">
+                    {t('common.action.connect')}
+                  </LinkButton>
+                  {newButton(false)}
+                </div>
+              )
+            }
+          >
+            {administrator ? t('apis.list.empty') : t('apis.list.emptyUser')}
+          </EmptyState>
         </Card>
       ) : (
         <>
@@ -139,7 +150,7 @@ export function ApisPage({ identity }: PageProps) {
               placeholder={t('apis.list.allStates')}
               options={STATES.map((value) => ({ value, label: t(apiStateLabel(value)) }))}
             />
-            {newButton && <ToolbarEnd>{newButton}</ToolbarEnd>}
+            {administrator && <ToolbarEnd>{newButton(true)}</ToolbarEnd>}
           </Toolbar>
           <Card flush>
             <Table

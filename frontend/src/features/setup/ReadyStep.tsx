@@ -8,8 +8,6 @@ import { awaitsKey } from '../../lib/domain';
 import { useErrorMessage } from '../../lib/errors';
 import { curlFor, gatewayUrl, probeGateway, type ProbeResult } from '../../lib/gateway';
 
-import { signInHost } from './draft';
-
 /** What the flow ended with: the two objects, and the key when one was issued. */
 export type Connected = {
   service: Application;
@@ -60,12 +58,12 @@ export function ReadyStep({ connected }: { connected: Connected }) {
         {t('setup.ready.done', { service: service.name, api: api.name })}
       </p>
 
-      <Field label={t('setup.ready.url')}>
+      <Field readOnly label={t('setup.ready.url')}>
         <CopyField value={gatewayUrl(api.slug)} copyLabel={t('setup.ready.copyUrl')} />
       </Field>
 
       {apiKey ? (
-        <Field label={t('setup.ready.key')} help={t('setup.ready.keyHelp')}>
+        <Field readOnly label={t('setup.ready.key')} help={t('setup.ready.keyHelp')}>
           <CopyField value={apiKey} copyLabel={t('setup.ready.copyKey')} />
         </Field>
       ) : (
@@ -77,16 +75,16 @@ export function ReadyStep({ connected }: { connected: Connected }) {
         </Note>
       )}
 
-      <Field label={t('setup.ready.sample')}>
+      <Field readOnly label={t('setup.ready.sample')}>
         <CodeBlock code={curlFor(api.slug, path, service.id, apiKey ?? '$JANUS_API_KEY')} copyLabel={t('setup.ready.copySample')} />
       </Field>
 
       {owesSignIn && (
         <Note tone="warning" role="note">
           <div className="flex flex-col items-start gap-2">
-            {t('setup.api.waitingSignIn', { api: api.name })}
+            {t('common.signIn.waiting', { name: api.name })}
             <Button onClick={() => void signIn()} loading={authorize.isPending}>
-              {t('setup.api.signInAt', { host: signInHost(api) })}
+              {t('common.signIn.at', { name: api.name })}
             </Button>
           </div>
         </Note>

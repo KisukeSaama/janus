@@ -120,10 +120,9 @@ function AssistantSection({ administrator }: { administrator: boolean }) {
         <Skeleton className="h-9 w-full" />
       ) : (
         <>
-          <div className="field">
-            <span className="field-label">{t('docs.ai.assistant.address')}</span>
+          <Field readOnly label={t('docs.ai.assistant.address')}>
             <CopyField value={server.data.url} copyLabel={t('docs.ai.assistant.copyAddress')} />
-          </div>
+          </Field>
           <h3 className="t-strong">{t('docs.ai.assistant.code')}</h3>
           <CodeBlock code={`claude mcp add --transport http janus ${server.data.url}`} copyLabel={t('docs.ai.assistant.copyCommand')} />
           <p className="t-muted"><Prose>{t('docs.ai.assistant.codeThen')}</Prose></p>

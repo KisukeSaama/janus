@@ -224,10 +224,3 @@ export function problemOf(draft: ApiDraft) {
   if (draft.graphql && draft.graphqlPath.trim() === '') return 'apis.problem.graphqlPath' as const;
   return null;
 }
-
-/**
- * Whether signing in with an account needs an OAuth client of its own. It does not when the API
- * already stores one for the service itself, nor on an open API.
- */
-export const signInNeedsClient = (api: { authType: AuthType; connectionAuthorizationUrl?: string | null }) =>
-  Boolean(api.connectionAuthorizationUrl) && api.authType !== 'NONE' && api.authType !== 'OAUTH2_CLIENT_CREDENTIALS';

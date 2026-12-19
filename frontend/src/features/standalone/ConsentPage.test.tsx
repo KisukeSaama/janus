@@ -124,7 +124,7 @@ describe('ConsentPage', () => {
     renderConsent();
 
     expect(screen.getByRole('heading', { name: /cannot be answered|impossible de répondre/i })).toBeInTheDocument();
-    expect(screen.getByText(/does not match|ne correspond pas/i)).toBeInTheDocument();
+    expect(screen.getByText(/not the one it declared|pas celle qu’il avait déclarée/i)).toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -154,10 +154,10 @@ describe('ConsentPage', () => {
     const user = userEvent.setup();
     renderConsent();
 
-    const box = await screen.findByRole('checkbox', { name: /hand keys|remettre leur clé/i });
+    const box = await screen.findByRole('checkbox', { name: /approve the keys|approuver les clés/i });
     expect(box).not.toBeChecked();
     // The limits are said beside the box, not left to the documentation.
-    expect(screen.getByText(/fresh service|service neuf/i)).toBeInTheDocument();
+    expect(screen.getByText(/never had a key|jamais eu de clé/i)).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /^approve$|^approuver$/i }));
 
@@ -176,7 +176,7 @@ describe('ConsentPage', () => {
     const user = userEvent.setup();
     renderConsent();
 
-    await user.click(await screen.findByRole('checkbox', { name: /hand keys|remettre leur clé/i }));
+    await user.click(await screen.findByRole('checkbox', { name: /approve the keys|approuver les clés/i }));
     await user.click(screen.getByRole('button', { name: /^approve$|^approuver$/i }));
 
     await waitFor(() => expect(leaveFor).toHaveBeenCalledOnce());
@@ -208,7 +208,7 @@ describe('ConsentPage', () => {
 
     // Only the one this screen can explain is drawn, and only it can be granted.
     expect(await screen.findAllByRole('checkbox')).toHaveLength(1);
-    await user.click(screen.getByRole('checkbox', { name: /hand keys|remettre leur clé/i }));
+    await user.click(screen.getByRole('checkbox', { name: /approve the keys|approuver les clés/i }));
     await user.click(screen.getByRole('button', { name: /^approve$|^approuver$/i }));
 
     await waitFor(() => expect(leaveFor).toHaveBeenCalledOnce());
@@ -226,7 +226,7 @@ describe('ConsentPage', () => {
     const user = userEvent.setup();
     renderConsent();
 
-    await user.click(await screen.findByRole('checkbox', { name: /hand keys|remettre leur clé/i }));
+    await user.click(await screen.findByRole('checkbox', { name: /approve the keys|approuver les clés/i }));
     await user.click(screen.getByRole('button', { name: /^deny$|^refuser$/i }));
 
     await waitFor(() => expect(leaveFor).toHaveBeenCalledOnce());

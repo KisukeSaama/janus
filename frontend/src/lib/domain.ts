@@ -129,16 +129,15 @@ export type ServiceState = 'active' | 'neverSeen' | 'paused';
 /**
  * The state of a service.
  *
- * "Never seen" is what the records can prove: a service registered by an assistant that has not
- * collected its key holds none, so it cannot have called. A page that knows the service's last call
- * (from Activity) passes it: `null` means it looked and found none.
+ * "Never seen" is a service that never made a call: the server says when its last one was, and null
+ * is none. A server that does not say leaves one thing the records can still prove: a service added
+ * by an assistant that has not collected its key holds none, so it cannot have called.
  */
-export function serviceState(service: Application, lastCallAt?: string | null): ServiceState {
+export function serviceState(service: Application): ServiceState {
   if (!service.enabled) return 'paused';
-  if (lastCallAt) return 'active';
-  if (lastCallAt === null) return 'neverSeen';
-  if (service.createdVia === 'mcp' && !service.enrolledAt) return 'neverSeen';
-  return 'active';
+  if (service.lastCallAt) return 'active';
+  if (service.lastCallAt === null) return 'neverSeen';
+  return awaitsKey(service) ? 'neverSeen' : 'active';
 }
 
 export const SERVICE_STATE_TONE: Record<ServiceState, Tone> = {
@@ -154,7 +153,9 @@ export const isKeyOld = (service: Application, keyRotationDays: number, now = Da
   keyRotationDays > 0 && now - new Date(service.apiKeyRotatedAt).getTime() > keyRotationDays * DAY;
 
 /** A service registered by an assistant that has not fetched its key yet. */
-export const awaitsKey = (service: Application) => service.createdVia === 'mcp' && !service.enrolledAt;
+export function awaitsKey(service: Application): boolean {
+  return service.createdVia === 'mcp' && !service.enrolledAt;
+}
 
 export const accessesOfService = (serviceId: string, grants: Grant[]) => grants.filter((g) => g.applicationId === serviceId);
 export const accessesOfApi = (apiId: string, grants: Grant[]) => grants.filter((g) => g.providerId === apiId);

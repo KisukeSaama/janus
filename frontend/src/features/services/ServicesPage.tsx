@@ -12,6 +12,7 @@ import {
   ErrorState,
   Field,
   Input,
+  LinkButton,
   Modal,
   Note,
   Page,
@@ -29,10 +30,10 @@ import { useI18n } from '../../i18n';
 import { SERVICE_STATE_TONE, awaitsKey, isKeyOld, serviceState, serviceStateLabel } from '../../lib/domain';
 import { useErrorMessage } from '../../lib/errors';
 
-import { useCalls } from './calls';
+import { LastCall } from '../activity/parts';
+
 import { KeyModal, type IssuedKey } from './KeyModal';
 import { parseOrigins } from './origins';
-import { LastCall } from './RecentCalls';
 
 const PAGE_SIZE = 25;
 
@@ -42,7 +43,6 @@ export function ServicesPage(_props: PageProps) {
   const describe = useErrorMessage();
   const services = useApplications();
   const grants = useGrants();
-  const calls = useCalls();
   const keyRotationDays = useSettings().data?.keyRotationDays ?? 0;
 
   const [query, setQuery] = useState('');
@@ -80,12 +80,12 @@ export function ServicesPage(_props: PageProps) {
       key: 'state',
       header: t('services.list.state'),
       cell: (service) => {
-        const state = serviceState(service, calls.lastOfService(service.id));
+        const state = serviceState(service);
         return <Badge tone={SERVICE_STATE_TONE[state]}>{t(serviceStateLabel(state))}</Badge>;
       },
     },
     { key: 'apis', header: t('services.list.apis'), numeric: true, cell: (service) => formatNumber(apiCount.get(service.id) ?? 0) },
-    { key: 'lastCall', header: t('services.list.lastCall'), cell: (service) => <LastCall at={calls.lastOfService(service.id)} /> },
+    { key: 'lastCall', header: t('services.list.lastCall'), cell: (service) => <LastCall at={service.lastCallAt} /> },
     {
       key: 'key',
       header: t('services.list.keyAge'),
@@ -103,8 +103,8 @@ export function ServicesPage(_props: PageProps) {
     },
   ];
 
-  const newButton = (
-    <Button variant="primary" icon={Plus} onClick={() => setCreating(true)}>
+  const newButton = (primary: boolean) => (
+    <Button variant={primary ? 'primary' : 'secondary'} icon={Plus} onClick={() => setCreating(true)}>
       {t('services.list.new')}
     </Button>
   );
@@ -120,7 +120,19 @@ export function ServicesPage(_props: PageProps) {
         </Card>
       ) : empty ? (
         <Card>
-          <EmptyState action={newButton}>{t('services.list.empty')}</EmptyState>
+          {/* The setup flow is the short way: it gives the service an API to call in the same go. */}
+          <EmptyState
+            action={
+              <div className="flex flex-wrap gap-2">
+                <LinkButton to={paths.setup} variant="primary">
+                  {t('common.action.connect')}
+                </LinkButton>
+                {newButton(false)}
+              </div>
+            }
+          >
+            {t('services.list.empty')}
+          </EmptyState>
         </Card>
       ) : (
         <>
@@ -134,7 +146,7 @@ export function ServicesPage(_props: PageProps) {
               label={t('services.list.search')}
               placeholder={t('services.list.searchPlaceholder')}
             />
-            <ToolbarEnd>{newButton}</ToolbarEnd>
+            <ToolbarEnd>{newButton(true)}</ToolbarEnd>
           </Toolbar>
           <Card flush>
             <Table

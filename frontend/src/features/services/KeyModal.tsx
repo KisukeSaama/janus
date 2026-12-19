@@ -1,7 +1,5 @@
-import { Button, CopyField, Modal, Note } from '../../components';
+import { Button, CopyField, Field, Modal, Note } from '../../components';
 import { useI18n } from '../../i18n';
-
-import { Labelled } from './parts';
 
 export type IssuedKey = { serviceId: string; serviceName: string; apiKey: string };
 
@@ -27,12 +25,12 @@ export function KeyModal({ issued, onClose }: { issued: IssuedKey | null; onClos
           <Note tone="warning" role="note">
             {t('services.key.shownOnce')}
           </Note>
-          <Labelled label={t('services.key.keyHeader')}>
+          <Field readOnly label={t('services.key.keyHeader')}>
             <CopyField value={issued.apiKey} copyLabel={t('services.key.copyKey')} />
-          </Labelled>
-          <Labelled label={t('services.key.idHeader')}>
+          </Field>
+          <Field readOnly label={t('services.key.idHeader')}>
             <CopyField value={issued.serviceId} copyLabel={t('services.key.copyId')} />
-          </Labelled>
+          </Field>
         </>
       )}
     </Modal>

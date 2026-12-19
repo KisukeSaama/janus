@@ -2,18 +2,18 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { Audit } from '../../api';
 import { ADMIN, answer, at, renderWithProviders } from '../../test/render';
 
-import { ActivityPage } from './ActivityPage';
-import type { ActivityEvent } from './events';
+import { ActivityPage, PAGE_SIZE } from './ActivityPage';
 
 /**
- * Activity is read from one stream. What is protected here: the split between calls and changes,
- * the filters living in the address (the service and API pages link to a narrowed view), what the
- * server is asked for, and the drawer that shows what a row had to cut.
+ * Activity is read from one stream, narrowed by the server. What is protected here: the split
+ * between calls and changes, the filters living in the address (the service and API pages link to a
+ * narrowed view), what the server is asked for, and the drawer that shows what a row had to cut.
  */
 
-const EVENTS: ActivityEvent[] = [
+const EVENTS: Audit[] = [
   {
     id: 'e1',
     occurredAt: '2026-12-19T10:00:00Z',
@@ -25,6 +25,7 @@ const EVENTS: ActivityEvent[] = [
     requestMethod: 'GET',
     requestPath: '/v1/orders',
     statusCode: 200,
+    durationMs: 84,
     detail: 'graphql query Orders [orders,customers], HIT, 2 attempts',
     correlationId: 'corr-orders',
   },
@@ -58,11 +59,25 @@ const EVENTS: ActivityEvent[] = [
 const fetchMock = vi.fn();
 let audit: (url: URL) => Response;
 
-const page = (content: ActivityEvent[], totalPages = 1) =>
-  answer(200, { content, page: 0, size: 200, totalElements: content.length, totalPages });
+const page = (content: Audit[], totalPages = 1) =>
+  answer(200, { content, page: 0, size: PAGE_SIZE, totalElements: content.length, totalPages });
+
+/** The server's side of the filters: the screen sends them, it does not apply them. */
+function narrowed(url: URL): Audit[] {
+  const { searchParams: asked } = url;
+  const q = asked.get('q')?.toLowerCase();
+  return EVENTS.filter(
+    (event) =>
+      (asked.get('kind') === 'gateway') === event.action.startsWith('GATEWAY_') &&
+      (!asked.get('outcome') || event.outcome === asked.get('outcome')) &&
+      (!asked.get('applicationId') || event.actorId === asked.get('applicationId')) &&
+      (!asked.get('providerId') || event.providerId === asked.get('providerId')) &&
+      (!q || [event.requestPath, event.detail, event.actorLabel].some((value) => value?.toLowerCase().includes(q))),
+  );
+}
 
 beforeEach(() => {
-  audit = () => page(EVENTS);
+  audit = (url) => page(narrowed(url));
   fetchMock.mockReset();
   fetchMock.mockImplementation((path: string) => {
     const url = new URL(String(path), 'http://janus.test');
@@ -118,8 +133,11 @@ describe('ActivityPage', () => {
     expect(within(row).getByText('Success · 200')).toBeInTheDocument();
     expect(calls.getByText('Refused · 403')).toBeInTheDocument();
     expect(calls.queryByText(/key rotated/i)).not.toBeInTheDocument();
-    // No duration is recorded by today's server, so no empty column is drawn for it.
-    expect(calls.queryByRole('columnheader', { name: /duration/i })).not.toBeInTheDocument();
+    // The duration column is always there: a call recorded before durations were shows a dash.
+    expect(calls.getByRole('columnheader', { name: /duration/i })).toBeInTheDocument();
+    expect(within(row).getByText('84 ms')).toBeInTheDocument();
+    expect(within(row).getByRole('link', { name: 'billing-worker' })).toHaveAttribute('href', '/services/s1');
+    expect(within(row).getByRole('link', { name: 'Stripe' })).toHaveAttribute('href', '/apis/p1');
   });
 
   it('shows a skeleton while loading, then an empty sentence when nothing was recorded', async () => {
@@ -135,7 +153,7 @@ describe('ActivityPage', () => {
     const { user } = open();
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/something went wrong/i);
-    audit = () => page(EVENTS);
+    audit = (url) => page(narrowed(url));
     await user.click(screen.getByRole('button', { name: /retry/i }));
     expect(await screen.findByText('/v1/orders')).toBeInTheDocument();
   });
@@ -146,6 +164,7 @@ describe('ActivityPage', () => {
     expect(await screen.findByText('/v1/orders')).toBeInTheDocument();
     expect(screen.queryByText('/repos')).not.toBeInTheDocument();
     expect(screen.getByRole('combobox', { name: 'Service' })).toHaveValue('s1');
+    expect(auditCalls().at(-1)!.searchParams.get('applicationId')).toBe('s1');
 
     await user.click(screen.getByRole('button', { name: /remove filter service: billing-worker/i }));
     expect(window.location.search).toBe('');
@@ -158,11 +177,14 @@ describe('ActivityPage', () => {
 
     await user.selectOptions(screen.getByRole('combobox', { name: 'API' }), 'p2');
     expect(new URLSearchParams(window.location.search).get('api')).toBe('p2');
-    expect(screen.queryByText('/v1/orders')).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText('/v1/orders')).not.toBeInTheDocument());
+    expect(auditCalls().at(-1)!.searchParams.get('providerId')).toBe('p2');
 
+    // What is typed reaches the address, and the server, once the typing pauses.
     await user.type(screen.getByRole('searchbox', { name: /search activity/i }), 'zzz');
-    expect(new URLSearchParams(window.location.search).get('q')).toBe('zzz');
-    expect(screen.getByText(/nothing matches these filters/i)).toBeInTheDocument();
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('q')).toBe('zzz'));
+    expect(auditCalls().at(-1)!.searchParams.get('q')).toBe('zzz');
+    expect(await screen.findByText(/nothing matches these filters/i)).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /clear filters/i }));
     expect(window.location.search).toBe('');
@@ -172,7 +194,8 @@ describe('ActivityPage', () => {
     const { user } = open();
     await screen.findByText('/v1/orders');
     const first = auditCalls()[0];
-    expect(first.searchParams.get('size')).toBe('200');
+    expect(first.searchParams.get('size')).toBe(String(PAGE_SIZE));
+    expect(first.searchParams.get('kind')).toBe('gateway');
     expect(first.searchParams.get('outcome')).toBeNull();
     // Seven days by default.
     expect(Date.now() - Date.parse(first.searchParams.get('from')!)).toBeGreaterThan(6.9 * 86_400_000);
@@ -211,7 +234,8 @@ describe('ActivityPage', () => {
     await user.click(screen.getByRole('tab', { name: 'Journal' }));
     expect(new URLSearchParams(window.location.search).get('tab')).toBe('journal');
     const journal = table(/journal/i);
-    const row = journal.getByText('Service key rotated').closest('tr')!;
+    const row = (await journal.findByText('Service key rotated')).closest('tr')!;
+    expect(auditCalls().at(-1)!.searchParams.get('kind')).toBe('admin');
     expect(within(row).getByText('ada')).toBeInTheDocument();
     expect(within(row).getByText('billing-worker')).toBeInTheDocument();
     expect(journal.queryByText('/v1/orders')).not.toBeInTheDocument();
@@ -220,7 +244,7 @@ describe('ActivityPage', () => {
   });
 
   it('pages through the stream', async () => {
-    audit = () => page(EVENTS, 3);
+    audit = (url) => page(narrowed(url), 3);
     const { user } = open();
     await screen.findByText('/v1/orders');
 
@@ -232,12 +256,13 @@ describe('ActivityPage', () => {
   it('exports the period on screen as a file', async () => {
     vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:x'), revokeObjectURL: vi.fn() }));
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    audit = () => page(EVENTS);
     const { user } = open('/activity?outcome=ERROR');
     await screen.findByRole('table', { name: /calls/i });
     await waitFor(() => expect(screen.getByRole('button', { name: /export csv/i })).toBeEnabled());
 
     await user.click(screen.getByRole('button', { name: /export csv/i }));
-    await waitFor(() => expect(fetchMock.mock.calls.some(([path]) => String(path).includes('/audit-events/export?outcome=ERROR'))).toBe(true));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([path]) => /\/audit-events\/export\?.*outcome=ERROR/.test(String(path)) && String(path).includes('kind=gateway'))).toBe(true));
     expect(await screen.findByText(/export downloaded/i)).toBeInTheDocument();
   });
 });

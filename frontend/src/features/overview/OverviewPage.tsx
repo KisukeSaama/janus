@@ -1,20 +1,15 @@
 import { useMemo, useState } from 'react';
 import { Plus } from 'lucide-react';
 
-import { useApplications, useAudit, useCredentials, useGrants, useProviders, useSettings, type Audit } from '../../api';
+import { useApplications, useAuditSummary, useCredentials, useGrants, usePendingEnrollments, useProviders, useSettings } from '../../api';
 import { navigate, paths } from '../../app/routes';
 import type { PageProps } from '../../app/types';
-import { Badge, Card, EmptyState, ErrorState, KpiCard, KpiGrid, LinkButton, Page, PageHeader, Table, type Column } from '../../components';
+import { Badge, Card, EmptyState, ErrorState, KpiCard, KpiGrid, Link, LinkButton, Page, PageHeader, Table, type Column } from '../../components';
 import { useI18n } from '../../i18n';
 import { useErrorMessage } from '../../lib/errors';
 import { deriveTodo, todoLabel, type TodoItem } from '../../lib/todo';
 
 const DAY = 86_400_000;
-/** One page of the journal: when the last day fits in it, calls are counted exactly. */
-const SAMPLE = 100;
-
-/** A call through the gateway, as opposed to a change somebody made in the console. */
-const isCall = (event: Audit) => event.action.startsWith('GATEWAY_');
 
 /**
  * Overview: what exists, what happened in the last day, and the one list of what needs a person.
@@ -32,8 +27,9 @@ export function OverviewPage(_props: PageProps) {
 
   // Stamped once: a bound that slid on every render would be a new question each time.
   const [since] = useState(() => new Date(Math.floor(Date.now() / 60_000) * 60_000 - DAY).toISOString());
-  const day = useAudit(0, SAMPLE, { from: since });
-  const succeeded = useAudit(0, 1, { from: since, outcome: 'SUCCESS' });
+  const traffic = useAuditSummary(since);
+  // A key request lapses in minutes: the list is asked for on its own, and its absence blocks nothing.
+  const enrollments = usePendingEnrollments();
 
   const records = [services, providers, credentials, grants];
   const failed = records.find((query) => query.isError);
@@ -49,27 +45,15 @@ export function OverviewPage(_props: PageProps) {
             credentials: credentials.data ?? [],
             grants: grants.data ?? [],
             keyRotationDays,
+            enrollments: enrollments.data ?? [],
           }),
-    [loading, failed, services.data, providers.data, credentials.data, grants.data, keyRotationDays],
+    [loading, failed, services.data, providers.data, credentials.data, grants.data, keyRotationDays, enrollments.data],
   );
-
-  // The journal mixes calls with changes and can only be narrowed by outcome and time. A day that
-  // fits in one page is counted call by call; a busier one is all but entirely calls.
-  const traffic = useMemo(() => {
-    if (!day.data) return null;
-    if (day.data.totalElements <= day.data.content.length) {
-      const calls = day.data.content.filter(isCall);
-      return { calls: calls.length, failed: calls.filter((event) => event.outcome !== 'SUCCESS').length };
-    }
-    if (!succeeded.data) return null;
-    return { calls: day.data.totalElements, failed: Math.max(0, day.data.totalElements - succeeded.data.totalElements) };
-  }, [day.data, succeeded.data]);
-  const trafficLoading = !traffic && (day.isPending || succeeded.isPending);
 
   const empty = !loading && !failed && services.data?.length === 0 && providers.data?.length === 0;
   const connect = (
     <LinkButton to={paths.setup} variant="primary" icon={Plus}>
-      {t('overview.connect')}
+      {t('common.action.connect')}
     </LinkButton>
   );
 
@@ -95,7 +79,9 @@ export function OverviewPage(_props: PageProps) {
       header: t('overview.todo.on'),
       cell: (item) => (
         <span className="flex items-baseline gap-2">
-          <span className="t-strong">{item.objectName}</span>
+          <Link to={item.object === 'api' ? paths.api(item.objectId) : paths.service(item.objectId)} className="link">
+            {item.objectName}
+          </Link>
           <span className="t-meta">{t(item.object === 'api' ? 'overview.todo.api' : 'overview.todo.service')}</span>
         </span>
       ),
@@ -121,8 +107,8 @@ export function OverviewPage(_props: PageProps) {
       <KpiGrid>
         <KpiCard label={t('overview.kpi.services')} value={figure(services.data?.length)} loading={services.isPending} />
         <KpiCard label={t('overview.kpi.apis')} value={figure(providers.data?.length)} loading={providers.isPending} />
-        <KpiCard label={t('overview.kpi.calls')} value={figure(traffic?.calls)} loading={trafficLoading} />
-        <KpiCard label={t('overview.kpi.failed')} value={figure(traffic?.failed)} loading={trafficLoading} />
+        <KpiCard label={t('overview.kpi.calls')} value={figure(traffic.data?.calls)} loading={traffic.isPending} />
+        <KpiCard label={t('overview.kpi.failed')} value={figure(traffic.data?.failed)} loading={traffic.isPending} />
       </KpiGrid>
       <Card title={t('overview.todo.title')} count={loading || failed ? undefined : todo.length} flush>
         {failed ? (

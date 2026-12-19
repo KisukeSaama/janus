@@ -18,6 +18,7 @@ import { useSecretInput } from '../../hooks/useSecretInput';
 import { useI18n, type MessageKey } from '../../i18n';
 import { useErrorMessage } from '../../lib/errors';
 import { daysRemaining } from '../../lib/expiry';
+import { secretLabel, secretPlaceholder } from '../../lib/secret';
 
 import { DeadEnd, Loading } from './parts';
 
@@ -51,7 +52,7 @@ function Request({ id }: { id: string }) {
   /** Set by this page's own answer, so "already provided" is never what greets the person who provided it. */
   const [provided, setProvided] = useState(false);
 
-  if (credential.isPending) return <Loading label={t('standalone.provide.loading')} />;
+  if (credential.isPending) return <Loading label={t('standalone.loading')} />;
 
   if (credential.isError) {
     // Unknown, swept and somebody else's are one answer from the server, and one to the reader.
@@ -66,10 +67,10 @@ function Request({ id }: { id: string }) {
     }
     return (
       <>
-        <StandaloneTitle>{t('standalone.provide.failedTitle')}</StandaloneTitle>
+        <StandaloneTitle>{t('standalone.failedTitle')}</StandaloneTitle>
         <Note tone="danger">{describe(credential.error)}</Note>
         <Button block onClick={() => void credential.refetch()}>
-          {t('standalone.provide.retry')}
+          {t('common.action.retry')}
         </Button>
       </>
     );
@@ -82,7 +83,7 @@ function Request({ id }: { id: string }) {
     case 'expired':
       return (
         <DeadEnd
-          title={t('standalone.provide.expiredTitle')}
+          title={t('standalone.expiredTitle')}
           body={t('standalone.provide.expiredBody')}
           next={t('standalone.provide.askAgain')}
         />
@@ -151,33 +152,23 @@ function Asked({ credential, children }: { credential: Credential; children: Rea
     <>
       <StandaloneTitle>
         {connection
-          ? t('standalone.provide.titleConnection', { api: credential.providerName })
+          ? t('standalone.provide.titleSignIn', { api: credential.providerName })
           : t('standalone.provide.titleSecret', { api: credential.providerName })}
       </StandaloneTitle>
-      <p className="t-muted">{connection ? t('standalone.provide.introConnection') : t('standalone.provide.introSecret')}</p>
+      <p className="t-muted">{connection ? t('standalone.provide.introSignIn') : t('standalone.provide.introSecret')}</p>
       <DefinitionList items={facts} />
       {children}
     </>
   );
 }
 
-/** What each kind of secret looks like, said where it is typed rather than in the documentation. */
-const SECRET_LABEL: Partial<Record<AuthType, MessageKey>> = {
-  BASIC: 'standalone.provide.secretLabelBasic',
-  OAUTH2_CLIENT_CREDENTIALS: 'standalone.provide.secretLabelClient',
-};
-
+/** How each kind of secret is sent, said where it is typed rather than in the documentation. */
 const SECRET_HINT: Partial<Record<AuthType, MessageKey>> = {
   BEARER: 'standalone.provide.hintBearer',
   API_KEY_HEADER: 'standalone.provide.hintApiKeyHeader',
   API_KEY_QUERY: 'standalone.provide.hintApiKeyQuery',
   BASIC: 'standalone.provide.hintBasic',
   OAUTH2_CLIENT_CREDENTIALS: 'standalone.provide.hintOauth2',
-};
-
-const SECRET_SHAPE: Partial<Record<AuthType, string>> = {
-  BASIC: 'username:password',
-  OAUTH2_CLIENT_CREDENTIALS: 'client_id:client_secret',
 };
 
 /**
@@ -235,10 +226,10 @@ function SecretEntry({ credential, onProvided }: { credential: Credential; onPro
   return (
     <form className="stack" onSubmit={(e) => void submit(e)} autoComplete="off">
       <SecretField
-        label={t(SECRET_LABEL[credential.authType] ?? 'standalone.provide.secretLabel')}
+        label={t(secretLabel(credential.authType))}
         name="secret"
         required
-        placeholder={SECRET_SHAPE[credential.authType]}
+        placeholder={secretPlaceholder(credential.authType)}
         disabled={provide.isPending}
         {...secret.field}
         help={`${hint ? `${t(hint)} ` : ''}${t('standalone.provide.secretHint')}`}
@@ -246,12 +237,12 @@ function SecretEntry({ credential, onProvided }: { credential: Credential; onPro
 
       {needsConnection && (
         <SecretField
-          label={t('standalone.provide.connectionSecretLabel')}
+          label={t('common.secret.signInClient')}
           name="connectionSecret"
           placeholder="client_id:client_secret"
           disabled={provide.isPending}
           {...connectionSecret.field}
-          help={t('standalone.provide.connectionSecretHint', { api: credential.providerName })}
+          help={t('standalone.provide.signInClientHint', { api: credential.providerName })}
         />
       )}
 
@@ -288,10 +279,10 @@ function Connect({ credential }: { credential: Credential }) {
 
   return (
     <>
-      <p className="t-muted">{t('standalone.provide.connectLead', { api: credential.providerName })}</p>
+      <p className="t-muted">{t('standalone.provide.signInLead', { api: credential.providerName })}</p>
       {error && <Note tone="danger">{error}</Note>}
       <Button variant="primary" block loading={start.isPending || leaving} onClick={() => void connect()}>
-        {t('standalone.provide.connect', { api: credential.providerName })}
+        {t('common.signIn.at', { name: credential.providerName })}
       </Button>
     </>
   );
@@ -307,7 +298,7 @@ function Provided({ credential }: { credential: Credential }) {
         {t('standalone.provide.doneBody')}
       </Note>
       <Button block onClick={() => navigate(paths.api(credential.providerId), { replace: true })}>
-        {t('standalone.provide.openApis')}
+        {t('standalone.provide.openApi')}
       </Button>
     </>
   );

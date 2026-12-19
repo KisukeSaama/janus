@@ -1,10 +1,7 @@
 import { useMemo, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
 import { MoreHorizontal, Pencil, Plus } from 'lucide-react';
 
 import {
-  del,
-  keys,
   useApplications,
   useCreateCredential,
   useCredentials,
@@ -14,6 +11,7 @@ import {
   usePingProvider,
   useProviders,
   usePurgeProviderCache,
+  useRevokeAuthorization,
   useStartAuthorization,
   useUpdateCredential,
   type Grant,
@@ -61,15 +59,13 @@ import {
 } from '../../lib/domain';
 import { useErrorMessage } from '../../lib/errors';
 import { gatewayUrl } from '../../lib/gateway';
+import { holdsSecret, signInNeedsClient } from '../../lib/secret';
+import { LastCall } from '../activity/parts';
+import { RecentCalls } from '../activity/RecentCalls';
 import { useAccessActions } from '../services/accessActions';
-import { useCalls } from '../services/calls';
-import { LastCall, RecentCalls } from '../services/RecentCalls';
-import { listOf } from '../services/records';
 
 import { EditApiDrawer, RedirectAddress } from './ApiForm';
-import { signInNeedsClient } from './apiDraft';
 import { SecretModal } from './SecretModal';
-import { holdsSecret } from './secretWords';
 
 type Dialog = 'removeSecret' | 'deleteApi' | 'signOut' | null;
 
@@ -83,7 +79,7 @@ export function ApiDetailPage({ identity, id }: PageProps & { id: string }) {
   const back = { label: t('apis.title'), to: paths.apis };
 
   const api = useMemo(
-    () => buildApis(listOf(providers.data), listOf(credentials.data), listOf(grants.data)).find((candidate) => candidate.id === id),
+    () => buildApis(providers.data ?? [], credentials.data ?? [], grants.data ?? []).find((candidate) => candidate.id === id),
     [providers.data, credentials.data, grants.data, id],
   );
 
@@ -129,7 +125,6 @@ function Loaded({ api, administrator }: { api: Api; administrator: boolean }) {
 
   const grants = useGrants();
   const services = useApplications();
-  const calls = useCalls();
   const deleteCredential = useDeleteCredential();
   const deleteProvider = useDeleteProvider();
   const access = useAccessActions({ apiId: api.id });
@@ -138,8 +133,7 @@ function Loaded({ api, administrator }: { api: Api; administrator: boolean }) {
   const [secretOpen, setSecretOpen] = useState(false);
   const [dialog, setDialog] = useState<Dialog>(null);
   const [dialogError, setDialogError] = useState('');
-  const client = useQueryClient();
-  const [signingOut, setSigningOut] = useState(false);
+  const revoke = useRevokeAuthorization();
 
   const open = (next: Dialog) => {
     setDialogError('');
@@ -155,7 +149,7 @@ function Loaded({ api, administrator }: { api: Api; administrator: boolean }) {
   // One primary action on the screen, the next thing to do: add the secret while it is missing, sign
   // in while that is what is owed, give access once the API is usable.
   const next: 'secret' | 'signIn' | 'allow' =
-    needsSecret(provider) && !holdsSecret(api) && credential?.status !== 'awaiting_connection' ? 'secret' : api.state === 'waitingSignIn' ? 'signIn' : 'allow';
+    needsSecret(provider) && !holdsSecret(credential) && credential?.status !== 'awaiting_connection' ? 'secret' : api.state === 'waitingSignIn' ? 'signIn' : 'allow';
 
   async function run(action: () => Promise<unknown>, done: string) {
     setDialogError('');
@@ -166,16 +160,6 @@ function Loaded({ api, administrator }: { api: Api; administrator: boolean }) {
     } catch (x) {
       setDialogError(describe(x));
     }
-  }
-
-  async function signOut() {
-    if (!credential) return;
-    setSigningOut(true);
-    await run(async () => {
-      await del(`/credentials/${encodeURIComponent(credential.id)}/authorization`);
-      await client.invalidateQueries({ queryKey: keys.credentials });
-    }, t('apis.signIn.signedOut'));
-    setSigningOut(false);
   }
 
   const columns: Column<Grant>[] = [
@@ -193,7 +177,7 @@ function Loaded({ api, administrator }: { api: Api; administrator: boolean }) {
       header: t('apis.services.state'),
       cell: (grant) => {
         const service = serviceById.get(grant.applicationId);
-        const state = service && serviceState(service, calls.lastOfService(service.id));
+        const state = service && serviceState(service);
         return (
           <span className="flex items-center gap-2">
             {state && <Badge tone={SERVICE_STATE_TONE[state]}>{t(serviceStateLabel(state))}</Badge>}
@@ -203,7 +187,7 @@ function Loaded({ api, administrator }: { api: Api; administrator: boolean }) {
       },
     },
     { key: 'limits', header: t('services.apis.limits'), cell: (grant) => accessSummary(grant, t, tc) },
-    { key: 'lastCall', header: t('services.list.lastCall'), cell: (grant) => <LastCall at={calls.lastOfAccess(grant.applicationId, api.id)} /> },
+    { key: 'lastCall', header: t('services.list.lastCall'), cell: (grant) => <LastCall at={grant.lastCallAt} /> },
     {
       key: 'actions',
       header: '',
@@ -257,10 +241,12 @@ function Loaded({ api, administrator }: { api: Api; administrator: boolean }) {
         </Card>
 
         <RecentCalls
-          calls={calls}
-          filter={(call) => call.providerId === api.id}
-          other={{ header: t('apis.services.service'), name: (call) => (call.actorId ? serviceById.get(call.actorId)?.name : undefined) }}
-          seeAll={{ api: api.id }}
+          scope={{ api: api.id }}
+          other={{
+            header: t('apis.services.service'),
+            name: (call) => (call.actorId ? serviceById.get(call.actorId)?.name : undefined),
+            to: (call) => (call.actorId && serviceById.has(call.actorId) ? paths.service(call.actorId) : undefined),
+          }}
         />
 
         {(credential || administrator) && (
@@ -325,10 +311,10 @@ function Loaded({ api, administrator }: { api: Api; administrator: boolean }) {
         title={t('apis.signIn.signOutTitle', { name: provider.name })}
         confirmLabel={t('apis.signIn.signOut')}
         destructive
-        pending={signingOut}
+        pending={revoke.isPending}
         error={dialogError}
         onCancel={() => setDialog(null)}
-        onConfirm={() => void signOut()}
+        onConfirm={() => credential && void run(() => revoke.mutateAsync(credential.id), t('apis.signIn.signedOut'))}
       >
         {t('apis.signIn.signOutBody')}
       </ConfirmDialog>
@@ -348,7 +334,7 @@ function SecretCard({ api, primary, onEdit, onSignOut }: { api: Api; primary: 's
   const [leaving, setLeaving] = useState(false);
 
   const stores = needsSecret(provider);
-  const held = holdsSecret(api);
+  const held = holdsSecret(credential);
   const offersSignIn = Boolean(provider.connectionAuthorizationUrl);
   const signedIn = Boolean(credential) && !credential?.awaitingAuthorization && Boolean(credential?.authorizedAt);
   // Signing in needs something to sign in with: the stored secret, or its own OAuth client.
@@ -422,7 +408,7 @@ function SecretCard({ api, primary, onEdit, onSignOut }: { api: Api; primary: 's
           )}
           {stores && (
             <Button variant={primary === 'secret' ? 'primary' : 'secondary'} onClick={onEdit}>
-              {held ? t('common.action.replace') : t('apis.secret.add')}
+              {held ? t('common.todo.verb.replaceSecret') : t('common.todo.verb.addSecret')}
             </Button>
           )}
         </>
@@ -448,7 +434,7 @@ function SecretCard({ api, primary, onEdit, onSignOut }: { api: Api; primary: 's
                 </Button>
               ) : (
                 <Button variant={primary === 'signIn' && !signInBlocked ? 'primary' : 'secondary'} onClick={() => void signIn()} loading={leaving} disabled={signInBlocked}>
-                  {t('apis.signIn.action', { name: provider.name })}
+                  {t('common.signIn.at', { name: provider.name })}
                 </Button>
               )}
             </div>

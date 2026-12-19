@@ -1,16 +1,5 @@
 import type { Audit } from '../../api';
 
-/**
- * One journal entry as the server sends it. Two fields are on the wire that the shared type does not
- * name yet (the API a call went to, and the login of whoever made a change); `durationMs` is read
- * when a server sends it, which today's does not.
- */
-export type ActivityEvent = Audit & {
-  providerId?: string;
-  actorLabel?: string;
-  durationMs?: number;
-};
-
 export const OUTCOMES = ['SUCCESS', 'DENIED', 'THROTTLED', 'ERROR'] as const;
 export type Outcome = (typeof OUTCOMES)[number];
 
@@ -36,7 +25,7 @@ export function periodStart(period: Period, now = Date.now()): string | undefine
 }
 
 /** A call through the gateway, as opposed to a change somebody (or Janus) made. */
-export const isCall = (event: ActivityEvent) => event.action === 'GATEWAY_REQUEST' || event.action === 'GATEWAY_AUTHENTICATION';
+export const isCall = (event: Audit) => event.action === 'GATEWAY_REQUEST' || event.action === 'GATEWAY_AUTHENTICATION';
 
 const CACHE = new Set(['HIT', 'MISS', 'REVALIDATED', 'STALE', 'COALESCED', 'BYPASS']);
 
@@ -82,27 +71,4 @@ export function parseDetail(detail: string | undefined): CallDetail {
   }
   if (parts.length) parsed.note = parts.join(', ');
   return parsed;
-}
-
-export type Names = { services: Map<string, string>; apis: Map<string, string> };
-
-export type Narrow = { query: string; service: string; api: string };
-
-/** Whether an entry passes the filters the server does not apply itself. */
-export function matches(event: ActivityEvent, narrow: Narrow, names: Names): boolean {
-  if (narrow.service && event.actorId !== narrow.service) return false;
-  if (narrow.api && event.providerId !== narrow.api) return false;
-  const needle = narrow.query.trim().toLowerCase();
-  if (!needle) return true;
-  return [
-    event.requestMethod,
-    event.requestPath,
-    event.statusCode?.toString(),
-    event.detail,
-    event.correlationId,
-    event.actorLabel,
-    event.action.replaceAll('_', ' '),
-    event.actorId && names.services.get(event.actorId),
-    event.providerId && names.apis.get(event.providerId),
-  ].some((value) => typeof value === 'string' && value.toLowerCase().includes(needle));
 }

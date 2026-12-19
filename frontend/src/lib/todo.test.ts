@@ -74,22 +74,38 @@ describe('deriveTodo', () => {
     expect(items.map((i) => i.kind)).toEqual(['secretMissing']);
   });
 
-  it('lists a service waiting for its key, one that never called, and an old key', () => {
+  it('lists a key waiting for approval, a service that never called, and an old key', () => {
+    const request = (applicationId: string, status: 'pending' | 'approved') => ({
+      applicationId,
+      applicationName: applicationId,
+      status,
+      requestedAt: inDays(-0.01),
+      expiresAt: inDays(0.01),
+      requesterAddress: '10.0.0.7',
+    });
     const items = derive({
       services: [
-        service('fresh', { createdVia: 'mcp', enrolledAt: null }),
-        service('old', { apiKeyRotatedAt: inDays(-120) }),
-        service('quiet'),
-        service('off', { enabled: false, apiKeyRotatedAt: inDays(-400) }),
+        service('asking', { lastCallAt: inDays(-3) }),
+        service('answered', { lastCallAt: inDays(-3) }),
+        service('old', { apiKeyRotatedAt: inDays(-120), lastCallAt: inDays(-1) }),
+        service('quiet', { lastCallAt: null }),
+        service('unknown'),
+        service('off', { enabled: false, apiKeyRotatedAt: inDays(-400), lastCallAt: null }),
       ],
       keyRotationDays: 90,
-      lastCallByService: { quiet: null, old: inDays(-1) },
+      enrollments: [request('asking', 'pending'), request('answered', 'approved')],
     });
 
     expect(items.map((i) => [i.kind, i.objectName, i.to])).toEqual([
-      ['keyWaiting', 'fresh', '/enroll'],
+      // The approval page, never a code: the person types the one their service printed.
+      ['keyWaiting', 'asking', '/enroll'],
       ['keyOld', 'old', '/services/old'],
       ['neverSeen', 'quiet', '/services/quiet'],
     ]);
+  });
+
+  it('lists a service an assistant added and that never called as never seen, with or without a key request', () => {
+    const fresh = service('fresh', { createdVia: 'mcp', enrolledAt: null, lastCallAt: null });
+    expect(derive({ services: [fresh] }).map((i) => i.kind)).toEqual(['neverSeen']);
   });
 });

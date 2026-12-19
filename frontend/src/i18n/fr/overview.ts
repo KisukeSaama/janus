@@ -3,7 +3,6 @@ import type { Messages } from '../types';
 
 export const overview: Messages<typeof en> = {
   title: 'Vue d’ensemble',
-  connect: 'Connecter un service',
   welcome: 'Rien n’est encore configuré. Connectez un premier service à une API.',
   kpi: {
     services: 'Services',

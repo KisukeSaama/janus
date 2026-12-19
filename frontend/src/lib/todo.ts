@@ -2,12 +2,12 @@
  * The "To do" list of Overview: what needs a person, on which object, and the one place to do it.
  * Derived from records already in hand; an empty list means nothing is waiting.
  */
-import type { Application, Credential, Grant, Provider } from '../api';
+import type { Application, Credential, Grant, PendingEnrollment, Provider } from '../api';
 import type { MessageKey } from '../i18n';
 
 import { paths } from '../app/routes';
 
-import { apiState, awaitsKey, credentialFor, isKeyOld, type Tone } from './domain';
+import { apiState, awaitsKey, credentialFor, isKeyOld, serviceState, type Tone } from './domain';
 
 export type TodoKind =
   | 'secretExpired'
@@ -65,15 +65,15 @@ export function deriveTodo(
     credentials,
     grants,
     keyRotationDays = 0,
-    lastCallByService,
+    enrollments = [],
   }: {
     services: Application[];
     providers: Provider[];
     credentials: Credential[];
     grants: Grant[];
     keyRotationDays?: number;
-    /** When the page knows each service's last call: `null` for a service that never made one. */
-    lastCallByService?: Record<string, string | null>;
+    /** The key requests still open on the account's services. */
+    enrollments?: PendingEnrollment[];
   },
   now = Date.now(),
 ): TodoItem[] {
@@ -130,15 +130,16 @@ export function deriveTodo(
       verb,
       to,
     });
-    if (awaitsKey(service)) {
+    const request = enrollments.find((enrollment) => enrollment.applicationId === service.id && enrollment.status === 'pending');
+    if (request) {
       // The approval page asks for the code the service printed; the console never knows it.
-      items.push(item('keyWaiting', 'common.todo.verb.approveKey', paths.enroll));
-      continue;
-    }
-    if (lastCallByService && lastCallByService[service.id] === null) {
+      items.push(item('keyWaiting', 'common.todo.verb.approveKey', paths.enroll, request.requestedAt));
+    } else if (serviceState(service) === 'neverSeen') {
+      // One row says why a service is silent: the key it waits for, or else that it never called.
       items.push(item('neverSeen', 'common.todo.verb.openService', paths.service(service.id)));
     }
-    if (isKeyOld(service, keyRotationDays, now)) {
+    // A key nobody collected has no age to worry about.
+    if (!awaitsKey(service) && isKeyOld(service, keyRotationDays, now)) {
       items.push(item('keyOld', 'common.todo.verb.rotateKey', paths.service(service.id), service.apiKeyRotatedAt));
     }
   }

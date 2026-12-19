@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { ADMIN, USER, answer, at, renderWithProviders } from '../../test/render';
-import { GITHUB, STRIPE, STRIPE_SECRET, ago, backend } from '../services/fixtures';
+import { GITHUB, STRIPE, STRIPE_SECRET, ago, backend } from '../../test/fixtures';
 
 import { ApisPage } from './ApisPage';
 
@@ -69,8 +69,11 @@ describe('APIs list', () => {
   it('says what to do when there is no API, to an administrator and to a user', async () => {
     backend({ apis: [], secrets: [], accesses: [] });
     const view = renderWithProviders(<ApisPage identity={ADMIN} />);
-    expect(await screen.findByText(/Add the first one your services need/)).toBeInTheDocument();
+    expect(await screen.findByText(/Connect a first service to one, or add the API on its own/)).toBeInTheDocument();
+    // The guided way first, the bare form second, and one primary action between them.
+    expect(screen.getByRole('link', { name: 'Connect a service' })).toHaveAttribute('href', '/setup');
     expect(screen.getAllByRole('button', { name: 'Add an API' })).toHaveLength(1);
+    expect(document.querySelectorAll('.btn-primary')).toHaveLength(1);
     view.unmount();
     renderWithProviders(<ApisPage identity={USER} />);
     expect(await screen.findByText(/An administrator adds them/)).toBeInTheDocument();
@@ -234,7 +237,7 @@ describe('Add an API', () => {
     await userEvent.type(form.getByLabelText('Sign-in page URL'), 'https://pay.example.com/authorize');
     await userEvent.type(form.getByLabelText('Sign-in token URL'), 'https://pay.example.com/token');
     await userEvent.click(form.getByLabelText('This is a GraphQL API'));
-    await userEvent.click(form.getByLabelText('Convert XML responses to JSON'));
+    await userEvent.click(form.getByLabelText('Convert XML answers to JSON'));
     await userEvent.type(form.getByLabelText('Calls per minute'), '120');
     await userEvent.click(form.getByRole('button', { name: 'Add API' }));
 

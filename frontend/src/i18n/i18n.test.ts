@@ -20,7 +20,7 @@ const FR = leaves(fr).sort();
 describe('the two dictionaries', () => {
   it('hold the namespaces the features own, one file each', () => {
     expect(Object.keys(en).sort()).toEqual(
-      ['access', 'activity', 'apis', 'common', 'docs', 'overview', 'services', 'settings', 'setup', 'standalone'].sort(),
+      ['access', 'activity', 'apis', 'common', 'docs', 'notifications', 'overview', 'services', 'settings', 'setup', 'standalone'].sort(),
     );
     expect(Object.keys(fr).sort()).toEqual(Object.keys(en).sort());
   });
@@ -41,11 +41,15 @@ describe('the two dictionaries', () => {
     expect(different).toEqual([]);
   });
 
-  /** The reader's words are API, Service, Access, Secret, Key. The schema's words stay in the schema. */
-  it('never show the schema’s vocabulary in the namespaces written for the redesign', () => {
-    const banned = /\b(activation|grant|credential|provider|registry)s?\b/i;
-    const redesigned = EN.filter((key) => !key.startsWith('standalone.'));
-    expect(redesigned.filter((key) => banned.test(String(lookup(en, key))))).toEqual([]);
+  /**
+   * The reader's words are API, Service, Access, Secret, Key. The schema's words stay in the schema,
+   * on every screen and in both languages: the pages reached from outside the console included.
+   */
+  it('never show the schema’s vocabulary, in either language', () => {
+    const english = /\b(activation|connection|grant|credential|provider|registry|registries)s?\b/i;
+    const french = /\b(activation|connexion|grant|credential|provider|fournisseur|registre)s?\b/i;
+    expect(EN.filter((key) => english.test(String(lookup(en, key))))).toEqual([]);
+    expect(FR.filter((key) => french.test(String(lookup(fr, key))))).toEqual([]);
   });
 });
 

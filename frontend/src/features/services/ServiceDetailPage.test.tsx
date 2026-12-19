@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AccessPanelProps } from '../access/AccessPanel';
 import { ADMIN, answer, at, renderWithProviders } from '../../test/render';
 
-import { BILLING, ORDERS, ORDERS_STRIPE, REPORTS, backend } from './fixtures';
+import { BILLING, ORDERS, ORDERS_STRIPE, REPORTS, ago, backend } from '../../test/fixtures';
 import { ServiceDetailPage } from './ServiceDetailPage';
 
 // The panel is another feature's; what this page owes it is to open it with the right ids.
@@ -53,20 +53,22 @@ describe('Service page', () => {
     const key = card('Key');
     expect(key.getByText(ORDERS.id)).toBeInTheDocument();
     expect(key.getByText('12 days ago')).toBeInTheDocument();
-    expect(key.getByRole('link', { name: 'How device enrolment works' })).toHaveAttribute('href', '/docs');
+    expect(key.getByRole('link', { name: 'How a service collects its key' })).toHaveAttribute('href', '/docs');
 
     expect(card('Allowed origins').getByText('https://shop.example.com')).toBeInTheDocument();
 
     const activity = card('Recent activity');
-    expect(activity.getByText('POST /gateway/stripe/v1/charges')).toBeInTheDocument();
-    expect(activity.getByText('200')).toBeInTheDocument();
+    expect(activity.getByText('/gateway/stripe/v1/charges')).toBeInTheDocument();
+    expect(activity.getByText('Success · 200')).toBeInTheDocument();
+    expect(activity.getByText('84 ms')).toBeInTheDocument();
+    expect(activity.getByRole('link', { name: 'Stripe' })).toHaveAttribute('href', '/apis/p-stripe');
     expect(activity.getByRole('link', { name: 'See all activity' })).toHaveAttribute('href', `/activity?service=${ORDERS.id}`);
   });
 
   it('has one primary action, and it adds an API through the access panel', async () => {
     backend();
     show();
-    await screen.findByRole('link', { name: 'Stripe' });
+    await screen.findByRole('button', { name: 'Actions for Stripe' });
     expect(document.querySelectorAll('.btn-primary')).toHaveLength(1);
     await userEvent.click(screen.getByRole('button', { name: 'Add an API' }));
     expect(screen.getByTestId('access-panel')).toHaveAttribute('data-service', ORDERS.id);
@@ -76,7 +78,7 @@ describe('Service page', () => {
   it('edits the limits of an access in the same panel', async () => {
     backend();
     show();
-    await screen.findByRole('link', { name: 'Stripe' });
+    await screen.findByRole('button', { name: 'Actions for Stripe' });
     await choose('Actions for Stripe', 'Edit limits');
     expect(screen.getByTestId('access-panel')).toHaveAttribute('data-access', ORDERS_STRIPE.id);
   });
@@ -84,7 +86,7 @@ describe('Service page', () => {
   it('pauses an access without lifting its limits', async () => {
     const server = backend();
     show();
-    await screen.findByRole('link', { name: 'Stripe' });
+    await screen.findByRole('button', { name: 'Actions for Stripe' });
     await choose('Actions for Stripe', 'Pause');
     await waitFor(() => expect(server.sent).toHaveLength(1));
     expect(server.sent[0]).toEqual({
@@ -110,7 +112,7 @@ describe('Service page', () => {
   it('removes an access only once confirmed, with the focus on Cancel', async () => {
     const server = backend({}, { [`DELETE /grants/${ORDERS_STRIPE.id}`]: () => answer(204) });
     show();
-    await screen.findByRole('link', { name: 'Stripe' });
+    await screen.findByRole('button', { name: 'Actions for Stripe' });
     await choose('Actions for Stripe', 'Remove');
     const dialog = within(screen.getByRole('dialog', { name: 'Remove this access?' }));
     expect(dialog.getByText('orders-api stops being able to call Stripe at once.')).toBeInTheDocument();
@@ -124,7 +126,7 @@ describe('Service page', () => {
   it('renames the service, keeping everything else it holds', async () => {
     const server = backend();
     show();
-    await screen.findByRole('link', { name: 'Stripe' });
+    await screen.findByRole('button', { name: 'Actions for Stripe' });
     await choose('Service actions', 'Rename');
     const dialog = within(screen.getByRole('dialog', { name: 'Rename service' }));
     await userEvent.clear(dialog.getByLabelText('Name'));
@@ -137,7 +139,7 @@ describe('Service page', () => {
   it('pauses the service only once confirmed, and resumes it on the click', async () => {
     const server = backend();
     const view = show();
-    await screen.findByRole('link', { name: 'Stripe' });
+    await screen.findByRole('button', { name: 'Actions for Stripe' });
     await choose('Service actions', 'Pause');
     const dialog = within(screen.getByRole('dialog', { name: 'Pause orders-api?' }));
     expect(server.sent).toHaveLength(0);
@@ -155,7 +157,7 @@ describe('Service page', () => {
   it('rotates the key once confirmed and shows the new one a single time', async () => {
     const server = backend({}, { [`POST /applications/${ORDERS.id}/rotate-key`]: () => answer(200, { application: ORDERS, apiKey: 'jns_live_rotated' }) });
     show();
-    await screen.findByRole('link', { name: 'Stripe' });
+    await screen.findByRole('button', { name: 'Actions for Stripe' });
     await userEvent.click(card('Key').getByRole('button', { name: 'Rotate key' }));
     const dialog = within(screen.getByRole('dialog', { name: 'Rotate the key of orders-api?' }));
     expect(dialog.getByText(/stops working at once/)).toBeInTheDocument();
@@ -170,7 +172,7 @@ describe('Service page', () => {
   it('deletes the service once confirmed, stating what stops, then returns to the list', async () => {
     const server = backend({}, { [`DELETE /applications/${ORDERS.id}`]: () => answer(204) });
     show();
-    await screen.findByRole('link', { name: 'Stripe' });
+    await screen.findByRole('button', { name: 'Actions for Stripe' });
     await choose('Service actions', 'Delete');
     const dialog = within(screen.getByRole('dialog', { name: 'Delete orders-api?' }));
     expect(dialog.getByText(/its access to 1 API is removed/)).toBeInTheDocument();
@@ -182,7 +184,7 @@ describe('Service page', () => {
   it('keeps a confirmation open and says why when the request is refused', async () => {
     backend({}, { [`DELETE /applications/${ORDERS.id}`]: () => answer(409, { detail: 'The service is still in use' }) });
     show();
-    await screen.findByRole('link', { name: 'Stripe' });
+    await screen.findByRole('button', { name: 'Actions for Stripe' });
     await choose('Service actions', 'Delete');
     await userEvent.click(screen.getByRole('button', { name: 'Delete service' }));
     expect(await screen.findByText('The service is still in use')).toBeInTheDocument();
@@ -192,7 +194,7 @@ describe('Service page', () => {
   it('edits the allowed origins in place', async () => {
     const server = backend();
     show();
-    await screen.findByRole('link', { name: 'Stripe' });
+    await screen.findByRole('button', { name: 'Actions for Stripe' });
     const origins = card('Allowed origins');
     await userEvent.click(origins.getByRole('button', { name: 'Edit' }));
     const field = origins.getByLabelText('Allowed origins');
@@ -215,14 +217,37 @@ describe('Service page', () => {
     expect(screen.getByText('Never seen')).toBeInTheDocument();
   });
 
-  it('offers to approve the key of a service that is waiting for it', async () => {
-    backend();
+  it('offers to approve the key a service asked for, without ever showing its code', async () => {
+    backend({
+      enrollments: [
+        { applicationId: REPORTS.id, applicationName: REPORTS.name, status: 'pending', requestedAt: ago(0.01), expiresAt: ago(-0.01), requesterAddress: '203.0.113.7' },
+      ],
+    });
     show(REPORTS.id);
     await screen.findByRole('heading', { level: 1, name: 'reports-bot' });
     const key = card('Key');
-    expect(key.getByText(/waiting for its key/)).toBeInTheDocument();
-    expect(key.getByRole('link', { name: 'Approve' })).toHaveAttribute('href', '/enroll');
-    expect(key.getByText('Never')).toBeInTheDocument();
+    expect(await key.findByText(/asked for its key .*, from 203\.0\.113\.7/)).toBeInTheDocument();
+    expect(key.getByRole('link', { name: 'Approve key' })).toHaveAttribute('href', '/enroll');
+    expect(key.getAllByText('Never')).toHaveLength(2);
+    expect(key.queryByText('Issued')).not.toBeInTheDocument();
+  });
+
+  it('says a key was approved and is about to be collected, with nothing left to do', async () => {
+    backend({
+      enrollments: [{ applicationId: REPORTS.id, applicationName: REPORTS.name, status: 'approved', requestedAt: ago(0.01), expiresAt: ago(-0.01), requesterAddress: null }],
+    });
+    show(REPORTS.id);
+    const key = card((await screen.findByRole('heading', { name: 'Key' })).textContent);
+    expect(await key.findByText(/Key approved/)).toBeInTheDocument();
+    expect(key.queryByRole('link', { name: 'Approve key' })).not.toBeInTheDocument();
+  });
+
+  it('says a service without a key asks for one when it starts, when none was asked for', async () => {
+    backend();
+    show(REPORTS.id);
+    await screen.findByRole('heading', { level: 1, name: 'reports-bot' });
+    expect(card('Key').getByText(/has no key yet/)).toBeInTheDocument();
+    expect(card('Key').queryByRole('link', { name: 'Approve key' })).not.toBeInTheDocument();
   });
 
   it('says so when the service no longer exists, with the way back', async () => {

@@ -74,14 +74,14 @@ function Request({ id, identity }: { id: string; identity: Identity }) {
   const describe = useErrorMessage();
   const authorization = useMcpAuthorization(id);
 
-  if (authorization.isPending) return <Loading label={t('standalone.consent.loading')} />;
+  if (authorization.isPending) return <Loading label={t('standalone.loading')} />;
 
   if (authorization.isError) {
     // Unknown, expired and already answered are one answer from the server, and one to the reader.
     if (authorization.error instanceof ApiError && authorization.error.status === 404) {
       return (
         <DeadEnd
-          title={t('standalone.consent.expiredTitle')}
+          title={t('standalone.expiredTitle')}
           body={t('standalone.consent.expiredBody')}
           next={t('standalone.consent.startAgain')}
         />
@@ -89,10 +89,10 @@ function Request({ id, identity }: { id: string; identity: Identity }) {
     }
     return (
       <>
-        <StandaloneTitle>{t('standalone.consent.failedTitle')}</StandaloneTitle>
+        <StandaloneTitle>{t('standalone.failedTitle')}</StandaloneTitle>
         <Note tone="danger">{describe(authorization.error)}</Note>
         <Button block onClick={() => void authorization.refetch()}>
-          {t('standalone.consent.retry')}
+          {t('common.action.retry')}
         </Button>
       </>
     );
@@ -192,7 +192,7 @@ function Decision({ id, identity, request }: { id: string; identity: Identity; r
         <Points>
           <li>{administrator ? t('standalone.consent.can.apisAdmin') : t('standalone.consent.can.apisUser')}</li>
           <li>{t('standalone.consent.can.services')}</li>
-          <li>{t('standalone.consent.can.credentials')}</li>
+          <li>{t('standalone.consent.can.secrets')}</li>
           <li>{t('standalone.consent.can.requests')}</li>
           <li>{t('standalone.consent.can.file')}</li>
         </Points>
@@ -233,10 +233,10 @@ function Decision({ id, identity, request }: { id: string; identity: Identity; r
       {/* Neither button takes the focus on arrival: a delegation should not be one stray Enter away. */}
       <div className="standalone-actions">
         <Button variant="primary" block disabled={busy} loading={answering === 'approve'} onClick={() => void answer(true)}>
-          {t('standalone.consent.approve')}
+          {t('standalone.approve')}
         </Button>
         <Button block disabled={busy} loading={answering === 'deny'} onClick={() => void answer(false)}>
-          {t('standalone.consent.deny')}
+          {t('standalone.deny')}
         </Button>
       </div>
       <p className="sr-only" aria-live="polite">

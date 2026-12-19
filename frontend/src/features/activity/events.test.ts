@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import { isCall, matches, parseDetail, periodStart, toneOf, type ActivityEvent } from './events';
+import type { Audit } from '../../api';
 
-const CALL: ActivityEvent = {
+import { isCall, parseDetail, periodStart, toneOf } from './events';
+
+const CALL: Audit = {
   id: 'e1',
   occurredAt: '2026-12-19T10:00:00Z',
   actorType: 'APPLICATION',
@@ -16,8 +18,6 @@ const CALL: ActivityEvent = {
   detail: 'HIT',
   correlationId: 'corr-1',
 };
-
-const NAMES = { services: new Map([['s1', 'billing-worker']]), apis: new Map([['p1', 'Stripe']]) };
 
 describe('parseDetail', () => {
   it('reads the cache outcome, the retries and the note of a served call', () => {
@@ -42,22 +42,11 @@ describe('parseDetail', () => {
   });
 });
 
-describe('the filters applied here', () => {
+describe('what the screen works out itself', () => {
   it('tell a call from a change', () => {
     expect(isCall(CALL)).toBe(true);
     expect(isCall({ ...CALL, action: 'GATEWAY_AUTHENTICATION' })).toBe(true);
     expect(isCall({ ...CALL, action: 'APPLICATION_CREATED' })).toBe(false);
-  });
-
-  it('narrow by service, by API and by words, names included', () => {
-    const none = { query: '', service: '', api: '' };
-    expect(matches(CALL, none, NAMES)).toBe(true);
-    expect(matches(CALL, { ...none, service: 's2' }, NAMES)).toBe(false);
-    expect(matches(CALL, { ...none, api: 'p1' }, NAMES)).toBe(true);
-    expect(matches(CALL, { ...none, query: 'stripe' }, NAMES)).toBe(true);
-    expect(matches(CALL, { ...none, query: 'ORDERS' }, NAMES)).toBe(true);
-    expect(matches(CALL, { ...none, query: 'corr-1' }, NAMES)).toBe(true);
-    expect(matches(CALL, { ...none, query: 'github' }, NAMES)).toBe(false);
   });
 
   it('give a period its lower bound, and none to "all"', () => {

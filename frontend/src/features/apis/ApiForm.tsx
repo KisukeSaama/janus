@@ -1,11 +1,9 @@
 import { useId, useState, type FormEvent, type ReactNode } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
 
 import {
-  del,
-  keys,
-  post,
   useCreateCredential,
+  useCreateProvider,
+  useDeleteProvider,
   useOAuthCallback,
   useProviderCapabilities,
   useUpdateProvider,
@@ -22,13 +20,9 @@ import { credentialInputFor } from '../../lib/domain';
 import { useErrorMessage } from '../../lib/errors';
 import { NOTICE_DAYS, fromDateInput } from '../../lib/expiry';
 import { gatewayPath, toSlug } from '../../lib/gateway';
-import { Labelled } from '../services/parts';
+import { AUTH_TYPES, secretLabel, secretPlaceholder, signInNeedsClient } from '../../lib/secret';
 
-import { NEW_API, draftFrom, problemOf, signInNeedsClient, toApiInput, type ApiDraft, type SetDraft, type Signing } from './apiDraft';
-import { secretLabel, secretPlaceholder } from './secretWords';
-
-/** In the order a reader is likely to need them; "no secret" last, as the one that asks nothing. */
-const AUTH_TYPES: AuthType[] = ['BEARER', 'API_KEY_HEADER', 'API_KEY_QUERY', 'BASIC', 'OAUTH2_CLIENT_CREDENTIALS', 'HMAC_SIGNATURE', 'NONE'];
+import { NEW_API, draftFrom, problemOf, toApiInput, type ApiDraft, type SetDraft, type Signing } from './apiDraft';
 
 const number = (value: string) => (value === '' ? 0 : Number(value));
 
@@ -311,9 +305,9 @@ export function RedirectAddress() {
   if (!callback.data) return null;
   return (
     <>
-      <Labelled label={t('apis.signIn.redirect')}>
+      <Field readOnly label={t('apis.signIn.redirect')}>
         <CopyField value={callback.data.url} copyLabel={t('apis.signIn.copyRedirect')} />
-      </Labelled>
+      </Field>
       {!callback.data.configured && (
         <Note tone="warning" role="note">
           {t('apis.signIn.redirectUnset')}
@@ -333,7 +327,8 @@ function NewApi({ onClose, onCreated }: { onClose: () => void; onCreated: (api: 
   const { t } = useI18n();
   const toast = useToast();
   const describe = useErrorMessage();
-  const client = useQueryClient();
+  const createProvider = useCreateProvider();
+  const deleteProvider = useDeleteProvider();
   const createCredential = useCreateCredential();
   const formId = useId();
 
@@ -365,7 +360,7 @@ function NewApi({ onClose, onCreated }: { onClose: () => void; onCreated: (api: 
     setError('');
     let created: Provider | null = null;
     try {
-      created = await post<Provider>('/providers', toApiInput(effective));
+      created = await createProvider.mutateAsync(toApiInput(effective));
       // An open API gets its record at once, since there is nothing to type for it. Any other gets
       // one when a secret was typed; without it the API waits in the list as "Secret missing".
       if (open || secret.filled) {
@@ -374,12 +369,11 @@ function NewApi({ onClose, onCreated }: { onClose: () => void; onCreated: (api: 
       }
       secret.clear();
       signInClient.clear();
-      await Promise.all([keys.providers, keys.credentials, ['audit']].map((queryKey) => client.invalidateQueries({ queryKey })));
       toast.success(t('apis.new.created'));
       onCreated(created);
     } catch (x) {
       // A destination whose secret was refused is taken back, so a failed attempt leaves nothing behind.
-      if (created) await del(`/providers/${created.id}`).catch(() => undefined);
+      if (created) await deleteProvider.mutateAsync(created.id).catch(() => undefined);
       setError(describe(x));
       setBusy(false);
     }
@@ -419,7 +413,7 @@ function NewApi({ onClose, onCreated }: { onClose: () => void; onCreated: (api: 
                 </Field>
               )}
               {needsClient && secret.filled && (
-                <SecretField label={t('apis.secret.signInClient')} optional placeholder="client_id:client_secret" {...signInClient.field} />
+                <SecretField label={t('common.secret.signInClient')} optional placeholder="client_id:client_secret" {...signInClient.field} />
               )}
             </>
           )}

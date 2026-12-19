@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Provider } from '../../api';
-import { NEW_API, draftFrom, problemOf, signInNeedsClient, toApiInput } from './apiDraft';
+import { NEW_API, draftFrom, problemOf, toApiInput } from './apiDraft';
 
 /**
  * The API endpoint replaces the whole record, so a form that forgets a field clears it. Opening an API
@@ -103,12 +103,5 @@ describe('API draft', () => {
 
   it('starts a new API on the backend defaults', () => {
     expect(toApiInput(NEW_API)).toMatchObject({ enabled: true, cacheEnabled: true, graphqlPath: null, authType: 'BEARER' });
-  });
-
-  it('asks for an OAuth client of its own only where sign-in cannot reuse the stored one', () => {
-    expect(signInNeedsClient(base)).toBe(true);
-    expect(signInNeedsClient({ ...base, authType: 'OAUTH2_CLIENT_CREDENTIALS' })).toBe(false);
-    expect(signInNeedsClient({ ...base, authType: 'NONE' })).toBe(false);
-    expect(signInNeedsClient({ ...base, connectionAuthorizationUrl: undefined })).toBe(false);
   });
 });

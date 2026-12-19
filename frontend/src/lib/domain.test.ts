@@ -122,18 +122,20 @@ describe('credentialFor and buildApis', () => {
 
 describe('serviceState', () => {
   it('is paused when switched off, whatever else is true', () => {
-    expect(serviceState(service({ enabled: false }), inDays(-1))).toBe('paused');
+    expect(serviceState(service({ enabled: false, lastCallAt: inDays(-1) }))).toBe('paused');
   });
 
   it('is never seen when it cannot have called, or when the page looked and found no call', () => {
     expect(serviceState(service({ createdVia: 'mcp', enrolledAt: null }))).toBe('neverSeen');
-    expect(serviceState(service(), null)).toBe('neverSeen');
+    expect(serviceState(service({ lastCallAt: null }))).toBe('neverSeen');
   });
 
   it('is active otherwise', () => {
     expect(serviceState(service())).toBe('active');
     expect(serviceState(service({ createdVia: 'mcp', enrolledAt: inDays(-2) }))).toBe('active');
-    expect(serviceState(service(), inDays(-1))).toBe('active');
+    expect(serviceState(service({ lastCallAt: inDays(-1) }))).toBe('active');
+    // Its last call outweighs how it was added.
+    expect(serviceState(service({ createdVia: 'mcp', enrolledAt: null, lastCallAt: inDays(-1) }))).toBe('active');
   });
 
   it('flags a key older than the rotation age, and never when the age is zero', () => {

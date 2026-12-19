@@ -1,7 +1,6 @@
 /** Messages of Overview: four figures and the list of what needs a person. */
 export const overview = {
   title: 'Overview',
-  connect: 'Connect a service',
   welcome: 'Nothing is set up yet. Connect a first service to an API.',
   kpi: {
     services: 'Services',

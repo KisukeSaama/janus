@@ -6,7 +6,7 @@ import {
   useCredentials,
   useDeleteApplication,
   useGrants,
-  useNotifications,
+  usePendingEnrollments,
   useProviders,
   useRotateApplicationKey,
   useSettings,
@@ -60,13 +60,12 @@ import {
   serviceStateLabel,
 } from '../../lib/domain';
 import { useErrorMessage } from '../../lib/errors';
+import { LastCall } from '../activity/parts';
+import { RecentCalls } from '../activity/RecentCalls';
 
 import { useAccessActions } from './accessActions';
-import { useCalls } from './calls';
 import { KeyModal, type IssuedKey } from './KeyModal';
 import { parseOrigins } from './origins';
-import { LastCall, RecentCalls } from './RecentCalls';
-import { listOf } from './records';
 
 type Dialog = 'rename' | 'pause' | 'rotate' | 'delete' | null;
 
@@ -128,10 +127,8 @@ function Loaded({ service }: { service: Application }) {
   const grants = useGrants();
   const providers = useProviders();
   const credentials = useCredentials();
-  const notifications = useNotifications();
+  const enrollments = usePendingEnrollments();
   const keyRotationDays = useSettings().data?.keyRotationDays ?? 0;
-  const calls = useCalls();
-
   const update = useUpdateApplication();
   const rotate = useRotateApplicationKey();
   const remove = useDeleteApplication();
@@ -146,24 +143,20 @@ function Loaded({ service }: { service: Application }) {
     setDialog(next);
   };
 
-  const state = serviceState(service, calls.lastOfService(service.id));
+  const state = serviceState(service);
   const accesses = useMemo(
     () => accessesOfService(service.id, grants.data ?? []).sort((a, b) => a.providerName.localeCompare(b.providerName)),
     [service.id, grants.data],
   );
   const apis = useMemo(
-    () => new Map(buildApis(listOf(providers.data), listOf(credentials.data), listOf(grants.data)).map((api) => [api.id, api])),
+    () => new Map(buildApis(providers.data ?? [], credentials.data ?? [], grants.data ?? []).map((api) => [api.id, api])),
     [providers.data, credentials.data, grants.data],
   );
 
-  /** A request for a key that nobody has answered yet, as far as the records in hand can tell. */
-  const keyPending = useMemo(() => {
-    if (awaitsKey(service)) return true;
-    const about = (notifications.data?.items ?? []).filter((item) => item.applicationId === service.id);
-    const asked = about.filter((item) => item.kind === 'ENROLLMENT_REQUESTED_AGAIN' || item.kind === 'ENROLLMENT_CONTESTED');
-    const delivered = about.filter((item) => item.kind === 'ENROLLMENT_DELIVERED');
-    return asked.some((ask) => !delivered.some((done) => done.createdAt > ask.createdAt));
-  }, [service, notifications.data]);
+  /** The key requests this service has open: one still to approve, or one approved and not collected yet. */
+  const requests = (enrollments.data ?? []).filter((request) => request.applicationId === service.id);
+  const toApprove = requests.find((request) => request.status === 'pending');
+  const approved = !toApprove && requests.some((request) => request.status === 'approved');
 
   async function run(action: () => Promise<unknown>, done: string) {
     setDialogError('');
@@ -178,7 +171,10 @@ function Loaded({ service }: { service: Application }) {
 
   async function resume() {
     try {
-      await update.mutateAsync({ id: service.id, input: inputOf(service, { enabled: true }) });
+      await update.mutateAsync({
+        id: service.id,
+        input: inputOf(service, { enabled: true }),
+      });
       toast.success(t('services.detail.resumed'));
     } catch (x) {
       toast.error(describe(x));
@@ -186,13 +182,39 @@ function Loaded({ service }: { service: Application }) {
   }
 
   const menu: MenuItem[] = [
-    { id: 'rename', label: t('common.action.rename'), icon: Pencil, onSelect: () => open('rename') },
+    {
+      id: 'rename',
+      label: t('common.action.rename'),
+      icon: Pencil,
+      onSelect: () => open('rename'),
+    },
     service.enabled
-      ? { id: 'pause', label: t('common.action.pause'), icon: Pause, onSelect: () => open('pause') }
-      : { id: 'resume', label: t('common.action.resume'), icon: Play, onSelect: () => void resume() },
-    { id: 'rotate', label: t('common.action.rotate'), icon: RefreshCw, onSelect: () => open('rotate') },
+      ? {
+          id: 'pause',
+          label: t('common.action.pause'),
+          icon: Pause,
+          onSelect: () => open('pause'),
+        }
+      : {
+          id: 'resume',
+          label: t('common.action.resume'),
+          icon: Play,
+          onSelect: () => void resume(),
+        },
+    {
+      id: 'rotate',
+      label: t('common.action.rotate'),
+      icon: RefreshCw,
+      onSelect: () => open('rotate'),
+    },
     { separator: true, id: 'sep' },
-    { id: 'delete', label: t('common.action.delete'), icon: Trash2, danger: true, onSelect: () => open('delete') },
+    {
+      id: 'delete',
+      label: t('common.action.delete'),
+      icon: Trash2,
+      danger: true,
+      onSelect: () => open('delete'),
+    },
   ];
 
   const columns: Column<Grant>[] = [
@@ -218,8 +240,16 @@ function Loaded({ service }: { service: Application }) {
         );
       },
     },
-    { key: 'limits', header: t('services.apis.limits'), cell: (grant) => accessSummary(grant, t, tc) },
-    { key: 'lastCall', header: t('services.list.lastCall'), cell: (grant) => <LastCall at={calls.lastOfAccess(service.id, grant.providerId)} /> },
+    {
+      key: 'limits',
+      header: t('services.apis.limits'),
+      cell: (grant) => accessSummary(grant, t, tc),
+    },
+    {
+      key: 'lastCall',
+      header: t('services.list.lastCall'),
+      cell: (grant) => <LastCall at={grant.lastCallAt} />,
+    },
     {
       key: 'actions',
       header: '',
@@ -229,7 +259,15 @@ function Loaded({ service }: { service: Application }) {
         <Menu
           label={t('services.access.actionsFor', { name: grant.providerName })}
           items={access.items(grant)}
-          trigger={(props) => <IconButton icon={MoreHorizontal} label={t('services.access.actionsFor', { name: grant.providerName })} {...props} />}
+          trigger={(props) => (
+            <IconButton
+              icon={MoreHorizontal}
+              label={t('services.access.actionsFor', {
+                name: grant.providerName,
+              })}
+              {...props}
+            />
+          )}
         />
       ),
     },
@@ -287,29 +325,52 @@ function Loaded({ service }: { service: Application }) {
           }
         >
           <div className="flex flex-col gap-4">
-            {keyPending && (
+            {/* Never a code here: the person types the one their service printed, on the approval page. */}
+            {toApprove && (
               <Note tone="warning" role="note">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <span>{t('services.key.pending')}</span>
-                  <LinkButton to={paths.enroll}>{t('services.key.approve')}</LinkButton>
+                  <span>
+                    {toApprove.requesterAddress
+                      ? t('services.key.pendingFrom', {
+                          when: formatRelative(toApprove.requestedAt),
+                          address: toApprove.requesterAddress,
+                        })
+                      : t('services.key.pending', {
+                          when: formatRelative(toApprove.requestedAt),
+                        })}
+                  </span>
+                  <LinkButton to={paths.enroll}>{t('common.todo.verb.approveKey')}</LinkButton>
                 </div>
               </Note>
             )}
+            {approved && <Note role="note">{t('services.key.approved')}</Note>}
+            {!toApprove && !approved && awaitsKey(service) && <Note role="note">{t('services.key.awaited')}</Note>}
             <DefinitionList
               items={[
-                { term: t('services.key.id'), value: <CopyField value={service.id} copyLabel={t('services.key.copyId')} /> },
                 {
-                  term: t('services.key.issued'),
-                  value: (
-                    <span className="flex items-center gap-2">
-                      <time dateTime={service.apiKeyRotatedAt} title={formatDate(service.apiKeyRotatedAt)}>
-                        {formatRelative(service.apiKeyRotatedAt)}
-                      </time>
-                      {isKeyOld(service, keyRotationDays) && <Badge tone="warning">{t('services.key.old')}</Badge>}
-                    </span>
-                  ),
+                  term: t('services.key.id'),
+                  value: <CopyField value={service.id} copyLabel={t('services.key.copyId')} />,
                 },
-                { term: t('services.key.lastUsed'), value: <LastCall at={calls.lastOfService(service.id)} /> },
+                // A key nobody holds yet has no age worth stating.
+                ...(awaitsKey(service)
+                  ? []
+                  : [
+                      {
+                        term: t('services.key.issued'),
+                        value: (
+                          <span className="flex items-center gap-2">
+                            <time dateTime={service.apiKeyRotatedAt} title={formatDate(service.apiKeyRotatedAt)}>
+                              {formatRelative(service.apiKeyRotatedAt)}
+                            </time>
+                            {isKeyOld(service, keyRotationDays) && <Badge tone="warning">{t('services.key.old')}</Badge>}
+                          </span>
+                        ),
+                      },
+                    ]),
+                {
+                  term: t('services.key.lastUsed'),
+                  value: <LastCall at={service.lastCallAt} />,
+                },
                 ...(service.createdVia === 'mcp' || service.enrolledAt
                   ? [
                       {
@@ -324,13 +385,20 @@ function Loaded({ service }: { service: Application }) {
                       },
                     ]
                   : []),
-                ...(service.description ? [{ term: t('services.field.description'), value: service.description }] : []),
+                ...(service.description
+                  ? [
+                      {
+                        term: t('services.field.description'),
+                        value: service.description,
+                      },
+                    ]
+                  : []),
               ]}
             />
             <p className="t-meta">
-              {t('services.key.enrolment')}{' '}
+              {t('services.key.selfServe')}{' '}
               <Link to={paths.docs} className="link">
-                {t('services.key.enrolmentDocs')}
+                {t('services.key.selfServeDocs')}
               </Link>
             </p>
             <Disclosure summary={t('services.key.headers')}>
@@ -342,10 +410,12 @@ function Loaded({ service }: { service: Application }) {
         <OriginsCard service={service} />
 
         <RecentCalls
-          calls={calls}
-          filter={(call) => call.actorId === service.id}
-          other={{ header: t('services.apis.api'), name: (call) => (call.providerId ? apis.get(call.providerId)?.provider.name : undefined) }}
-          seeAll={{ service: service.id }}
+          scope={{ service: service.id }}
+          other={{
+            header: t('services.apis.api'),
+            name: (call) => (call.providerId ? apis.get(call.providerId)?.provider.name : undefined),
+            to: (call) => (call.providerId ? paths.api(call.providerId) : undefined),
+          }}
         />
       </Section>
 
@@ -359,7 +429,14 @@ function Loaded({ service }: { service: Application }) {
         error={dialogError}
         onClose={() => setDialog(null)}
         onSave={(name, description) =>
-          void run(() => update.mutateAsync({ id: service.id, input: inputOf(service, { name, description }) }), t('common.state.saved'))
+          void run(
+            () =>
+              update.mutateAsync({
+                id: service.id,
+                input: inputOf(service, { name, description }),
+              }),
+            t('common.state.saved'),
+          )
         }
       />
       <ConfirmDialog
@@ -370,7 +447,16 @@ function Loaded({ service }: { service: Application }) {
         pending={update.isPending}
         error={dialogError}
         onCancel={() => setDialog(null)}
-        onConfirm={() => void run(() => update.mutateAsync({ id: service.id, input: inputOf(service, { enabled: false }) }), t('services.detail.paused'))}
+        onConfirm={() =>
+          void run(
+            () =>
+              update.mutateAsync({
+                id: service.id,
+                input: inputOf(service, { enabled: false }),
+              }),
+            t('services.detail.paused'),
+          )
+        }
       >
         {t('services.detail.pauseBody')}
       </ConfirmDialog>
@@ -385,7 +471,11 @@ function Loaded({ service }: { service: Application }) {
         onConfirm={() =>
           void run(async () => {
             const rotated = await rotate.mutateAsync(service.id);
-            setIssued({ serviceId: service.id, serviceName: service.name, apiKey: rotated.apiKey });
+            setIssued({
+              serviceId: service.id,
+              serviceName: service.name,
+              apiKey: rotated.apiKey,
+            });
           }, t('services.detail.rotated'))
         }
       >
@@ -428,7 +518,10 @@ function OriginsCard({ service }: { service: Application }) {
     const allowedOrigins = parseOrigins(String(new FormData(event.currentTarget).get('origins') ?? ''));
     setError('');
     try {
-      await update.mutateAsync({ id: service.id, input: inputOf(service, { allowedOrigins }) });
+      await update.mutateAsync({
+        id: service.id,
+        input: inputOf(service, { allowedOrigins }),
+      });
       setEditing(false);
       toast.success(t('common.state.saved'));
     } catch (x) {

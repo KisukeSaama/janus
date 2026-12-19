@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Application, Credential, Grant, Provider } from '../../api';
 import { leaveFor } from '../../app/routes';
 import { ADMIN, USER, answer, at, renderWithProviders } from '../../test/render';
-import { access, page, provider, secret, service } from '../access/fixtures';
+import { access, page, provider, secret, service } from '../../test/fixtures';
 import { SetupPage } from './SetupPage';
 
 /**
@@ -76,9 +76,9 @@ describe('SetupPage, as an administrator on a new instance', () => {
     const { container } = renderWithProviders(<SetupPage identity={ADMIN} />);
 
     await user.type(await screen.findByLabelText('Name'), 'Payments');
-    expect(screen.getByText('Its address will be /gateway/payments.')).toBeInTheDocument();
+    expect(screen.getByText('Services call it at /gateway/payments')).toBeInTheDocument();
     await user.type(screen.getByLabelText('Base URL'), 'https://api.example.com');
-    await user.type(screen.getByLabelText('Secret'), SENTINEL);
+    await user.type(screen.getByLabelText('Token'), SENTINEL);
     expect(container.innerHTML).not.toContain(SENTINEL);
     await next(user);
 
@@ -130,14 +130,14 @@ describe('SetupPage, as an administrator on a new instance', () => {
 
     await user.type(await screen.findByLabelText('Name'), 'Payments');
     await user.type(screen.getByLabelText('Base URL'), 'https://api.example.com');
-    await user.type(screen.getByLabelText('Secret'), SENTINEL);
+    await user.type(screen.getByLabelText('Token'), SENTINEL);
     await next(user);
     await user.type(screen.getByLabelText('Name'), 'orders-api');
     await user.click(screen.getByRole('button', { name: 'Back' }));
 
     expect(screen.getByLabelText('Name')).toHaveValue('Payments');
     expect(screen.getByLabelText('Base URL')).toHaveValue('https://api.example.com');
-    expect((screen.getByLabelText('Secret') as HTMLInputElement).value).toBe(SENTINEL);
+    expect((screen.getByLabelText('Token') as HTMLInputElement).value).toBe(SENTINEL);
     expect(container.innerHTML).not.toContain(SENTINEL);
 
     await next(user);
@@ -160,7 +160,7 @@ describe('SetupPage, as an administrator on a new instance', () => {
 
     await user.type(screen.getByLabelText('Name'), 'Payments');
     await user.type(screen.getByLabelText('Base URL'), 'https://api.example.com');
-    await user.type(screen.getByLabelText('Secret'), 'x');
+    await user.type(screen.getByLabelText('Token'), 'x');
     await next(user);
     await connect(user);
     expect(screen.getByText('Name the service.')).toBeInTheDocument();
@@ -171,7 +171,7 @@ describe('SetupPage, as an administrator on a new instance', () => {
     serve({ local: true });
     const user = userEvent.setup();
     renderWithProviders(<SetupPage identity={ADMIN} />);
-    const type = await screen.findByLabelText('How it identifies callers');
+    const type = await screen.findByLabelText('Authentication');
     expect(screen.queryByLabelText('Header name')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Token URL')).not.toBeInTheDocument();
 
@@ -180,14 +180,14 @@ describe('SetupPage, as an administrator on a new instance', () => {
 
     await user.selectOptions(type, 'OAuth client');
     expect(screen.getByLabelText('Token URL')).toBeInTheDocument();
-    expect(screen.getByLabelText('Client ID and secret')).toHaveAttribute('placeholder', 'client_id:client_secret');
+    expect(screen.getByLabelText('Client ID and client secret')).toHaveAttribute('placeholder', 'client_id:client_secret');
 
     await user.selectOptions(type, 'Key in a header');
     expect(screen.getByLabelText('Header name')).toHaveValue('X-Api-Key');
     await user.type(screen.getByLabelText('Name'), 'Intranet wiki');
     await user.type(screen.getByLabelText('Base URL'), 'http://wiki.lan:8080');
-    await user.click(screen.getByRole('checkbox', { name: 'On the local network' }));
-    await user.type(screen.getByLabelText('Secret'), 'k');
+    await user.click(screen.getByRole('checkbox', { name: 'The destination is on the private network' }));
+    await user.type(screen.getByLabelText('API key'), 'k');
     await next(user);
     await user.type(screen.getByLabelText('Name'), 'docs-sync');
     await connect(user);
@@ -201,7 +201,7 @@ describe('SetupPage, as an administrator on a new instance', () => {
     renderWithProviders(<SetupPage identity={ADMIN} />);
     await user.type(await screen.findByLabelText('Name'), 'Payments');
     await user.type(screen.getByLabelText('Base URL'), 'https://api.example.com');
-    await user.type(screen.getByLabelText('Secret'), SENTINEL);
+    await user.type(screen.getByLabelText('Token'), SENTINEL);
     await next(user);
     await user.type(screen.getByLabelText('Name'), 'orders-api');
     await connect(user);
@@ -219,7 +219,7 @@ describe('SetupPage, as an administrator on a new instance', () => {
     expect(screen.getByLabelText('Name')).toHaveValue('orders-api');
     expect(screen.queryByText('jns_key_shown_once')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Back' }));
-    expect((screen.getByLabelText('Secret') as HTMLInputElement).value).toBe(SENTINEL);
+    expect((screen.getByLabelText('Token') as HTMLInputElement).value).toBe(SENTINEL);
   });
 });
 
@@ -274,7 +274,7 @@ describe('SetupPage, from the catalogue', () => {
     await user.click(await screen.findByRole('radio', { name: /GitHub/ }));
     await next(user);
     expect(screen.getByText('Enter the secret.')).toBeInTheDocument();
-    await user.type(screen.getByLabelText('Secret'), SENTINEL);
+    await user.type(screen.getByLabelText('Token'), SENTINEL);
     expect(container.innerHTML).not.toContain(SENTINEL);
     await next(user);
     await user.type(screen.getByLabelText('Name'), 'orders-api');
@@ -300,9 +300,9 @@ describe('SetupPage, from the catalogue', () => {
     const user = userEvent.setup();
     renderWithProviders(<SetupPage identity={ADMIN} />);
     await user.click(await screen.findByRole('radio', { name: /GitHub/ }));
-    await user.type(screen.getByLabelText('Secret'), SENTINEL);
+    await user.type(screen.getByLabelText('Token'), SENTINEL);
     await user.click(screen.getByRole('radio', { name: /Linear/ }));
-    expect((screen.getByLabelText('Secret') as HTMLInputElement).value).toBe('');
+    expect((screen.getByLabelText('Token') as HTMLInputElement).value).toBe('');
   });
 
   it('creates the record an open API needs without asking anything', async () => {
@@ -326,7 +326,7 @@ describe('SetupPage, from the catalogue', () => {
     const user = userEvent.setup();
     renderWithProviders(<SetupPage identity={USER} />);
     await user.click(await screen.findByRole('radio', { name: /Stripe.*Secret requested/ }));
-    await user.type(screen.getByLabelText('Secret'), SENTINEL);
+    await user.type(screen.getByLabelText('Token'), SENTINEL);
     await next(user);
     await user.selectOptions(screen.getByRole('combobox', { name: 'Service' }), 'orders-api');
     await connect(user);
@@ -368,7 +368,7 @@ describe('SetupPage, from the catalogue', () => {
     renderWithProviders(<SetupPage identity={USER} />);
     await user.click(await screen.findByRole('radio', { name: /Stripe.*Waiting for sign-in/ }));
     expect(screen.getByText('Stripe is waiting for you to sign in.')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Sign in at accounts.stripe.example' }));
+    await user.click(screen.getByRole('button', { name: 'Sign in at Stripe' }));
     await waitFor(() => expect(leaveFor).toHaveBeenCalledWith('https://accounts.stripe.example/authorize?state=1'));
   });
 
@@ -392,7 +392,7 @@ describe('SetupPage, the test call and the states', () => {
     renderWithProviders(<SetupPage identity={ADMIN} />);
     await user.type(await screen.findByLabelText('Name'), 'Payments');
     await user.type(screen.getByLabelText('Base URL'), 'https://api.example.com');
-    await user.type(screen.getByLabelText('Secret'), 'x');
+    await user.type(screen.getByLabelText('Token'), 'x');
     await next(user);
     await user.type(screen.getByLabelText('Name'), 'orders-api');
     await connect(user);

@@ -7,9 +7,7 @@ import { useI18n } from '../../i18n';
 import { credentialInputFor, type Api } from '../../lib/domain';
 import { useErrorMessage } from '../../lib/errors';
 import { NOTICE_DAYS, fromDateInput, toDateInput } from '../../lib/expiry';
-
-import { signInNeedsClient } from './apiDraft';
-import { holdsSecret, secretLabel, secretPlaceholder } from './secretWords';
+import { holdsSecret, secretLabel, secretPlaceholder, signInNeedsClient } from '../../lib/secret';
 
 /**
  * The one place a secret is typed for an API that exists: adding the first one from the list or the
@@ -30,7 +28,7 @@ function Mounted({ api, onClose }: { api: Api; onClose: () => void }) {
   const secret = useSecretInput();
   const signInClient = useSecretInput();
   const { provider, credential } = api;
-  const replacing = holdsSecret(api);
+  const replacing = holdsSecret(credential);
   const [expiresAt, setExpiresAt] = useState(() => toDateInput(credential?.expiresAt));
   const [error, setError] = useState('');
   const pending = create.isPending || update.isPending;
@@ -39,7 +37,7 @@ function Mounted({ api, onClose }: { api: Api; onClose: () => void }) {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!replacing && !secret.filled) {
-      setError(t('apis.secret.required'));
+      setError(t('common.secret.required'));
       return;
     }
     setError('');
@@ -91,7 +89,7 @@ function Mounted({ api, onClose }: { api: Api; onClose: () => void }) {
         </Field>
         {needsClient && (
           <SecretField
-            label={t('apis.secret.signInClient')}
+            label={t('common.secret.signInClient')}
             optional
             help={t('apis.secret.signInClientHelp', { name: provider.name })}
             placeholder="client_id:client_secret"

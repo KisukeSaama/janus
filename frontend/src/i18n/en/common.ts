@@ -16,7 +16,6 @@ export const common = {
     home: 'Janus, back to Overview',
     openMenu: 'Open menu',
     closeMenu: 'Close menu',
-    skip: 'Skip to content',
   },
   profile: {
     menu: 'Account and preferences',
@@ -34,11 +33,9 @@ export const common = {
     USER: 'User',
   },
   action: {
-    add: 'Add',
     save: 'Save',
     cancel: 'Cancel',
     close: 'Close',
-    confirm: 'Confirm',
     delete: 'Delete',
     remove: 'Remove',
     edit: 'Edit',
@@ -46,19 +43,15 @@ export const common = {
     pause: 'Pause',
     resume: 'Resume',
     rotate: 'Rotate key',
-    replace: 'Replace',
     retry: 'Retry',
     back: 'Back',
     next: 'Continue',
     done: 'Done',
-    open: 'Open',
     copy: 'Copy',
     copied: 'Copied',
-    search: 'Search',
-    clear: 'Clear',
     more: 'More actions',
     removeFilter: 'Remove filter {name}',
-    dismiss: 'Dismiss',
+    connect: 'Connect a service',
   },
   state: {
     loading: 'Loading',
@@ -70,7 +63,6 @@ export const common = {
     never: 'Never',
     optional: 'optional',
   },
-  /** The state of an API: whether its secret is there and usable. */
   apiState: {
     ready: 'Ready',
     secretMissing: 'Secret missing',
@@ -80,7 +72,6 @@ export const common = {
     requested: 'Secret requested',
     paused: 'Paused',
   },
-  /** The state of a service. */
   serviceState: {
     active: 'Active',
     neverSeen: 'Never seen',
@@ -95,26 +86,22 @@ export const common = {
     OAUTH2_CLIENT_CREDENTIALS: 'OAuth client',
     HMAC_SIGNATURE: 'Signed requests',
   },
-  /** One access, said in one short phrase. */
   access: {
     noLimits: 'No limits',
-    allMethods: 'All methods',
     under: 'under {path}',
     perMinute: '{count}/min',
     serviceOnly: 'as the service only',
     graphql: 'GraphQL: {operations}',
     'fields#one': '{count} field',
     'fields#other': '{count} fields',
-    paused: 'Paused',
   },
-  /** The "To do" list: what, and the verb that leads to the exact place. */
   todo: {
     secretMissing: 'Secret missing',
     secretRequested: 'An assistant asked for this secret',
     waitingSignIn: 'Waiting for you to sign in',
     secretExpired: 'Secret expired',
     secretExpiresSoon: 'Secret expires {when}',
-    keyWaiting: 'Waiting to collect its key',
+    keyWaiting: 'Key waiting for approval',
     neverSeen: 'Never made a call',
     keyOld: 'Key issued {when}',
     verb: {
@@ -130,8 +117,6 @@ export const common = {
     today: 'today',
     'inDays#one': 'in {count} day',
     'inDays#other': 'in {count} days',
-    'daysAgo#one': '{count} day ago',
-    'daysAgo#other': '{count} days ago',
   },
   pagination: {
     label: 'Pages',
@@ -141,17 +126,26 @@ export const common = {
     'rows#one': '{count} row',
     'rows#other': '{count} rows',
   },
-  notifications: {
-    label: 'Notifications',
-  },
   error: {
     unreachable: 'Janus is not answering. Check that it is running, then retry.',
     throttled: 'Too many attempts. Wait a moment before trying again.',
     generic: 'Something went wrong. Retry in a moment.',
     notFound: 'This no longer exists.',
     notFoundBack: 'Back to the list',
+    required: 'Required.',
   },
   secret: {
     hidden: 'Never shown again once saved.',
+    token: 'Token',
+    key: 'API key',
+    basic: 'Username and password',
+    client: 'Client ID and client secret',
+    signing: 'Key and signing secret',
+    signInClient: 'OAuth client for sign-in',
+    required: 'Enter the secret.',
+  },
+  signIn: {
+    at: 'Sign in at {name}',
+    waiting: '{name} is waiting for you to sign in.',
   },
 } as const;

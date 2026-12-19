@@ -101,7 +101,7 @@ describe('ProvidePage', () => {
     serve({});
     renderPage();
 
-    const field = await screen.findByLabelText(/secret itself|secret lui-même/i);
+    const field = await screen.findByLabelText(/^token$|^jeton$/i);
     expect(field).toHaveAttribute('type', 'password');
     expect(field).toHaveAttribute('autocomplete', 'off');
     expect(field).toHaveAttribute('spellcheck', 'false');
@@ -113,15 +113,15 @@ describe('ProvidePage', () => {
     const user = userEvent.setup();
     renderPage();
 
-    await user.type(await screen.findByLabelText(/secret itself|secret lui-même/i), SENTINEL);
-    await user.click(screen.getByRole('button', { name: /store in openbao|enregistrer dans openbao/i }));
+    await user.type(await screen.findByLabelText(/^token$|^jeton$/i), SENTINEL);
+    await user.click(screen.getByRole('button', { name: /save secret|enregistrer le secret/i }));
 
     expect(await screen.findByRole('heading', { name: /has its secret|a son secret/i })).toBeInTheDocument();
     expect(writes().map(([path, init]) => [String(path), init.method, JSON.parse(String(init.body))])).toEqual([
       ['/api/admin/credentials/c1/secret', 'POST', { secret: SENTINEL }],
     ]);
     // Gone from the page: no field still holding it, and no line that quotes it.
-    expect(screen.queryByLabelText(/secret itself|secret lui-même/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/^token$|^jeton$/i)).not.toBeInTheDocument();
     expect(document.body.innerHTML).not.toContain(SENTINEL);
     expect(document.body.textContent).not.toContain(SENTINEL);
   });
@@ -131,12 +131,12 @@ describe('ProvidePage', () => {
     const user = userEvent.setup();
     renderPage();
 
-    await user.type(await screen.findByLabelText(/secret itself|secret lui-même/i), SENTINEL);
-    await user.click(screen.getByRole('button', { name: /store in openbao|enregistrer dans openbao/i }));
+    await user.type(await screen.findByLabelText(/^token$|^jeton$/i), SENTINEL);
+    await user.click(screen.getByRole('button', { name: /save secret|enregistrer le secret/i }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('The value is not in the expected format');
     // Kept in the field to be corrected — as the field's own state, not as markup.
-    expect(screen.getByLabelText(/secret itself|secret lui-même/i)).toHaveValue(SENTINEL);
+    expect(screen.getByLabelText(/^token$|^jeton$/i)).toHaveValue(SENTINEL);
     expect(document.body.innerHTML).not.toContain(SENTINEL);
   });
 
@@ -156,7 +156,7 @@ describe('ProvidePage', () => {
     renderPage();
 
     expect(screen.queryByLabelText(/secret/i)).not.toBeInTheDocument();
-    await user.click(await screen.findByRole('button', { name: /connect at stripe|se connecter chez stripe/i }));
+    await user.click(await screen.findByRole('button', { name: /sign in at stripe|s’identifier chez stripe/i }));
 
     await waitFor(() => expect(leaveFor).toHaveBeenCalledWith('https://connect.stripe.example/authorize?state=s'));
     expect(writes().map(([path]) => String(path))).toEqual(['/api/admin/credentials/c1/authorization']);
@@ -167,17 +167,17 @@ describe('ProvidePage', () => {
     const user = userEvent.setup();
     const { container } = renderPage();
 
-    const connection = await screen.findByLabelText(/connection’s client id|identifiants oauth de la connexion/i);
+    const connection = await screen.findByLabelText(/oauth client for sign-in|client oauth pour l’identification/i);
     // The same rules as the key itself: never shown, never autofilled, never in the markup.
     expect(connection).toHaveAttribute('type', 'password');
     expect(connection).toHaveAttribute('autocomplete', 'off');
     expect(connection).toHaveAttribute('data-1p-ignore');
     expect(connection).not.toBeRequired();
 
-    await user.type(screen.getByLabelText(/secret itself|secret lui-même/i), SENTINEL);
+    await user.type(screen.getByLabelText(/^token$|^jeton$/i), SENTINEL);
     await user.type(connection, `client:${SENTINEL}-connection`);
     expect(container.innerHTML).not.toContain(SENTINEL);
-    await user.click(screen.getByRole('button', { name: /store in openbao|enregistrer dans openbao/i }));
+    await user.click(screen.getByRole('button', { name: /save secret|enregistrer le secret/i }));
 
     expect(await screen.findByRole('heading', { name: /has its secret|a son secret/i })).toBeInTheDocument();
     expect(JSON.parse(String(writes()[0][1].body))).toEqual({
@@ -192,16 +192,16 @@ describe('ProvidePage', () => {
     const user = userEvent.setup();
     const { unmount } = renderPage();
 
-    await user.type(await screen.findByLabelText(/secret itself|secret lui-même/i), SENTINEL);
-    await user.click(screen.getByRole('button', { name: /store in openbao|enregistrer dans openbao/i }));
+    await user.type(await screen.findByLabelText(/^token$|^jeton$/i), SENTINEL);
+    await user.click(screen.getByRole('button', { name: /save secret|enregistrer le secret/i }));
     await screen.findByRole('heading', { name: /has its secret|a son secret/i });
     expect(JSON.parse(String(writes()[0][1].body))).toEqual({ secret: SENTINEL });
     unmount();
 
     serve({ connectionAwaitingSecret: false });
     renderPage();
-    await screen.findByLabelText(/secret itself|secret lui-même/i);
-    expect(screen.queryByLabelText(/connection’s client id|identifiants oauth de la connexion/i)).not.toBeInTheDocument();
+    await screen.findByLabelText(/^token$|^jeton$/i);
+    expect(screen.queryByLabelText(/oauth client for sign-in|client oauth pour l’identification/i)).not.toBeInTheDocument();
   });
 
   it('redraws as what the credential now is when it was answered meanwhile', async () => {
@@ -218,8 +218,8 @@ describe('ProvidePage', () => {
     const user = userEvent.setup();
     renderPage();
 
-    await user.type(await screen.findByLabelText(/secret itself|secret lui-même/i), SENTINEL);
-    await user.click(screen.getByRole('button', { name: /store in openbao|enregistrer dans openbao/i }));
+    await user.type(await screen.findByLabelText(/^token$|^jeton$/i), SENTINEL);
+    await user.click(screen.getByRole('button', { name: /save secret|enregistrer le secret/i }));
 
     expect(await screen.findByRole('heading', { name: /already has its secret|a déjà son secret/i })).toBeInTheDocument();
     expect(document.querySelector('input')).toBeNull();
@@ -236,7 +236,7 @@ describe('ProvidePage', () => {
     });
     renderPage();
 
-    expect(await screen.findByRole('button', { name: /connect at stripe|se connecter chez stripe/i })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /sign in at stripe|s’identifier chez stripe/i })).toBeInTheDocument();
     expect(screen.queryByText(/requested by|demandé par/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/request expires|la demande expire/i)).not.toBeInTheDocument();
   });
@@ -269,7 +269,7 @@ describe('ProvidePage', () => {
     serve(404);
     renderPage();
 
-    expect(await screen.findByRole('heading', { name: /nothing to provide|rien à fournir/i })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /nothing to add here|rien à ajouter ici/i })).toBeInTheDocument();
     expect(screen.getByText(/another account|un autre compte/i)).toBeInTheDocument();
   });
 
@@ -280,7 +280,7 @@ describe('ProvidePage', () => {
 
     expect(await screen.findByRole('alert')).toBeInTheDocument();
     serve({});
-    await user.click(screen.getByRole('button', { name: /try again|réessayer/i }));
-    expect(await screen.findByLabelText(/secret itself|secret lui-même/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /retry|réessayer/i }));
+    expect(await screen.findByLabelText(/^token$|^jeton$/i)).toBeInTheDocument();
   });
 });

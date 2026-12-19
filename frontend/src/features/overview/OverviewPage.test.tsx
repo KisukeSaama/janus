@@ -2,9 +2,9 @@ import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { Application, Audit, Credential, Grant, Provider } from '../../api';
+import type { Application, Credential, Grant, PendingEnrollment, Provider } from '../../api';
 import { ADMIN, answer, at, renderWithProviders } from '../../test/render';
-import { access, page, provider, secret, service } from '../access/fixtures';
+import { access, page, provider, secret, service } from '../../test/fixtures';
 import { OverviewPage } from './OverviewPage';
 
 /**
@@ -14,27 +14,18 @@ import { OverviewPage } from './OverviewPage';
 
 const fetchMock = vi.fn();
 
-const event = (over: Partial<Audit> = {}): Audit => ({
-  id: Math.random().toString(36).slice(2),
-  occurredAt: new Date().toISOString(),
-  actorType: 'APPLICATION',
-  action: 'GATEWAY_REQUEST',
-  outcome: 'SUCCESS',
-  correlationId: 'x',
-  ...over,
-});
-
 type World = {
   services?: Application[];
   providers?: Provider[];
   secrets?: Credential[];
   accesses?: Grant[];
-  /** What the journal answers, by the query it was asked. */
-  journal?: (query: URLSearchParams) => unknown;
+  enrollments?: PendingEnrollment[];
+  /** What the journal counts over the window it was asked for. */
+  summary?: (query: URLSearchParams) => { calls: number; failed: number };
   rotation?: number;
 };
 
-function serve({ services = [], providers = [], secrets = [], accesses = [], journal = () => page([]), rotation = 0 }: World) {
+function serve({ services = [], providers = [], secrets = [], accesses = [], enrollments = [], summary = () => ({ calls: 0, failed: 0 }), rotation = 0 }: World) {
   fetchMock.mockImplementation((path: string) => {
     const url = String(path);
     if (url.includes('/applications')) return Promise.resolve(answer(200, services));
@@ -42,7 +33,8 @@ function serve({ services = [], providers = [], secrets = [], accesses = [], jou
     if (url.includes('/credentials')) return Promise.resolve(answer(200, secrets));
     if (url.includes('/grants')) return Promise.resolve(answer(200, accesses));
     if (url.includes('/settings')) return Promise.resolve(answer(200, { keyRotationDays: rotation, updatedAt: '2026-01-01T00:00:00Z' }));
-    if (url.includes('/audit-events')) return Promise.resolve(answer(200, journal(new URL(url, 'http://x').searchParams)));
+    if (url.includes('/enrollments')) return Promise.resolve(answer(200, enrollments));
+    if (url.includes('/audit-events/summary')) return Promise.resolve(answer(200, summary(new URL(url, 'http://x').searchParams)));
     return Promise.resolve(answer(200, []));
   });
 }
@@ -73,36 +65,18 @@ describe('OverviewPage', () => {
       providers: [provider()],
       secrets: [secret()],
       accesses: [access()],
-      journal: (query) => {
+      summary: (query) => {
         expect(Date.now() - new Date(query.get('from')!).getTime()).toBeGreaterThanOrEqual(86_400_000);
-        return page([event(), event(), event({ outcome: 'DENIED' }), event({ action: 'APPLICATION_UPDATED', actorType: 'USER' })]);
+        return { calls: 12_345, failed: 345 };
       },
     });
     renderWithProviders(<OverviewPage identity={ADMIN} />);
     await screen.findByText('Nothing to do.');
     expect(within(kpi('Services')).getByText('2')).toBeInTheDocument();
     expect(within(kpi('APIs')).getByText('1')).toBeInTheDocument();
-    expect(await within(kpi('Calls, 24 h')).findByText('3')).toBeInTheDocument();
-    expect(within(kpi('Failed, 24 h')).getByText('1')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Connect a service' })).toHaveAttribute('href', '/setup');
-  });
-
-  it('on a busy day, reads the totals the journal gives', async () => {
-    serve({
-      services: [service()],
-      providers: [provider()],
-      secrets: [secret()],
-      journal: (query) => ({
-        content: [event()],
-        page: 0,
-        size: 1,
-        totalPages: 99,
-        totalElements: query.get('outcome') === 'SUCCESS' ? 12_000 : 12_345,
-      }),
-    });
-    renderWithProviders(<OverviewPage identity={ADMIN} />);
     expect(await within(kpi('Calls, 24 h')).findByText('12,345')).toBeInTheDocument();
     expect(within(kpi('Failed, 24 h')).getByText('345')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Connect a service' })).toHaveAttribute('href', '/setup');
   });
 
   it('lists what needs a person, most urgent first, each row with its verb and its place', async () => {
@@ -111,10 +85,12 @@ describe('OverviewPage', () => {
       services: [
         service({ apiKeyRotatedAt: new Date(Date.now() - 200 * 86_400_000).toISOString() }),
         service({ id: 's2', name: 'report-bot', createdVia: 'mcp', enrolledAt: null }),
+        service({ id: 's3', name: 'idle-job', lastCallAt: null }),
       ],
+      enrollments: [{ applicationId: 's2', applicationName: 'report-bot', status: 'pending', requestedAt: new Date().toISOString(), expiresAt: soon, requesterAddress: null }],
       providers: [provider(), provider({ id: 'p2', name: 'GitHub', slug: 'github' }), provider({ id: 'p3', name: 'Unused', slug: 'unused' })],
       secrets: [secret({ expiresAt: soon })],
-      accesses: [access(), access({ id: 'g2', providerId: 'p2', providerName: 'GitHub' })],
+      accesses: [access(), access({ id: 'g2', providerId: 'p2', providerName: 'GitHub' }), access({ id: 'g3', applicationId: 's3', applicationName: 'idle-job' })],
       rotation: 90,
     });
     renderWithProviders(<OverviewPage identity={ADMIN} />);
@@ -124,16 +100,18 @@ describe('OverviewPage', () => {
     const rows = within(table).getAllByRole('row').slice(1);
     expect(rows.map((row) => row.textContent)).toEqual([
       expect.stringMatching(/^Secret missing.*GitHub.*API.*Add secret$/),
-      expect.stringMatching(/^Waiting to collect its key.*report-bot.*Service.*Approve key$/),
+      expect.stringMatching(/^Key waiting for approval.*report-bot.*Service.*Approve key$/),
       expect.stringMatching(/^Secret expires in 3 days.*Stripe.*API.*Replace secret$/),
       expect.stringMatching(/^Key issued 6 months ago.*orders-api.*Service.*Rotate key$/),
+      expect.stringMatching(/^Never made a call.*idle-job.*Service.*Open service$/),
     ]);
+    expect(within(rows[4]).getByRole('link', { name: 'Open service: idle-job' })).toHaveAttribute('href', '/services/s3');
     expect(within(rows[0]).getByRole('link', { name: 'Add secret: GitHub' })).toHaveAttribute('href', '/apis/p2');
     expect(within(rows[1]).getByRole('link', { name: 'Approve key: report-bot' })).toHaveAttribute('href', '/enroll');
     expect(within(rows[3]).getByRole('link', { name: 'Rotate key: orders-api' })).toHaveAttribute('href', '/services/s1');
 
-    await userEvent.setup().click(within(rows[2]).getByText('Stripe'));
-    expect(window.location.pathname).toBe('/apis/p1');
+    // The object a row names is a link to it.
+    expect(within(rows[2]).getByRole('link', { name: 'Stripe' })).toHaveAttribute('href', '/apis/p1');
   });
 
   it('says one quiet line when nothing is waiting', async () => {
@@ -160,7 +138,7 @@ describe('OverviewPage', () => {
   });
 
   it('leaves the traffic figures as a dash when the journal does not answer', async () => {
-    serve({ services: [service()], providers: [provider()], secrets: [secret()], journal: () => undefined });
+    serve({ services: [service()], providers: [provider()], secrets: [secret()] });
     fetchMock.mockImplementation(
       ((inner) => (path: string) => (String(path).includes('/audit-events') ? Promise.resolve(answer(500, {})) : inner(path)))(fetchMock.getMockImplementation()!),
     );

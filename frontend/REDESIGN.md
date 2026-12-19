@@ -1,13 +1,9 @@
-# Console redesign: the foundation
+# The console: how it is built
 
-Phase 1 of the redesign from zero. Authority: `/DESIGN.md` (tokens, sizes, rules), `/PRODUCT.md`,
-and the redesign brief. This file is the contract between the foundation and the three page agents.
+Authority: `/DESIGN.md` (tokens, sizes, rules, and the console map), `/PRODUCT.md`. This file is the
+contract every screen follows: where things live and what to reuse before writing anything new.
 
-`legacy-reference/` is the previous console, moved out of `src/`. It is excluded from TypeScript,
-ESLint, Vitest, Tailwind and the build. Read it for behaviour and API usage; copy no look, layout or
-copy from it. It is deleted at the end.
-
-## Rules for page agents
+## Rules
 
 - Import components from `src/components` only (the index), never from a file inside it.
 - No colour, size, radius or spacing outside the tokens. Layout uses Tailwind utilities, whose theme
@@ -15,31 +11,25 @@ copy from it. It is deleted at the end.
   `r-sm` / `r-md` / `r-lg`, breakpoints `md:` = 900px and `lg:` = 1280px). Type uses the classes
   `t-page`, `t-section`, `t-body`, `t-strong`, `t-label`, `t-kpi`, `t-meta`, `t-muted`, `t-code`;
   there are no `text-sm`-style size utilities on purpose.
-- Need a class the kit lacks? Add a CSS file inside your own feature folder and import it from your
-  page. Do not edit `src/styles/*`, `src/components/*`, `src/app/*`, `src/lib/*`, `common.ts`:
-  ask for the change instead, so three agents never touch one file.
+- Need a class the kit lacks? If a second screen could use it, it belongs in the kit
+  (`src/components` + `src/styles/kit.css`, shown on `/kit`). If it is truly one screen's, add a CSS
+  file in that feature folder and import it from the page. A feature stylesheet must not open with
+  `@layer`: a layer first named there is declared after `utilities` and silently wins over every
+  utility class. Write plain rules; they sit above the layers, like the kit's.
 - Every screen: `<Page>` + `<PageHeader>`, then the four states (skeleton, `EmptyState`,
   `ErrorState` with retry, success through `useToast().success`).
 - One primary button per screen. Accent only on it, the active item and one key figure.
 - Every secret or password input is `SecretField` (the guard test fails on any other
   `type="password"`). Tests render with `renderWithProviders` from `src/test/render.tsx`.
 - Words shown to the reader: API, Service, Access, Secret, Key. Never activation, connection,
-  grant, credential, provider, registry (a test enforces it outside `standalone`).
+  grant, credential, provider, registry, in English or in French, standalone pages included
+  (`i18n.test.ts` enforces it on every namespace). Signing in to the console is "sign in"; signing
+  in at an API with one's own account is "sign in at {name}" (`common.signIn`).
+- The same job uses the same thing: a secret's label comes from `lib/secret.ts`, a state badge from
+  `lib/domain.ts`, the verb of an action from `common.todo.verb` / `common.action`, the calls of an
+  object from `features/activity/RecentCalls`, a read-only value under a label from `Field readOnly`.
+- A cell that names an object links to it. A state that asks for an action carries the action.
 - `/kit` (dev server only) shows every component in both themes.
-
-## Ownership
-
-| Agent | Owns (and only these) |
-|---|---|
-| **A** | `src/features/overview/`, `src/features/setup/`, `src/features/access/` (`AccessPanel.tsx`); `src/i18n/{en,fr}/overview.ts`, `setup.ts`, `access.ts` |
-| **B** | `src/features/services/` (list + detail), `src/features/apis/` (list + detail); `src/i18n/{en,fr}/services.ts`, `apis.ts` |
-| **C** | `src/features/activity/`, `src/features/settings/`, `src/features/docs/`, `src/features/notifications/` (`NotificationsMenu.tsx`); `src/i18n/{en,fr}/activity.ts`, `settings.ts`, `docs.ts` |
-| Foundation (frozen) | `src/styles/`, `src/components/`, `src/app/`, `src/lib/`, `src/hooks/`, `src/api/` (extend, never break), `src/i18n/index.tsx`, `src/i18n/{en,fr}/common.ts`, `standalone.ts`, `src/features/standalone/`, `src/features/kit/`, `src/test/` |
-
-B imports `AccessPanel` from A; its props (`open`, `onClose`, `serviceId?`, `apiId?`, `accessId?`)
-are fixed in the stub and must not change. Each page keeps its exported name and props
-(`PageProps = { identity }`, plus `id` on detail pages and `tab` on Settings): `src/app/Console.tsx`
-mounts them and is not edited.
 
 ## Routes (`src/app/routes.ts`)
 
@@ -49,14 +39,14 @@ Build addresses with `paths`, move with `navigate(path, { replace? })` or `<Link
 | Address | Page | `paths` |
 |---|---|---|
 | `/overview` | Overview | `paths.overview` |
-| `/setup` | Setup flow | `paths.setup` |
+| `/setup[?api=&service=]` | Connect a service to an API, in three steps | `paths.setup` |
 | `/services`, `/services/:id` | Services list, detail | `paths.services`, `paths.service(id)` |
 | `/apis`, `/apis/:id` | APIs list, detail (`:id` = provider id) | `paths.apis`, `paths.api(id)` |
-| `/activity[?service=&api=…]` | Activity | `paths.activity(filter?)` |
+| `/activity[?tab=&service=&api=&outcome=&period=&q=&page=&entry=]` | Activity: calls, journal | `paths.activity(filter?)` |
 | `/settings/:tab` | Settings: `accounts`, `assistants`, `deployment` | `paths.settings(tab)` |
 | `/docs`, `/docs/ai` | Documentation, AI coding | `paths.docs`, `paths.docsAi` |
 | `/kit` | Component kit, dev only | `paths.kit` |
-| `/mcp/authorize`, `/enroll[?code=]`, `/credentials/:id/provide` | Standalone, unchanged | `paths.consent`, `paths.enroll`, `paths.provide(id)` |
+| `/mcp/authorize`, `/enroll[?code=]`, `/credentials/:id/provide` | Standalone: an assistant asks to act, a service asks for its key, an assistant asks for a secret | `paths.consent`, `paths.enroll`, `paths.provide(id)` |
 
 Redirects (replace, never a blank page): `/` and `/dashboard` → `/overview`; `/connections` →
 `/services`; `/connections/:id` → the service of that access (else `/services`);
@@ -69,7 +59,7 @@ Redirects (replace, never a blank page): `/` and `/dashboard` → `/overview`; `
 ## i18n (`src/i18n`)
 
 - One file per namespace per language: `en/<ns>.ts` and `fr/<ns>.ts`, for `common`, `overview`,
-  `setup`, `services`, `apis`, `access`, `activity`, `settings`, `docs`, `standalone`. A key starts
+  `setup`, `services`, `apis`, `access`, `activity`, `notifications`, `settings`, `docs`, `standalone`. A key starts
   with its file's name: `services.list.empty` lives in `services.ts`.
 - English is the source (`as const`); French is typed `Messages<typeof en>`, so a missing key does
   not compile, and `i18n.test.ts` fails on any key present in one language only, on an empty
@@ -79,7 +69,8 @@ Redirects (replace, never a blank page): `/` and `/dashboard` → `/overview`; `
   `tEnum('common.authType', api.provider.authType)`), and the formatters `formatDate`,
   `formatDateTime`, `formatTime`, `formatRelative`, `formatNumber`, `formatDuration`.
 - `common` already holds: `nav`, `profile`, `role`, `action` (verbs), `state`, `apiState`,
-  `serviceState`, `authType`, `access`, `todo`, `time`, `pagination`, `error`. Reuse before adding.
+  `serviceState`, `authType`, `access`, `todo` (rows and their verbs), `secret` (what each kind of
+  secret is called), `signIn`, `time`, `pagination`, `error`. Reuse before adding.
 - Outside React (tests, pure helpers): `createTranslator('en')`.
 
 ## Components (`src/components`)
@@ -89,19 +80,20 @@ Redirects (replace, never a blank page): `/` and `/dashboard` → `/overview`; `
 | `Button` | `variant?: 'primary' \| 'secondary' \| 'ghost' \| 'destructive' \| 'danger'`, `icon?`, `loading?`, `block?`, button props | 36px. Default `secondary`, `type="button"`. `loading` disables and shows a spinner, label unchanged. `danger` (solid) only in a confirm modal. |
 | `IconButton` | `icon`, `label`, `variant?: 'ghost' \| 'secondary' \| 'destructive'`, `loading?` | `label` is its name and tooltip. |
 | `Link`, `LinkButton` | `to`, `replace?`; LinkButton also `variant?`, `icon?`, `block?` | Client-side navigation. `className="link"` for a text link. |
-| `Field` | `label`, `help?`, `error?`, `optional?`, `children` | 12px label above one control; wires id, description and `aria-invalid`. |
+| `Field` | `label`, `help?`, `error?`, `optional?`, `readOnly?`, `children` | 12px label above one control; wires id, description and `aria-invalid`. `readOnly` labels a value that is shown, not typed (a `CopyField`, a code): a named group, no `<label>`. |
 | `Input` | input props, `code?` | Inside a `Field`, or with its own `aria-label`. |
 | `Select` | `options: {value,label,disabled?}[]`, `placeholder?`, `quiet?`, select props | `quiet` = a filter (label + chevron). |
 | `Textarea` | textarea props, `code?` | |
 | `Checkbox` | `label`, `help?`, input props | |
 | `SecretField` | `label`, `help?`, `error?`, `optional?`, `kind?: 'upstream' \| 'password'`, input props without `value` | Uncontrolled. Pair with `useSecretInput()`; `clear()` on success. |
-| `SearchInput` | `value`, `onChange(value)`, `label`, `placeholder` | Leading icon; a specific placeholder. |
+| `SearchInput` | `value`, `onChange(value)`, `label`, `placeholder`, `block?` | Leading icon; a specific placeholder. `block` fills the width, outside a toolbar. |
+| `RadioList` | `label`, `name`, `options: {value,title,meta?,badge?}[]`, `value`, `onChange` | Pick one object from a short list: a row per option, its state as a badge. |
 | `SegmentedControl` | `label`, `options: {value,label,disabled?}[]`, `value`, `onChange` | Periods, outcomes. Radio group, arrow keys. |
 | `FilterTag` | `label`, `onRemove` | An active filter. |
 | `Badge` | `tone?: 'neutral' \| 'success' \| 'warning' \| 'danger'` | 20px. Status is always a badge with words. |
 | `KpiCard`, `KpiGrid` | `label`, `value`, `delta?`, `accent?`, `loading?` | Max 4 per screen; `accent` on one at most. |
 | `Card` | `title?`, `count?`, `actions?`, `flush?`, `footer?` | `flush` for a table. Never a card in a card. |
-| `Table` | `label`, `columns: Column<Row>[]`, `rows`, `rowKey`, `onRowClick?`, `compact?`, `loading?`, `skeletonRows?`, `empty?` | `Column`: `key`, `header`, `cell(row)`, `numeric?`, `actions?`, `label?`. Empty cell = muted dash. Scrolls sideways. |
+| `Table` | `label`, `columns: Column<Row>[]`, `rows`, `rowKey`, `onRowClick?`, `compact?`, `loading?`, `skeletonRows?`, `empty?` | `Column`: `key`, `header`, `cell(row)`, `numeric?`, `actions?`, `label?`. Empty cell = muted dash (the cell itself must return null/false: a component that renders nothing is not empty); an empty `actions` cell draws nothing. Scrolls sideways. |
 | `Skeleton`, `SkeletonLines` | `className?`; `lines?`, `label?` | Size a `Skeleton` with utilities (`h-5 w-40`). |
 | `EmptyState` | `children` (one sentence), `action?` | |
 | `ErrorState` | `message?`, `onRetry?`, `retrying?` | `message` from `useErrorMessage()`. |
@@ -133,13 +125,16 @@ Layouts in `src/app`: `Shell` (sidebar, top bar under 900px), `StandaloneLayout`
 | `domain.ts` `apiState(provider, credential?, now?)` | `'ready' \| 'secretMissing' \| 'expiresSoon' \| 'expired' \| 'waitingSignIn' \| 'requested' \| 'paused'`; with `API_STATE_TONE`, `apiStateLabel(state)` |
 | `domain.ts` `buildApis(providers, credentials, grants)` | `Api[]`: `{ id, provider, credential?, state, usedBy }`, by name |
 | `domain.ts` `credentialFor(providerId, credentials)`, `needsSecret(provider)`, `credentialInputFor(provider, secret, expiresAt?)` | The account's secret record for an API; the body to save one |
-| `domain.ts` `serviceState(service, lastCallAt?)` | `'active' \| 'neverSeen' \| 'paused'`; with `SERVICE_STATE_TONE`, `serviceStateLabel` |
+| `domain.ts` `serviceState(service)` (reads `service.lastCallAt`) | `'active' \| 'neverSeen' \| 'paused'`; with `SERVICE_STATE_TONE`, `serviceStateLabel` |
 | `domain.ts` `isKeyOld(service, keyRotationDays)`, `awaitsKey(service)`, `accessesOfService`, `accessesOfApi` | |
 | `domain.ts` `accessSummary(grant, t, tc)`, `hasLimits(grant)` | Limits in one phrase: `GET, POST · under /v1/orders · 60/min` or `No limits` |
-| `todo.ts` `deriveTodo({ services, providers, credentials, grants, keyRotationDays?, lastCallByService? })`, `todoLabel(kind)` | Overview's rows: `{ id, kind, object, objectId, objectName, tone, date?, verb, to }`, most urgent first |
+| `todo.ts` `deriveTodo({ services, providers, credentials, grants, keyRotationDays?, enrollments? })`, `todoLabel(kind)` | Overview's rows: `{ id, kind, object, objectId, objectName, tone, date?, verb, to }`, most urgent first |
+| `secret.ts` `secretLabel(authType)`, `secretPlaceholder(authType)`, `holdsSecret(credential)`, `lacksSecret(provider, credential)`, `signInNeedsClient(provider)`, `AUTH_TYPES` | What a secret is called and whether the account still owes one |
+| `features/activity/RecentCalls` (`scope: {service} \| {api}`, `other`), `features/activity/parts` (`EventTime`, `LastCall`, `Outcome`, `RequestLine`) | The last calls of one object, and the cells every list of calls shares |
 | `format.ts` | `formatDate`, `formatDateTime`, `formatTime`, `formatRelative`, `formatNumber`, `formatDuration` (pure; `useI18n()` binds the locale) |
 | `expiry.ts` | `stageOf`, `daysRemaining`, `fromDateInput`, `toDateInput`, `NOTICE_DAYS`, `WARNING_DAYS` |
 | `gateway.ts` | `toSlug`, `absolutePath`, `gatewayPath`, `gatewayUrl`, `curlFor`, `probeGateway` (the real test call) |
 | `errors.ts` | `useErrorMessage()`, `isAuthError`, `isNotFound` |
 | hooks | `useSecretInput`, `useCopy`, `useDismiss`, `useFocusTrap`, `useMediaQuery` (+ `NARROW`) |
 | `src/test/render.tsx` | `renderWithProviders`, `Providers`, `answer(status, body)`, `ADMIN`, `USER`, `at(path)` |
+| `src/test/fixtures.ts` | The one set of records tests share (`ORDERS`, `BILLING`, `REPORTS`, `STRIPE`, `GITHUB`, …), builders (`service()`, `provider()`, `secret()`, `access()`, `page()`), and `backend(data?, routes?)`: a stand-in server that answers every read in the shape the real one does and records writes |

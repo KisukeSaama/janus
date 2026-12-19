@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { ADMIN, answer, at, renderWithProviders } from '../../test/render';
 
-import { BILLING, ORDERS, backend } from './fixtures';
+import { BILLING, ORDERS, backend } from '../../test/fixtures';
 import { ServicesPage } from './ServicesPage';
 
 afterEach(() => at('/'));
@@ -23,7 +23,7 @@ describe('Services list', () => {
     expect(orders.getByRole('cell', { name: '1' })).toBeInTheDocument();
     expect(orders.getByText('12 days ago')).toBeInTheDocument();
 
-    // No call in a journal read whole: the service has never been seen, and its key is past the rotation age.
+    // The server says it never called: the service has never been seen, and its key is past the rotation age.
     const billing = within(row('billing-worker'));
     expect(billing.getByText('Never seen')).toBeInTheDocument();
     expect(billing.getByText('Never')).toBeInTheDocument();
@@ -32,7 +32,7 @@ describe('Services list', () => {
     // Registered by an assistant and holding no key yet: an age would describe a key nobody has.
     const reports = within(row('reports-bot'));
     expect(reports.getByText('added by an assistant')).toBeInTheDocument();
-    expect(reports.getByText('Not fetched yet')).toBeInTheDocument();
+    expect(reports.getByText('Not collected yet')).toBeInTheDocument();
   });
 
   it('has one primary action', async () => {

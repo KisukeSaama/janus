@@ -110,7 +110,7 @@ function Request({ code, onOther }: { code: string; onOther: () => void }) {
   const withdraw = { code, onWithdrawn: () => setDecided('denied'), onStale: () => setDecided(null) };
 
   if (decided) return <Outcome status={decided} onOther={onOther} withdraw={decided === 'approved' ? withdraw : undefined} />;
-  if (enrollment.isPending) return <Loading label={t('standalone.enroll.loading')} />;
+  if (enrollment.isPending) return <Loading label={t('standalone.loading')} />;
 
   if (enrollment.isError) {
     if (enrollment.error instanceof ApiError && enrollment.error.status === 404) {
@@ -127,10 +127,10 @@ function Request({ code, onOther }: { code: string; onOther: () => void }) {
     }
     return (
       <>
-        <StandaloneTitle>{t('standalone.enroll.failedTitle')}</StandaloneTitle>
+        <StandaloneTitle>{t('standalone.failedTitle')}</StandaloneTitle>
         <Note tone="danger">{describe(enrollment.error)}</Note>
         <Button block onClick={() => void enrollment.refetch()}>
-          {t('standalone.enroll.retry')}
+          {t('common.action.retry')}
         </Button>
       </>
     );
@@ -190,7 +190,7 @@ function Decision({
       loading={answering === 'approve'}
       onClick={() => void answer(true)}
     >
-      {t('standalone.enroll.approve')}
+      {t('standalone.approve')}
     </Button>
   );
   const deny = (
@@ -202,7 +202,7 @@ function Decision({
       loading={answering === 'deny'}
       onClick={() => void answer(false)}
     >
-      {t('standalone.enroll.deny')}
+      {t('standalone.deny')}
     </Button>
   );
 
@@ -211,11 +211,9 @@ function Decision({
       <StandaloneTitle>{t('standalone.enroll.title', { app: enrollment.applicationName })}</StandaloneTitle>
 
       {/* The comparison first: it is the one check that defeats somebody else's code sent as a link. */}
-      <div className="field">
-        <span className="field-label">{t('standalone.enroll.codeLabel')}</span>
+      <Field readOnly label={t('standalone.enroll.codeLabel')} help={t('standalone.enroll.compare')}>
         <p className="code-display">{display(code)}</p>
-        <p className="field-help">{t('standalone.enroll.compare')}</p>
-      </div>
+      </Field>
 
       <DefinitionList
         items={[
@@ -300,7 +298,7 @@ function Outcome({
           {t('standalone.enroll.other')}
         </Button>
         <Button block onClick={() => navigate(paths.services, { replace: true })}>
-          {t('standalone.enroll.openApplications')}
+          {t('standalone.enroll.openServices')}
         </Button>
       </div>
     </>

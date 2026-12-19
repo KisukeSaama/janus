@@ -36,9 +36,10 @@ import {
   useToast,
 } from '../../components';
 import { useI18n } from '../../i18n';
-import { apiState, apiStateLabel, credentialFor, credentialInputFor, needsSecret } from '../../lib/domain';
+import { apiState, apiStateLabel, credentialFor, credentialInputFor } from '../../lib/domain';
 import { useErrorMessage } from '../../lib/errors';
 import { absolutePath } from '../../lib/gateway';
+import { lacksSecret } from '../../lib/secret';
 
 /**
  * Giving access is ONE panel, opened from a Service page ("Add an API": `serviceId` is fixed, the
@@ -173,7 +174,7 @@ function AccessForm({
   const api = providers.find((p) => p.id === apiId);
   const credential = api ? credentialFor(api.id, credentials) : undefined;
   // A secret is typed on the API's page and nowhere else: without one there is nothing to give.
-  const lacksSecret = Boolean(api) && !access && needsSecret(api!) && (!credential || credential.status === 'awaiting_secret' || credential.status === 'expired');
+  const noSecret = Boolean(api) && !access && lacksSecret(api!, credential);
 
   // One access per pair: what is already allowed is not offered a second time.
   const serviceOptions = useMemo(
@@ -215,7 +216,7 @@ function AccessForm({
       setMissing(true);
       return;
     }
-    if (lacksSecret) return;
+    if (noSecret) return;
     setError('');
     onPending(true);
     try {
@@ -270,11 +271,11 @@ function AccessForm({
         </Field>
       )}
 
-      {lacksSecret && api && (
+      {noSecret && api && (
         <Note tone="warning" role="status">
           {t('access.noSecret', { api: api.name })}{' '}
           <Link to={paths.api(api.id)} className="link">
-            {t('access.addSecret')}
+            {t('common.todo.verb.addSecret')}
           </Link>
         </Note>
       )}

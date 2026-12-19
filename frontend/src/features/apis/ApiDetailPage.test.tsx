@@ -6,7 +6,7 @@ import type { Identity } from '../../api';
 import { leaveFor } from '../../app/routes';
 import type { AccessPanelProps } from '../access/AccessPanel';
 import { ADMIN, USER, answer, at, renderWithProviders } from '../../test/render';
-import { GITHUB, ORDERS_STRIPE, STRIPE, STRIPE_SECRET, ago, backend } from '../services/fixtures';
+import { GITHUB, ORDERS_STRIPE, STRIPE, STRIPE_SECRET, ago, backend } from '../../test/fixtures';
 
 import { ApiDetailPage } from './ApiDetailPage';
 
@@ -51,7 +51,7 @@ describe('API page', () => {
     const secret = card('Secret');
     expect(secret.getByText('Bearer token')).toBeInTheDocument();
     expect(secret.getByText('secret/janus/c-stripe')).toBeInTheDocument();
-    expect(secret.getByRole('button', { name: 'Replace' })).toBeInTheDocument();
+    expect(secret.getByRole('button', { name: 'Replace secret' })).toBeInTheDocument();
 
     const destination = card('Destination');
     expect(destination.getByText('https://api.stripe.com')).toBeInTheDocument();
@@ -64,7 +64,8 @@ describe('API page', () => {
     expect(services.getByRole('link', { name: 'orders-api' })).toHaveAttribute('href', '/services/s-orders');
 
     const activity = card('Recent activity');
-    expect(await activity.findByText('POST /gateway/stripe/v1/charges')).toBeInTheDocument();
+    expect(await activity.findByText('/gateway/stripe/v1/charges')).toBeInTheDocument();
+    expect(activity.getByRole('link', { name: 'orders-api' })).toHaveAttribute('href', '/services/s-orders');
     expect(activity.getByRole('link', { name: 'See all activity' })).toHaveAttribute('href', `/activity?api=${STRIPE.id}`);
   });
 
@@ -98,7 +99,7 @@ describe('API page', () => {
     const server = backend();
     const { container } = show();
     await loaded();
-    await userEvent.click(screen.getByRole('button', { name: 'Replace' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Replace secret' }));
     const dialog = within(screen.getByRole('dialog', { name: 'Replace the secret for Stripe' }));
     const field = dialog.getByLabelText(/^Token/);
     expect(field).toHaveAttribute('type', 'password');
@@ -125,7 +126,7 @@ describe('API page', () => {
     const server = backend();
     show();
     await loaded();
-    await userEvent.click(screen.getByRole('button', { name: 'Replace' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Replace secret' }));
     await userEvent.type(screen.getByLabelText(/^Expires/), '2027-06-30');
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(server.sent).toHaveLength(1));
@@ -207,7 +208,7 @@ describe('API page', () => {
     show();
     await loaded();
     expect(card('Secret').getByRole('button', { name: 'Sign in at Stripe' })).toBeDisabled();
-    await userEvent.click(screen.getByRole('button', { name: 'Replace' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Replace secret' }));
     await userEvent.type(screen.getByLabelText(/^OAuth client for sign-in/), SENTINEL);
     expect(document.body.innerHTML).not.toContain(SENTINEL);
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -267,8 +268,8 @@ describe('API page', () => {
     expect(destination.getByText(/401 · 84/)).toBeInTheDocument();
 
     await userEvent.click(destination.getByText('Advanced'));
-    await userEvent.click(destination.getByRole('button', { name: 'Clear cache' }));
-    expect(await screen.findByText('3 cached responses cleared')).toBeInTheDocument();
+    await userEvent.click(destination.getByRole('button', { name: 'Clear cached answers' }));
+    expect(await screen.findByText('3 cached answers cleared')).toBeInTheDocument();
     expect(server.sent.map((request) => `${request.method} ${request.path}`)).toEqual([`POST /providers/${STRIPE.id}/ping`, `DELETE /providers/${STRIPE.id}/cache`]);
   });
 

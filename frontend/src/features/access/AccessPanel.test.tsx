@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Application, Credential, Grant, Provider } from '../../api';
 import { answer, renderWithProviders } from '../../test/render';
 import { AccessPanel } from './AccessPanel';
-import { access, page, provider, secret, service } from './fixtures';
+import { access, page, provider, secret, service } from '../../test/fixtures';
 
 /**
  * One drawer gives a service access to an API, from either side, and edits the limits of an access.
@@ -125,7 +125,7 @@ describe('AccessPanel', () => {
 
     await user.selectOptions(await screen.findByLabelText('API'), 'Stripe · Secret missing');
     expect(screen.getByText(/Stripe has no secret yet\./)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Add its secret' })).toHaveAttribute('href', '/apis/p1');
+    expect(screen.getByRole('link', { name: 'Add secret' })).toHaveAttribute('href', '/apis/p1');
     expect(document.querySelector('input[type="password"]')).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Add access' }));
     expect(writes()).toEqual([]);

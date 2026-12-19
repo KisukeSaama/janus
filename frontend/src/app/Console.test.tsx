@@ -2,6 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { page } from '../test/fixtures';
 import { ADMIN, answer, at, renderWithProviders, USER } from '../test/render';
 import { Console } from './Console';
 
@@ -9,9 +10,17 @@ const fetchMock = vi.fn();
 
 beforeEach(() => {
   fetchMock.mockReset();
-  fetchMock.mockImplementation((path: string) =>
-    Promise.resolve(String(path).endsWith('/grants') ? answer(200, [{ id: 'g1', applicationId: 's 1', providerId: 'p1' }]) : answer(200, [])),
-  );
+  // The shape each address answers in: the catalogue and the journal are pages, the feed is an
+  // object, everything else a list.
+  fetchMock.mockImplementation((input: string) => {
+    const path = String(input).split('?')[0];
+    if (path.endsWith('/grants')) return Promise.resolve(answer(200, [{ id: 'g1', applicationId: 's 1', providerId: 'p1' }]));
+    if (path.endsWith('/providers') || path.endsWith('/audit-events')) return Promise.resolve(answer(200, page([])));
+    if (path.endsWith('/audit-events/summary')) return Promise.resolve(answer(200, { calls: 0, failed: 0 }));
+    if (path.endsWith('/notifications')) return Promise.resolve(answer(200, { items: [], unread: 0 }));
+    if (path.endsWith('/settings')) return Promise.resolve(answer(200, { keyRotationDays: 90, updatedAt: '2026-12-01T00:00:00Z' }));
+    return Promise.resolve(answer(200, []));
+  });
   vi.stubGlobal('fetch', fetchMock);
   localStorage.clear();
 });

@@ -17,9 +17,6 @@
   white-space: nowrap;
   color: var(--text-muted);
 }
-.activity-nowrap {
-  white-space: nowrap;
-}
 .activity-wrap {
   overflow-wrap: anywhere;
 }

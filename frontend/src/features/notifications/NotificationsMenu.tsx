@@ -60,21 +60,21 @@ function apiPath(item: Notification, credentials: Credential[]): string {
 
 /** Where an item is acted on, and the verb that leads there. */
 function destination(item: Notification, credentials: Credential[]): { to: string; verb: MessageKey } | null {
-  if (isExpiry(item)) return { to: apiPath(item, credentials), verb: 'activity.notifications.verb.replaceSecret' };
+  if (isExpiry(item)) return { to: apiPath(item, credentials), verb: 'common.todo.verb.replaceSecret' };
   switch (item.kind) {
     case 'ENROLLMENT_REQUESTED_AGAIN':
     case 'ENROLLMENT_CONTESTED':
-      return { to: paths.enroll, verb: 'activity.notifications.verb.review' };
+      return { to: paths.enroll, verb: 'notifications.verb.review' };
     case 'ENROLLMENT_REPLAYED':
     case 'ENROLLMENT_DELIVERED':
       return {
         to: item.applicationId ? paths.service(item.applicationId) : paths.services,
-        verb: 'activity.notifications.verb.openService',
+        verb: 'common.todo.verb.openService',
       };
     case 'CREDENTIAL_REQUEST_EXPIRED':
-      return { to: apiPath(item, credentials), verb: 'activity.notifications.verb.openApi' };
+      return { to: apiPath(item, credentials), verb: 'notifications.verb.openApi' };
     case 'MCP_GRANT_CEILING':
-      return { to: paths.settings('assistants'), verb: 'activity.notifications.verb.openAssistants' };
+      return { to: paths.settings('assistants'), verb: 'notifications.verb.openAssistants' };
     default:
       return null;
   }
@@ -87,7 +87,7 @@ export function NotificationsMenu() {
 
   return (
     <Popover
-      label={t('activity.notifications.title')}
+      label={t('notifications.title')}
       align="end"
       className="notif-panel"
       trigger={(props) => (
@@ -96,8 +96,8 @@ export function NotificationsMenu() {
             icon={Bell}
             label={
               unread > 0
-                ? t('activity.notifications.bellUnread', { unread: tc('activity.notifications.unread', unread) })
-                : t('common.notifications.label')
+                ? t('notifications.bellUnread', { unread: tc('notifications.unread', unread) })
+                : t('notifications.title')
             }
             variant="secondary"
             {...props}
@@ -130,10 +130,10 @@ function Feed({ close }: { close: () => void }) {
   return (
     <>
       <div className="notif-head">
-        <h2 className="t-strong">{t('activity.notifications.title')}</h2>
+        <h2 className="t-strong">{t('notifications.title')}</h2>
         {unread > 0 && (
           <Button variant="ghost" disabled={busy} onClick={() => markRead.mutate()}>
-            {t('activity.notifications.markRead')}
+            {t('notifications.markRead')}
           </Button>
         )}
       </div>
@@ -144,13 +144,13 @@ function Feed({ close }: { close: () => void }) {
         </div>
       ) : feed.isError ? (
         <div className="state" role="alert">
-          <p className="state-text">{t('activity.notifications.error')}</p>
+          <p className="state-text">{t('notifications.error')}</p>
           <Button onClick={() => void feed.refetch()} loading={feed.isFetching}>
             {t('common.action.retry')}
           </Button>
         </div>
       ) : items.length === 0 ? (
-        <p className="t-muted p-4">{t('activity.notifications.empty')}</p>
+        <p className="t-muted p-4">{t('notifications.empty')}</p>
       ) : (
         <ul>
           {items.map((item) => (
@@ -186,14 +186,14 @@ function Item({
     // announcing a deadline that has passed.
     const expired = item.expiresAt ? stageOf(item.expiresAt) === 'EXPIRED' : item.stage === 'EXPIRED';
     title = expired
-      ? t('activity.notifications.expiry.expired', { name })
-      : t('activity.notifications.expiry.soon', { name, when: item.expiresAt ? formatRelative(item.expiresAt) : '' }).trim();
+      ? t('notifications.expiry.expired', { name })
+      : t('notifications.expiry.soon', { name, when: item.expiresAt ? formatRelative(item.expiresAt) : '' }).trim();
   } else if (isKnown(item.kind)) {
-    title = t(`activity.notifications.kind.${item.kind}`, { name });
-    body = t(`activity.notifications.body.${item.kind}`);
+    title = t(`notifications.kind.${item.kind}`, { name });
+    body = t(`notifications.body.${item.kind}`);
   } else {
     // A kind this console does not know yet: said in the server's own words, with its object.
-    title = [tEnum('activity.notifications.kind', String(item.kind)), name].filter(Boolean).join(': ');
+    title = [tEnum('notifications.kind', String(item.kind)), name].filter(Boolean).join(': ');
   }
 
   const go = destination(item, credentials);
@@ -201,7 +201,7 @@ function Item({
   return (
     <li className="notif-item">
       <div className="notif-text">
-        <Badge tone={TONE[severity]}>{t(`activity.notifications.severity.${severity}`)}</Badge>
+        <Badge tone={TONE[severity]}>{t(`notifications.severity.${severity}`)}</Badge>
         <p className={item.readAt ? 't-body' : 't-strong'}>{title}</p>
         {body && <p className="t-meta">{body}</p>}
         {item.detail && !isExpiry(item) && <p className="t-code">{item.detail}</p>}
@@ -212,7 +212,7 @@ function Item({
           </Link>
         )}
       </div>
-      <IconButton icon={X} label={t('activity.notifications.dismiss', { name: title })} disabled={busy} onClick={onDismiss} />
+      <IconButton icon={X} label={t('notifications.dismiss', { name: title })} disabled={busy} onClick={onDismiss} />
     </li>
   );
 }

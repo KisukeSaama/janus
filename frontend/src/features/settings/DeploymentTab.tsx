@@ -1,7 +1,16 @@
 import { useState } from 'react';
 
-import { useMcpServer, useOAuthCallback, useProviderCapabilities, useSettings, useUpdateSettings } from '../../api';
-import { Badge, Button, Card, DefinitionList, ErrorState, Field, Select, Skeleton, SkeletonLines, useToast } from '../../components';
+import {
+  useMcpServer,
+  useOAuthCallback,
+  useProviderCapabilities,
+  usePurgeGatewayCache,
+  useSettings,
+  useTraffic,
+  useUpdateSettings,
+  type Identity,
+} from '../../api';
+import { Badge, Button, Card, ConfirmDialog, DefinitionList, ErrorState, Field, Select, Skeleton, SkeletonLines, useToast } from '../../components';
 import { useI18n } from '../../i18n';
 import { useErrorMessage } from '../../lib/errors';
 
@@ -12,12 +21,91 @@ const ROTATION_PRESETS = [0, 30, 60, 90, 180, 365];
  * What an administrator decides for every account at once, and what this deployment was started
  * with. Personal preferences (theme, language) are in the profile menu.
  */
-export function DeploymentTab() {
+export function DeploymentTab({ identity }: { identity: Identity }) {
   return (
     <>
       <RotationCard />
+      <CacheCard mayClear={identity.role === 'SUPER_ADMIN'} />
       <FactsCard />
     </>
+  );
+}
+
+/**
+ * What the gateway holds of the APIs' answers, every API together, and the one way to empty it all.
+ * One API's share is cleared on its own page; this is for the day a stale answer is everywhere.
+ */
+function CacheCard({ mayClear }: { mayClear: boolean }) {
+  const { t, tc, formatNumber } = useI18n();
+  const describe = useErrorMessage();
+  const toast = useToast();
+  const traffic = useTraffic();
+  const purge = usePurgeGatewayCache();
+  const [confirming, setConfirming] = useState(false);
+
+  const cache = traffic.data?.cache;
+  const megabytes = (bytes: number) => formatNumber(Math.round((bytes / 1_048_576) * 10) / 10);
+
+  return (
+    <Card
+      title={t('settings.deployment.cache.title')}
+      actions={
+        mayClear &&
+        cache?.enabled && (
+          <Button variant="destructive" disabled={cache.entries === 0} onClick={() => setConfirming(true)}>
+            {t('settings.deployment.cache.clear')}
+          </Button>
+        )
+      }
+    >
+      {traffic.isError ? (
+        <ErrorState message={describe(traffic.error)} onRetry={() => void traffic.refetch()} retrying={traffic.isFetching} />
+      ) : traffic.isPending || !cache ? (
+        <SkeletonLines lines={2} />
+      ) : !cache.enabled ? (
+        <p className="t-muted">{t('settings.deployment.cache.off')}</p>
+      ) : (
+        <DefinitionList
+          items={[
+            {
+              term: t('settings.deployment.cache.entries'),
+              value: <span className="t-num">{t('settings.deployment.cache.of', { used: formatNumber(cache.entries), max: formatNumber(cache.maxEntries) })}</span>,
+            },
+            {
+              term: t('settings.deployment.cache.size'),
+              value: <span className="t-num">{t('settings.deployment.cache.megabytes', { used: megabytes(cache.bytes), max: megabytes(cache.maxBytes) })}</span>,
+            },
+            {
+              term: t('settings.deployment.cache.reused'),
+              value: <span className="t-num">{t('settings.deployment.cache.percent', { value: formatNumber(Math.round(cache.hitRatio * 100)) })}</span>,
+            },
+          ]}
+        />
+      )}
+
+      <ConfirmDialog
+        open={confirming}
+        title={t('settings.deployment.cache.confirmTitle')}
+        confirmLabel={t('settings.deployment.cache.clear')}
+        destructive
+        pending={purge.isPending}
+        error={purge.isError ? describe(purge.error) : undefined}
+        onCancel={() => {
+          purge.reset();
+          setConfirming(false);
+        }}
+        onConfirm={() =>
+          purge.mutate(undefined, {
+            onSuccess: ({ purged }) => {
+              setConfirming(false);
+              toast.success(tc('settings.deployment.cache.cleared', purged));
+            },
+          })
+        }
+      >
+        {t('settings.deployment.cache.confirmBody')}
+      </ConfirmDialog>
+    </Card>
   );
 }
 

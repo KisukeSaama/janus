@@ -86,7 +86,7 @@ describe('EnrollPage', () => {
 
     expect(fetchMock).not.toHaveBeenCalled();
     await user.type(screen.getByLabelText(/^code$/i), 'wdjb mjht');
-    await user.click(screen.getByRole('button', { name: /look up|rechercher/i }));
+    await user.click(screen.getByRole('button', { name: /find the request|trouver la demande/i }));
 
     expect(await screen.findByRole('heading', { name: /billing-worker/ })).toBeInTheDocument();
     expect(fetchMock.mock.calls[0][0]).toBe('/api/admin/enrollments/WDJBMJHT');
@@ -100,7 +100,7 @@ describe('EnrollPage', () => {
     renderPage();
 
     await user.type(screen.getByLabelText(/^code$/i), 'AEIO-1234');
-    await user.click(screen.getByRole('button', { name: /look up|rechercher/i }));
+    await user.click(screen.getByRole('button', { name: /find the request|trouver la demande/i }));
 
     expect(screen.getByRole('alert')).toHaveTextContent(/eight consonants|huit consonnes/i);
     expect(fetchMock).not.toHaveBeenCalled();
@@ -300,7 +300,7 @@ describe('EnrollPage', () => {
 
     expect(await screen.findByRole('alert')).toBeInTheDocument();
     serve({});
-    await user.click(screen.getByRole('button', { name: /try again|réessayer/i }));
+    await user.click(screen.getByRole('button', { name: /retry|réessayer/i }));
     await waitFor(() => expect(approveButton()).toBeEnabled());
   });
 });

@@ -9,7 +9,6 @@ export const access = {
   chooseService: 'Choose a service',
   chooseApi: 'Choose an API',
   noSecret: '{api} has no secret yet.',
-  addSecret: 'Add its secret',
   noService: 'No service is left to allow.',
   noApi: 'No API is left to add.',
   openServices: 'Open services',

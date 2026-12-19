@@ -12,7 +12,6 @@ export const access: Messages<typeof en> = {
   chooseService: 'Choisir un service',
   chooseApi: 'Choisir une API',
   noSecret: '{api} n’a pas encore de secret.',
-  addSecret: 'Ajouter son secret',
   noService: 'Il ne reste aucun service à autoriser.',
   noApi: 'Il ne reste aucune API à ajouter.',
   openServices: 'Ouvrir les services',

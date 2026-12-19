@@ -1,8 +1,0 @@
-/*
- * The kit's table hides the head of an actions column with an absolutely placed label. Its scrolling
- * wrapper is not positioned, so on a narrow screen that label is placed against the page and widens
- * it. Positioning the wrapper keeps it inside. (Wanted in the kit itself: see the hand-off report.)
- */
-.settings-panel .table-scroll {
-  position: relative;
-}

@@ -1,4 +1,4 @@
-import type { AuthType, Credential, Provider, ProviderInput, SignatureAlgorithm, SignatureEncoding } from '../../api';
+import type { AuthType, ProviderInput, SignatureAlgorithm, SignatureEncoding } from '../../api';
 import type { MessageKey } from '../../i18n';
 import { toSlug } from '../../lib/gateway';
 
@@ -43,8 +43,6 @@ export const NEW_API: ApiDraft = {
   timestampHeader: '',
 };
 
-export const AUTH_TYPES: AuthType[] = ['BEARER', 'API_KEY_HEADER', 'API_KEY_QUERY', 'BASIC', 'OAUTH2_CLIENT_CREDENTIALS', 'HMAC_SIGNATURE', 'NONE'];
-
 const orNull = (value: string) => value.trim() || null;
 
 const isHttpUrl = (value: string) => {
@@ -61,14 +59,14 @@ export type DraftErrors = Partial<Record<keyof ApiDraft, MessageKey>>;
 export function draftErrors(draft: ApiDraft): DraftErrors {
   const errors: DraftErrors = {};
   const required = (field: keyof ApiDraft) => {
-    if (String(draft[field]).trim() === '') errors[field] = 'setup.api.required';
+    if (String(draft[field]).trim() === '') errors[field] = 'common.error.required';
   };
   // The address of an API is made from its name, and the server wants three characters of it.
-  if (toSlug(draft.name).length < 3) errors.name = 'setup.api.nameShort';
-  if (!isHttpUrl(draft.baseUrl)) errors.baseUrl = 'setup.api.baseUrlInvalid';
+  if (toSlug(draft.name).length < 3) errors.name = 'apis.problem.nameShort';
+  if (!isHttpUrl(draft.baseUrl)) errors.baseUrl = 'apis.problem.url';
   if (draft.authType === 'API_KEY_HEADER') required('headerName');
   if (draft.authType === 'API_KEY_QUERY') required('queryParameter');
-  if (draft.authType === 'OAUTH2_CLIENT_CREDENTIALS' && !isHttpUrl(draft.tokenUrl)) errors.tokenUrl = 'setup.api.baseUrlInvalid';
+  if (draft.authType === 'OAUTH2_CLIENT_CREDENTIALS' && !isHttpUrl(draft.tokenUrl)) errors.tokenUrl = 'apis.problem.url';
   if (draft.authType === 'HMAC_SIGNATURE') {
     required('signatureTemplate');
     required('signatureHeader');
@@ -119,54 +117,4 @@ export function toProviderInput(draft: ApiDraft): ProviderInput {
     rateLimitPerMinute: 0,
     rateLimitBurst: 0,
   };
-}
-
-/** What the stored value is called, per way of identifying: a pair is asked for as a pair. */
-export function secretLabel(authType: AuthType): MessageKey {
-  switch (authType) {
-    case 'BASIC':
-      return 'setup.api.secretBasic';
-    case 'OAUTH2_CLIENT_CREDENTIALS':
-      return 'setup.api.secretClient';
-    case 'HMAC_SIGNATURE':
-      return 'setup.api.secretSigning';
-    default:
-      return 'setup.api.secret';
-  }
-}
-
-/** The shape of the value, where it is a pair rather than one string. Not translated: it is syntax. */
-export function secretPlaceholder(authType: AuthType): string | undefined {
-  switch (authType) {
-    case 'BASIC':
-      return 'username:password';
-    case 'OAUTH2_CLIENT_CREDENTIALS':
-      return 'client_id:client_secret';
-    case 'HMAC_SIGNATURE':
-      return 'key:secret';
-    default:
-      return undefined;
-  }
-}
-
-/**
- * Whether the account still has to type a secret for an API: it stores one, and the account holds
- * none that works — no record, one an assistant asked for, or a request that lapsed.
- */
-export function lacksSecret(provider: Pick<Provider, 'authType'>, credential: Credential | undefined): boolean {
-  if (provider.authType === 'NONE') return false;
-  return !credential || credential.status === 'awaiting_secret' || credential.status === 'expired';
-}
-
-/** Whether signing in at this API may want an OAuth client of its own, beside the secret it stores. */
-export const mayNeedSignInClient = (provider: Provider) =>
-  Boolean(provider.connectionAuthorizationUrl) && provider.authType !== 'NONE' && provider.authType !== 'OAUTH2_CLIENT_CREDENTIALS';
-
-/** Where a person signs in for this API, as a name they recognise. */
-export function signInHost(provider: Pick<Provider, 'connectionAuthorizationUrl' | 'name'>): string {
-  try {
-    return new URL(provider.connectionAuthorizationUrl ?? '').host || provider.name;
-  } catch {
-    return provider.name;
-  }
 }

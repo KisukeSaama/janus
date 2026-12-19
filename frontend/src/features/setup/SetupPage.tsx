@@ -22,9 +22,10 @@ import { useSecretInput } from '../../hooks/useSecretInput';
 import { useI18n } from '../../i18n';
 import { buildApis, credentialInputFor } from '../../lib/domain';
 import { useErrorMessage } from '../../lib/errors';
+import { lacksSecret, signInNeedsClient } from '../../lib/secret';
 
 import { ApiStep, type ApiMode } from './ApiStep';
-import { draftErrors, lacksSecret, mayNeedSignInClient, NEW_API, toProviderInput, type ApiDraft } from './draft';
+import { draftErrors, NEW_API, toProviderInput, type ApiDraft } from './draft';
 import { ReadyStep, type Connected } from './ReadyStep';
 import { ServiceStep } from './ServiceStep';
 import './setup.css';
@@ -130,7 +131,7 @@ export function SetupPage({ identity }: PageProps) {
         held = picked!.credential;
       }
 
-      const typedClient = mayNeedSignInClient(api) && signInClient.filled ? signInClient.read() : undefined;
+      const typedClient = signInNeedsClient(api) && signInClient.filled ? signInClient.read() : undefined;
       if (held?.status === 'awaiting_secret') {
         // An assistant asked for this secret: answering its request is what makes the record usable.
         held = await post<Credential>(`/credentials/${encodeURIComponent(held.id)}/secret`, typedClient ? { secret: secret.read(), connectionSecret: typedClient } : { secret: secret.read() });
