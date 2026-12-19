@@ -5,7 +5,13 @@
 //! their credentials, has a person provide them in the console, registers services that fetch their
 //! own keys through the device flow, approves one, grants, and walks into every guardrail on the way.
 //! Every byte any MCP call answers is kept, and at the end none of it may contain a sentinel, a value
-//! a person typed, an application key, or a device code.
+//! a person typed, an application key, a device code or a token, whether as it is or as it would
+//! look once encoded on the way out: base64 (either alphabet, padded or not, at any alignment inside
+//! a longer blob, `Basic` included), percent-encoded, or escaped in JSON once or twice.
+//!
+//! The connections are made as a client makes them: registered, consented to in the console (where
+//! the person ticks *enroll* or not), and exchanged for a bearer. What the protocol itself answers
+//! around the tools is covered too: the 401 challenge, the discovery documents, and JSON-RPC errors.
 //!
 //! The suite also fails when `mcp/tools.json` offers a tool it never called, or when a guardrail
 //! it knows of was never met: a tool added later is covered here or the build says so.
@@ -31,6 +37,8 @@ use uuid::Uuid;
 
 const PASSWORD: &str = "Sturdy-Passw0rd";
 const DEVICE: &str = "urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code";
+const REDIRECT: &str = "http://127.0.0.1:33418/callback";
+const VERIFIER: &str = "a-verifier-that-is-long-enough-to-satisfy-rfc-7636-rules-0123";
 
 /// Values that exist only in the vault, or only in what a person typed in the console.
 const SENTINEL_STORED: &str = "SENTINEL-stored-bearer-7f3a9c";
@@ -82,6 +90,7 @@ async fn serve(router: Router) -> String {
 
 struct Reply {
     status: StatusCode,
+    headers: axum::http::HeaderMap,
     body: Value,
     text: String,
 }
@@ -170,41 +179,104 @@ impl Suite {
     async fn send(&self, req: Request<Body>) -> Reply {
         let response = self.app.clone().oneshot(req).await.unwrap();
         let status = response.status();
+        let headers = response.headers().clone();
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
         let text = String::from_utf8_lossy(&bytes).into_owned();
-        Reply { status, body: serde_json::from_str(&text).unwrap_or(Value::Null), text }
+        Reply { status, headers, body: serde_json::from_str(&text).unwrap_or(Value::Null), text }
+    }
+
+    /// Keeps an answer a client of `/mcp` or of its discovery reads: its headers and its body.
+    fn keep(&self, reply: &Reply) {
+        let mut kept = String::new();
+        for (name, value) in &reply.headers {
+            kept.push_str(&format!("{name}: {}\n", String::from_utf8_lossy(value.as_bytes())));
+        }
+        kept.push_str(&reply.text);
+        self.answered.lock().unwrap().push(kept);
     }
 
     fn never(&self, value: &str) {
         self.secrets.lock().unwrap().push(value.to_string());
     }
 
-    /// A connection the person agreed to, as `exchange_code` leaves it.
+    /// A connection made as a client makes one: registered, consented to by the person in the console
+    /// with `capabilities` ticked, and exchanged for a bearer.
     async fn connect(&self, name: &str, capabilities: &[&str]) -> Assistant {
-        let client = Uuid::new_v4();
-        sqlx::query("INSERT INTO mcp_clients (id, client_name, redirect_uris) VALUES ($1, $2, 'http://127.0.0.1/cb')")
-            .bind(client)
-            .bind(name)
-            .execute(&self.db.pool)
-            .await
-            .unwrap();
-        let token = format!("jma_{}", Uuid::new_v4().simple());
-        let caps: Vec<String> = capabilities.iter().map(|c| c.to_string()).collect();
-        sqlx::query(
-            "INSERT INTO mcp_connections (id, client_id, account_id, access_token_hash, access_expires_at, refresh_token_hash, \
-             refresh_expires_at, authorized_at, capabilities) \
-             VALUES ($1, $2, $3, $4, now() + interval '1 hour', $5, now() + interval '30 days', now(), $6)",
-        )
-        .bind(Uuid::new_v4())
-        .bind(client)
-        .bind(self.owner.id)
-        .bind(janus_oauth::digest(&token))
-        .bind(janus_oauth::digest(&format!("jmr_{}", Uuid::new_v4())))
-        .bind(&caps)
-        .execute(&self.db.pool)
-        .await
-        .unwrap();
-        Assistant(token)
+        let registered = self
+            .send(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/oauth/mcp/register")
+                    .header("host", "localhost:8080")
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({"client_name": name, "redirect_uris": [REDIRECT]}).to_string()))
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(registered.status, StatusCode::CREATED, "{}", registered.text);
+        self.keep(&registered);
+        let client = registered.body["client_id"].as_str().unwrap().to_string();
+        let challenge = janus_oauth::mcp::oauth::s256(VERIFIER);
+        let asked = self
+            .send(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri(format!(
+                        "/oauth/mcp/authorize?response_type=code&client_id={client}&redirect_uri=http%3A%2F%2F127.0.0.1%3A33418%2Fcallback\
+                         &code_challenge={challenge}&code_challenge_method=S256&state=s1"
+                    ))
+                    .header("host", "localhost:8080")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(asked.status, StatusCode::FOUND, "{}", asked.text);
+        let location = asked.headers["location"].to_str().unwrap().to_string();
+        let request = query_param(&location, "request").expect("a consent request");
+
+        // The consent screen offers enroll unticked; the person ticks what they want.
+        let offered = self.console(Method::GET, &format!("/api/admin/mcp/authorizations/{request}"), None).await;
+        assert_eq!(offered.body["capabilities"], json!([{"name": "enroll"}]), "{}", offered.text);
+        let consent = self
+            .console(Method::POST, &format!("/api/admin/mcp/authorizations/{request}/approve"), Some(json!({"capabilities": capabilities})))
+            .await;
+        assert_eq!(consent.status, StatusCode::OK, "{}", consent.text);
+        let code = query_param(consent.body["redirectUrl"].as_str().unwrap(), "code").expect("a code");
+
+        let tokens = self
+            .form(
+                "/oauth/mcp/token",
+                format!(
+                    "grant_type=authorization_code&code={code}&redirect_uri=http%3A%2F%2F127.0.0.1%3A33418%2Fcallback&client_id={client}\
+                     &code_verifier={VERIFIER}"
+                ),
+            )
+            .await;
+        assert_eq!(tokens.status, StatusCode::OK, "{}", tokens.text);
+        let access = tokens.body["access_token"].as_str().unwrap().to_string();
+        self.never(&access);
+        if let Some(refresh) = tokens.body["refresh_token"].as_str() {
+            self.never(refresh);
+        }
+        Assistant(access)
+    }
+
+    /// Anything posted to `/mcp`, with or without a bearer, kept whatever its status.
+    async fn post_mcp(&self, bearer: Option<&str>, body: &str) -> Reply {
+        let mut req = Request::builder().method(Method::POST).uri("/mcp").header("host", "localhost:8080").header("content-type", "application/json");
+        if let Some(bearer) = bearer {
+            req = req.header("authorization", format!("Bearer {bearer}"));
+        }
+        let reply = self.send(req.body(Body::from(body.to_string())).unwrap()).await;
+        self.keep(&reply);
+        reply
+    }
+
+    async fn discover(&self, path: &str) -> Value {
+        let reply = self.send(Request::builder().uri(path).header("host", "localhost:8080").body(Body::empty()).unwrap()).await;
+        assert_eq!(reply.status, StatusCode::OK, "{path}: {}", reply.text);
+        self.keep(&reply);
+        reply.body
     }
 
     async fn rpc(&self, who: &Assistant, message: Value) -> Reply {
@@ -221,7 +293,7 @@ impl Suite {
             )
             .await;
         assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
-        self.answered.lock().unwrap().push(reply.text.clone());
+        self.keep(&reply);
         reply
     }
 
@@ -308,6 +380,83 @@ fn id(v: &Value) -> String {
     v["id"].as_str().unwrap_or_else(|| panic!("no id in {v}")).to_string()
 }
 
+fn query_param(url: &str, name: &str) -> Option<String> {
+    url::Url::parse(url).ok()?.query_pairs().find(|(k, _)| k == name).map(|(_, v)| v.into_owned())
+}
+
+/// Every byte not unreserved, as `%XX`, in both cases.
+fn percent_encoded(value: &str) -> [String; 2] {
+    let encode = |upper: bool| -> String {
+        value
+            .bytes()
+            .map(|b| match b {
+                b if b.is_ascii_alphanumeric() || b"-._~".contains(&b) => (b as char).to_string(),
+                b if upper => format!("%{b:02X}"),
+                b => format!("%{b:02x}"),
+            })
+            .collect()
+    };
+    [encode(true), encode(false)]
+}
+
+/// What `value` looks like inside any base64 text that encodes it, whatever its alphabet, padding
+/// or position: for each of the three alignments, the run of complete groups only its own bytes
+/// decide.
+fn base64_runs(value: &str) -> Vec<String> {
+    use base64::engine::general_purpose::{STANDARD_NO_PAD, URL_SAFE_NO_PAD};
+    let bytes = value.as_bytes();
+    let mut runs = Vec::new();
+    for offset in 0..3.min(bytes.len()) {
+        let tail = &bytes[offset..];
+        let whole = &tail[..tail.len() - tail.len() % 3];
+        if whole.len() >= 6 {
+            runs.push(STANDARD_NO_PAD.encode(whole));
+            runs.push(URL_SAFE_NO_PAD.encode(whole));
+        }
+    }
+    runs
+}
+
+/// Every spelling of a secret a leak could take on its way out.
+fn spellings(secret: &str) -> Vec<String> {
+    use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD};
+    let once = serde_json::to_string(secret).unwrap();
+    let twice = serde_json::to_string(&once).unwrap();
+    let mut forms = vec![
+        secret.to_string(),
+        once.trim_matches('"').to_string(),
+        twice.trim_matches('"').to_string(),
+        STANDARD.encode(secret),
+        STANDARD_NO_PAD.encode(secret),
+        URL_SAFE.encode(secret),
+        URL_SAFE_NO_PAD.encode(secret),
+        format!("Basic {}", STANDARD.encode(secret)),
+    ];
+    forms.extend(percent_encoded(secret));
+    forms.extend(base64_runs(secret));
+    forms.sort();
+    forms.dedup();
+    forms
+}
+
+#[test]
+fn the_leak_matcher_sees_through_every_encoding_it_claims_to() {
+    use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+    let secret = SENTINEL_TYPED;
+    let carriers = [
+        format!("{{\"authorization\":\"Basic {}\"}}", STANDARD.encode(secret)),
+        URL_SAFE_NO_PAD.encode(format!("{{\"secret\":\"{secret}\"}}")),
+        STANDARD.encode(format!("x{secret}yz")),
+        STANDARD.encode(format!("xy{secret}")),
+        format!("https://example.com/?s={}", percent_encoded(secret)[0]),
+        serde_json::to_string(&serde_json::to_string(&json!({"s": secret})).unwrap()).unwrap(),
+    ];
+    for carrier in carriers {
+        assert!(spellings(secret).iter().any(|form| carrier.contains(form.as_str())), "missed in {carrier}");
+    }
+    assert!(!spellings(secret).iter().any(|form| "an innocent answer".contains(form.as_str())));
+}
+
 #[tokio::test]
 async fn no_mcp_answer_ever_carries_a_secret() {
     let Some(s) = suite().await else { return };
@@ -329,8 +478,30 @@ async fn no_mcp_answer_ever_carries_a_secret() {
 
     s.ok(&a, "whoami", json!({})).await;
 
+    // ── Around the tools: the challenge, discovery, and the protocol's own errors ──
+    let challenged = s.post_mcp(None, r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#).await;
+    assert_eq!(challenged.status, StatusCode::UNAUTHORIZED);
+    let challenge = challenged.headers["www-authenticate"].to_str().unwrap();
+    assert!(challenge.contains("resource_metadata=") && challenge.contains("/.well-known/oauth-protected-resource/mcp"), "{challenge}");
+    let forged = s.post_mcp(Some("jma_not-a-token"), r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#).await;
+    assert_eq!(forged.status, StatusCode::UNAUTHORIZED);
+    assert!(forged.headers["www-authenticate"].to_str().unwrap().contains("error=\"invalid_token\""));
+    let resource = s.discover("/.well-known/oauth-protected-resource/mcp").await;
+    assert_eq!(resource["authorization_servers"], json!(["https://janus.example.com"]));
+    let server = s.discover("/.well-known/oauth-authorization-server").await;
+    assert_eq!(server["token_endpoint"], "https://janus.example.com/oauth/mcp/token");
+    s.discover("/.well-known/openid-configuration").await;
+    let unknown_tool = s.rpc(&a, json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "read_secret", "arguments": {}}})).await;
+    assert_eq!(unknown_tool.body["error"]["code"], -32602, "{}", unknown_tool.text);
+    let bad_params = s.rpc(&a, json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": 42}})).await;
+    assert_eq!(bad_params.body["error"]["code"], -32602, "{}", bad_params.text);
+    let unknown_method = s.rpc(&a, json!({"jsonrpc": "2.0", "id": 4, "method": "secrets/read"})).await;
+    assert_eq!(unknown_method.body["error"]["code"], -32601, "{}", unknown_method.text);
+    let batch = s.post_mcp(Some(&a.0), r#"[{"jsonrpc":"2.0","id":5,"method":"ping"}]"#).await;
+    assert_eq!((batch.status, batch.body["error"]["code"].clone()), (StatusCode::BAD_REQUEST, json!(-32600)), "{}", batch.text);
+
     // ── The catalogue, with a credential already stored for one API ──
-    let vaulted = s.api(&a, "vaulted", json!({})).await;
+    let vaulted = s.api(&a, "vaulted", json!({"baseUrl": format!("{}/v1", s.upstream)})).await;
     let made = s
         .console(Method::POST, "/api/admin/credentials", Some(json!({"name": "vaulted", "providerId": id(&vaulted), "authType": "BEARER",
             "secret": SENTINEL_STORED, "enabled": true})))
@@ -350,11 +521,18 @@ async fn no_mcp_answer_ever_carries_a_secret() {
     s.ok(&a, "list_apis", json!({})).await;
     s.ok(&a, "get_api", json!({"id": id(&vaulted)})).await;
     s.ok(&a, "get_api", json!({"slug": "vaulted"})).await;
-    s.call(&a, "ping_api", json!({"id": id(&vaulted)})).await;
+    let ping = s.ok(&a, "ping_api", json!({"id": id(&vaulted)})).await;
+    assert_eq!((ping["reachable"].clone(), ping["reason"].clone()), (json!(true), json!("ANSWERED")), "{ping}");
     s.ok(&a, "update_api", json!({"id": id(&vaulted), "name": "Vaulted, renamed"})).await;
     let locked = s.refused(&a, "update_api", json!({"id": id(&vaulted), "baseUrl": "https://elsewhere.example.net"}), "destination_locked").await;
     assert!(locked["message"].as_str().unwrap().contains("baseUrl"));
     s.refused(&a, "update_api", json!({"id": id(&vaulted), "authType": "API_KEY_QUERY", "queryParameter": "key"}), "destination_locked").await;
+    // A change of case is a change, except in a URL's scheme and host; the slug is what services call.
+    s.refused(&a, "update_api", json!({"id": id(&vaulted), "baseUrl": format!("{}/V1", s.upstream)}), "destination_locked").await;
+    s.refused(&a, "update_api", json!({"id": id(&vaulted), "slug": "vaulted-old"}), "destination_locked").await;
+    s.ok(&a, "update_api", json!({"id": id(&vaulted), "baseUrl": format!("{}/v1/", s.upstream.replace("http://", "HTTP://"))})).await;
+    // Nor is an API somebody relies on deleted, to be registered again elsewhere.
+    s.refused(&a, "delete_api", json!({"id": id(&vaulted)}), "destination_locked").await;
     // An API nobody holds a credential for may still be moved.
     s.ok(&a, "update_api", json!({"id": id(&doomed), "baseUrl": format!("{}/v2", s.upstream)})).await;
     s.ok(&a, "delete_api", json!({"id": id(&doomed)})).await;
@@ -368,6 +546,8 @@ async fn no_mcp_answer_ever_carries_a_secret() {
     let connection = s.ok(&a, "request_credential", json!({"api": id(&accounts)})).await;
     assert_eq!(connection["status"], "awaiting_connection");
     let accounts_credential = id(&connection["credential"]);
+    // What an account connection asks the person for is part of where their credential goes.
+    s.refused(&a, "update_api", json!({"id": id(&accounts), "connectionScopes": "everything"}), "destination_locked").await;
     let open = s.ok(&a, "request_credential", json!({"api": "open"})).await;
     assert_eq!(open["status"], "ready");
     assert!(open.get("entryUrl").is_none());
@@ -391,6 +571,8 @@ async fn no_mcp_answer_ever_carries_a_secret() {
     assert_eq!(provided.status, StatusCode::OK, "{}", provided.text);
     let ready = s.ok(&a, "await_credential", json!({"credential": billing_credential})).await;
     assert_eq!(ready["status"], "ready");
+    s.ok(&a, "list_credentials", json!({})).await;
+    s.ok(&a, "list_apps", json!({})).await;
 
     // A request nobody answered lapses, and may be asked for again.
     let lapse = s.ok(&b, "request_credential", json!({"api": id(&lapsing)})).await;
@@ -426,6 +608,10 @@ async fn no_mcp_answer_ever_carries_a_secret() {
     s.never(&key);
     s.never(delivered.body["access_token"].as_str().unwrap());
     s.never(delivered.body["refresh_token"].as_str().unwrap_or(&key));
+    // Read back after the delivery: the service is enrolled, and its key is nowhere in what it says.
+    let apps = s.ok(&a, "list_apps", json!({})).await;
+    assert!(apps["apps"].as_array().unwrap().iter().any(|app| app["id"] == orders.as_str() && app["enrolledAt"].is_string()), "{apps}");
+    s.ok(&a, "list_credentials", json!({})).await;
     // A second enrolment is a re-key: a person's to approve.
     let (_, again) = s.enrol(&orders).await;
     s.refused(&a, "approve_enrollment", json!({"app": orders, "userCode": again}), "approval_required").await;
@@ -456,21 +642,41 @@ async fn no_mcp_answer_ever_carries_a_secret() {
     assert_eq!(told, 1, "the owner is told once, not at every refusal");
     s.ok(&a, "list_grants", json!({})).await;
     s.ok(&a, "update_grant", json!({"id": id(&grant), "methods": ["GET"]})).await;
+    // Moving somebody's grant onto another service is not a change of scope.
+    s.refused(&a, "update_grant", json!({"id": id(&grant), "applicationId": theirs}), "approval_required").await;
+    s.refused(&a, "update_grant", json!({"id": id(&grant), "providerId": id(&billing), "credentialId": billing_credential}), "approval_required").await;
     s.ok(&a, "delete_grant", json!({"id": id(&grant)})).await;
-    s.call(&a, "get_janus_md", json!({"applicationId": orders})).await;
+    let md = s.call(&a, "get_janus_md", json!({"applicationId": orders})).await;
+    assert_eq!(md["result"]["isError"], false, "{md}");
+    let blocks = md["result"]["content"].as_array().unwrap();
+    assert_eq!(blocks.len(), 2, "{md}");
+    assert!(blocks[0]["text"].as_str().unwrap().contains("JANUS.md"));
+    let file = blocks[1]["text"].as_str().unwrap();
+    assert!(file.starts_with("# Janus gateway\n") && file.contains("## Bootstrap") && file.contains(&orders), "{file}");
     s.ok(&a, "list_credentials", json!({})).await;
+
+    // Something breaking inside Janus is answered without what broke.
+    sqlx::query("ALTER TABLE application_origins RENAME TO application_origins_away").execute(&s.db.pool).await.unwrap();
+    let broken = s.call(&a, "list_apps", json!({})).await;
+    sqlx::query("ALTER TABLE application_origins_away RENAME TO application_origins").execute(&s.db.pool).await.unwrap();
+    assert_eq!(broken["result"]["isError"], true, "{broken}");
+    let said = broken["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(said.starts_with("The tool failed inside Janus; correlation id "), "{said}");
+    assert!(!said.contains("application_origins"), "{said}");
 
     // ── The verdict ──
     let answered = s.answered.lock().unwrap().join("\n");
-    for secret in s.secrets.lock().unwrap().iter() {
-        assert!(!answered.contains(secret.as_str()), "an MCP answer carried a secret: {secret}");
+    let mut secrets = s.secrets.lock().unwrap().clone();
+    secrets.extend(s.vault.values.lock().unwrap().values().cloned());
+    for secret in &secrets {
+        for form in spellings(secret) {
+            assert!(!answered.contains(form.as_str()), "an MCP answer carried {secret}, spelled {form}");
+        }
     }
     assert!(!answered.contains("jns_"), "an MCP answer carried an application key");
     assert!(!answered.contains("jnd_"), "an MCP answer carried a device code");
     assert!(!answered.contains("jnr_") && !answered.contains("jnt_"), "an MCP answer carried an application token");
-    for value in s.vault.values.lock().unwrap().values() {
-        assert!(!answered.contains(value.as_str()), "an MCP answer carried a vault value");
-    }
+    assert!(!answered.contains("jma_") && !answered.contains("jmr_"), "an MCP answer carried an assistant's own token");
 
     let called = s.called.lock().unwrap().clone();
     let uncovered: Vec<&String> = offered.difference(&called).collect();
