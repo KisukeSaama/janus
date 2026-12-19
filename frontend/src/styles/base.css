@@ -1,0 +1,176 @@
+html {
+  font-family: var(--font);
+  font-size: 13px;
+  line-height: 20px;
+  font-feature-settings: 'cv11', 'ss01';
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  background: var(--canvas);
+  color: var(--text);
+  scrollbar-color: var(--border-strong) transparent;
+  scrollbar-width: thin;
+  caret-color: var(--accent);
+  accent-color: var(--accent);
+}
+
+body {
+  min-height: 100svh;
+  background: var(--canvas);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 400;
+}
+
+::selection {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: var(--radius-sm);
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* One focus ring for everything that is not a text field, which states its own in kit.css. */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+:focus:not(:focus-visible) {
+  outline: none;
+}
+
+button,
+[role='button'],
+summary,
+label[for],
+select {
+  cursor: pointer;
+}
+button:disabled,
+[aria-disabled='true'] {
+  cursor: not-allowed;
+}
+
+a {
+  color: inherit;
+}
+
+code,
+kbd,
+pre,
+samp {
+  font-family: var(--font-code);
+  font-size: 12px;
+}
+
+em,
+i,
+cite,
+address {
+  font-style: normal;
+}
+
+/* ── Type scale (DESIGN.md, "Type") ─────────────────────────────────────── */
+
+.t-page {
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 600;
+  color: var(--text);
+}
+.t-section {
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+  color: var(--text);
+}
+.t-body {
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 400;
+}
+.t-strong {
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+}
+.t-label {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+.t-kpi {
+  font-size: 24px;
+  line-height: 32px;
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.t-meta {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 400;
+  color: var(--text-subtle);
+}
+.t-muted {
+  color: var(--text-muted);
+}
+.t-code {
+  font-family: var(--font-code);
+  font-size: 12px;
+  line-height: 20px;
+}
+.t-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@keyframes kit-pulse {
+  50% {
+    opacity: 0.5;
+  }
+}
+@keyframes kit-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes kit-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

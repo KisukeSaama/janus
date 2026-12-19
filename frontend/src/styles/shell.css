@@ -1,0 +1,239 @@
+/* The shell: sidebar 220px + content, and the centred card of the standalone screens. */
+
+.shell {
+  display: grid;
+  grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+  min-height: 100svh;
+}
+.sidebar {
+  position: sticky;
+  top: 0;
+  height: 100svh;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+  overflow-y: auto;
+}
+.sidebar-logo {
+  display: flex;
+  align-items: center;
+  height: 56px;
+  padding: 0 var(--s4);
+  flex-shrink: 0;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+  color: var(--text);
+  text-decoration: none;
+  border-radius: var(--radius-sm);
+}
+.brand-mark-lead {
+  fill: var(--accent);
+}
+.brand-mark-trail {
+  fill: var(--text-subtle);
+}
+.nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--s2);
+}
+.nav-bottom {
+  margin-top: auto;
+  border-top: 1px solid var(--border);
+}
+.nav-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  height: 36px;
+  padding: 0 var(--s3);
+  border-radius: var(--radius);
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--text);
+  text-decoration: none;
+  transition: background-color var(--ease);
+}
+.nav-item svg {
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+.nav-item:hover {
+  background: var(--surface-muted);
+}
+.nav-item[aria-current='page'] {
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+.nav-item[aria-current='page']::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: var(--s2);
+  bottom: var(--s2);
+  width: 3px;
+  border-radius: 0 var(--s1) var(--s1) 0;
+  background: var(--accent);
+}
+.nav-item:focus-visible {
+  outline-offset: -2px;
+}
+.profile {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  padding: var(--s2);
+  border-top: 1px solid var(--border);
+}
+.profile-button {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  height: 44px;
+  padding: 0 var(--s2);
+  border-radius: var(--radius);
+  text-align: left;
+  transition: background-color var(--ease);
+}
+.profile-button:hover {
+  background: var(--surface-muted);
+}
+.profile-initials {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.profile-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.profile-text > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topbar {
+  display: none;
+}
+.content {
+  min-width: 0;
+}
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s5);
+  max-width: var(--content-max);
+  margin: 0 auto;
+  padding: var(--s6);
+}
+/* Cards of one section sit 16px apart; sections sit 24px apart (the page's own gap). */
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+}
+.page-read {
+  max-width: 72ch;
+}
+
+@media (max-width: 899px) {
+  .shell {
+    display: block;
+  }
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 56px;
+    padding: 0 var(--s4);
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+  }
+  .sidebar {
+    display: none;
+    position: fixed;
+    inset: 56px 0 0 0;
+    z-index: 39;
+    height: auto;
+    border-right: 0;
+  }
+  .sidebar[data-open] {
+    display: flex;
+  }
+  .sidebar-logo {
+    display: none;
+  }
+  .page {
+    padding: var(--s4);
+  }
+}
+
+/* ── Standalone: sign-in, consent, provide a secret, approve a key ──────── */
+.standalone {
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s5);
+  padding: var(--s6) var(--s4);
+}
+.standalone-top {
+  width: 100%;
+  max-width: 420px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.standalone-card {
+  width: 100%;
+  max-width: 420px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+  padding: var(--s5);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.standalone-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--s1) var(--s2);
+}
+.standalone-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+.code-display {
+  font-family: var(--font-code);
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}

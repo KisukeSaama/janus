@@ -1,0 +1,15 @@
+/* The setup flow: one column of form. Tokens only. */
+.setup {
+  max-width: 640px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s5);
+}
+.setup-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--s2);
+}
+.setup-foot > :first-child {
+  margin-right: auto;
+}

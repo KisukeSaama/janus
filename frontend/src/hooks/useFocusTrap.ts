@@ -10,7 +10,7 @@ export function useFocusTrap(ref: RefObject<HTMLElement | null>) {
     if (!node) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Tab') return;
-      const items = Array.from(node.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => el.offsetParent !== null);
+      const items = Array.from(node.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => !el.closest('[hidden], [inert]'));
       if (items.length === 0) return;
       const first = items[0];
       const last = items[items.length - 1];

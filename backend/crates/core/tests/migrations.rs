@@ -8,7 +8,7 @@ use sqlx::Row;
 async fn a_fresh_database_gets_every_migration_once() {
     let Some(db) = TestDb::create_empty().await else { return };
     let report = migrate::run(&db.pool).await.unwrap();
-    assert_eq!(report.applied, (1..=29).collect::<Vec<i64>>());
+    assert_eq!(report.applied, (1..=30).collect::<Vec<i64>>());
 
     let rows = sqlx::query(
         "SELECT installed_rank, version, description, type, script, checksum, installed_by, success \
@@ -17,7 +17,7 @@ async fn a_fresh_database_gets_every_migration_once() {
     .fetch_all(&db.pool)
     .await
     .unwrap();
-    assert_eq!(rows.len(), 29);
+    assert_eq!(rows.len(), 30);
     let first = &rows[0];
     assert_eq!(first.get::<i32, _>("installed_rank"), 1);
     assert_eq!(first.get::<String, _>("version"), "1");
@@ -27,7 +27,7 @@ async fn a_fresh_database_gets_every_migration_once() {
     assert_eq!(first.get::<String, _>("installed_by"), "janus");
     assert!(first.get::<bool, _>("success"));
     assert_eq!(first.get::<Option<i32>, _>("checksum"), Some(embedded().unwrap()[0].checksum));
-    assert_eq!(rows[28].get::<String, _>("version"), "29");
+    assert_eq!(rows[29].get::<String, _>("version"), "30");
 
     // The bootstrap row V7 inserts, renamed by V24's successors only at startup.
     let hash: String =
@@ -39,7 +39,7 @@ async fn a_fresh_database_gets_every_migration_once() {
 
     let again = migrate::run(&db.pool).await.unwrap();
     assert!(again.applied.is_empty());
-    assert_eq!(again.already_applied, 29);
+    assert_eq!(again.already_applied, 30);
     db.drop().await;
 }
 
@@ -53,10 +53,10 @@ async fn a_database_flyway_migrated_is_left_alone() {
 
     let report = migrate::run(&db.pool).await.unwrap();
     assert!(report.applied.is_empty());
-    assert_eq!(report.already_applied, 29);
+    assert_eq!(report.already_applied, 30);
     let count: i64 =
         sqlx::query_scalar("SELECT count(*) FROM flyway_schema_history").fetch_one(&db.pool).await.unwrap();
-    assert_eq!(count, 29);
+    assert_eq!(count, 30);
     db.drop().await;
 }
 
@@ -68,13 +68,13 @@ async fn a_partly_migrated_database_is_brought_up_to_date() {
     simulate_flyway(&db.pool, &all[..20]).await;
 
     let report = migrate::run(&db.pool).await.unwrap();
-    assert_eq!(report.applied, (21..=29).collect::<Vec<i64>>());
+    assert_eq!(report.applied, (21..=30).collect::<Vec<i64>>());
     let ranks: Vec<i32> =
         sqlx::query_scalar("SELECT installed_rank FROM flyway_schema_history ORDER BY installed_rank")
             .fetch_all(&db.pool)
             .await
             .unwrap();
-    assert_eq!(ranks, (1..=29).collect::<Vec<i32>>());
+    assert_eq!(ranks, (1..=30).collect::<Vec<i32>>());
     db.drop().await;
 }
 

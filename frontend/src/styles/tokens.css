@@ -1,0 +1,76 @@
+/*
+ * The tokens of DESIGN.md, verbatim. Nothing in the console states a colour, a radius or a spacing
+ * that is not one of these. Light is the base; `[data-theme="dark"]` is set on <html> by theme.js
+ * before first paint (stored choice, else the system's) and by ThemeProvider afterwards.
+ */
+:root,
+[data-theme='light'] {
+  --accent: #ff7527;
+  --accent-hover: #f96500;
+  --accent-soft: #fff1e8; /* pale tint of the accent: active item, focus ring */
+  --on-accent: #fff;
+
+  --canvas: #f7f8fa; /* page bg */
+  --surface: #fff; /* cards, sidebar, tables */
+  --surface-muted: #f3f4f6; /* table head, row hover */
+  --border: #e6e8ec;
+  --border-strong: #d3d7de; /* inputs */
+  --text: #14161a;
+  --text-muted: #5e6470;
+  --text-subtle: #6b7280;
+
+  --success: #17804a;
+  --success-soft: #e7f6ee;
+  --danger: #c8322b;
+  --danger-soft: #fdecea;
+  --warning: #a86400;
+  --warning-soft: #fdf3e1;
+
+  --radius-sm: 6px; /* badges, tags */
+  --radius: 8px; /* buttons, inputs, cards */
+  --radius-lg: 12px; /* popovers, modals */
+  --shadow-pop: 0 8px 24px rgba(20, 22, 26, 0.1);
+
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 24px;
+  --s6: 32px;
+  --s7: 48px;
+
+  /* Derived from the rules of DESIGN.md rather than new values: sizes it states in prose. */
+  --font: 'Inter Variable', Inter, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-code: ui-monospace, 'SF Mono', 'Cascadia Mono', Menlo, Consolas, monospace;
+  --control-h: 36px;
+  --sidebar-w: 220px;
+  --content-max: 1280px;
+  --ease: 140ms ease-out;
+  /* The dimmer behind a modal: the text colour, thinned. */
+  --scrim: color-mix(in srgb, var(--text) 40%, transparent);
+  /* Danger as the colour of text on a surface: the hue itself in light, lifted in dark (below). */
+  --danger-text: var(--danger);
+
+  color-scheme: light;
+}
+
+[data-theme='dark'] {
+  --canvas: #0e0f12;
+  --surface: #16181d;
+  --surface-muted: #1d2026;
+  --border: #272a31;
+  --border-strong: #353942;
+  --text: #eceef1;
+  --text-muted: #a0a6b1;
+  --text-subtle: #8b919c;
+  --accent-soft: color-mix(in srgb, var(--accent) 18%, transparent);
+  --success-soft: rgba(23, 128, 74, 0.18);
+  --danger-soft: rgba(200, 50, 43, 0.18);
+  --warning-soft: rgba(168, 100, 0, 0.2);
+  --shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.5);
+  --scrim: rgba(0, 0, 0, 0.6);
+  /* #c8322b on the dark surface is 3.4:1; mixed toward the text colour it clears 4.5:1. */
+  --danger-text: color-mix(in srgb, var(--danger) 55%, var(--text));
+
+  color-scheme: dark;
+}

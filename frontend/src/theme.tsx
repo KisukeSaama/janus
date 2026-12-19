@@ -1,48 +1,62 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 
-export type Theme = 'dark' | 'light';
+/** What the reader chose. `system` follows the operating system, and is the default. */
+export type ThemeChoice = 'system' | 'light' | 'dark';
+export type Theme = 'light' | 'dark';
+
+export const THEME_CHOICES: readonly ThemeChoice[] = ['system', 'light', 'dark'];
 
 const STORAGE_KEY = 'janus.theme';
+const DARK_QUERY = '(prefers-color-scheme: dark)';
 
-/**
- * Dark is the product default rather than a system echo: this console sits beside a terminal and an
- * editor, and the orange accent was drawn against a charcoal ground. Light stays a first-class
- * setting for anyone reading in a bright room.
- */
-export function readStoredTheme(): Theme {
-  return localStorage.getItem(STORAGE_KEY) === 'light' ? 'light' : 'dark';
+export function readStoredChoice(): ThemeChoice {
+  const stored = localStorage.getItem(STORAGE_KEY);
+  return stored === 'light' || stored === 'dark' ? stored : 'system';
 }
 
-/**
- * The browser's own bar, painted the colour of the page under it.
- *
- * These are `--c-canvas` in each theme, written as sRGB because a `<meta>` tag cannot read a custom
- * property. They were a warm grey pair belonging to no palette in this console: `theme.js` set the
- * right colour before first paint and this replaced it with a brown one the moment React mounted,
- * so a phone drew its status bar in a colour that appears nowhere on the screen below it.
- */
-const CHROME: Record<Theme, string> = { dark: '#0b0d10', light: '#f4f5f8' };
+/** jsdom and very old browsers have no `matchMedia`; they read as light. */
+const systemIsDark = () => typeof window.matchMedia === 'function' && window.matchMedia(DARK_QUERY).matches;
+
+export const resolveTheme = (choice: ThemeChoice): Theme =>
+  choice === 'system' ? (systemIsDark() ? 'dark' : 'light') : choice;
+
+/** `--canvas` of each theme, as sRGB: a <meta> tag cannot read a custom property. */
+const CHROME: Record<Theme, string> = { light: '#f7f8fa', dark: '#0e0f12' };
 
 function apply(theme: Theme) {
   document.documentElement.dataset.theme = theme;
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', CHROME[theme]);
 }
 
-const Context = createContext<{ theme: Theme; setTheme: (theme: Theme) => void } | null>(null);
+type ThemeContext = { choice: ThemeChoice; theme: Theme; setChoice: (choice: ThemeChoice) => void };
+
+const Context = createContext<ThemeContext | null>(null);
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [theme, setThemeState] = useState<Theme>(() => readStoredTheme());
+  const [choice, setChoiceState] = useState<ThemeChoice>(() => readStoredChoice());
+  const [theme, setTheme] = useState<Theme>(() => resolveTheme(readStoredChoice()));
 
   useEffect(() => {
     apply(theme);
   }, [theme]);
 
-  const setTheme = useCallback((next: Theme) => {
-    localStorage.setItem(STORAGE_KEY, next);
-    setThemeState(next);
+  // While the choice is "system", a change of the system's own setting is followed live.
+  useEffect(() => {
+    if (choice !== 'system' || typeof window.matchMedia !== 'function') return;
+    const list = window.matchMedia(DARK_QUERY);
+    const follow = () => setTheme(list.matches ? 'dark' : 'light');
+    list.addEventListener('change', follow);
+    return () => list.removeEventListener('change', follow);
+  }, [choice]);
+
+  const setChoice = useCallback((next: ThemeChoice) => {
+    if (next === 'system') localStorage.removeItem(STORAGE_KEY);
+    else localStorage.setItem(STORAGE_KEY, next);
+    setChoiceState(next);
+    setTheme(resolveTheme(next));
   }, []);
 
-  return <Context.Provider value={{ theme, setTheme }}>{children}</Context.Provider>;
+  return <Context.Provider value={{ choice, theme, setChoice }}>{children}</Context.Provider>;
 }
 
 export function useTheme() {

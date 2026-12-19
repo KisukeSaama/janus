@@ -1,0 +1,78 @@
+/*
+ * One stylesheet, in four layers. Tailwind is here for layout utilities only (flex, grid, gap, width),
+ * and its theme is emptied and refilled from the tokens, so a utility cannot name a colour, a size or
+ * a radius that DESIGN.md does not.
+ */
+@layer theme, base, components, utilities;
+
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/preflight.css' layer(base);
+@import 'tailwindcss/utilities.css' layer(utilities);
+
+@import './tokens.css';
+@import './base.css' layer(base);
+@import './kit.css' layer(components);
+@import './shell.css' layer(components);
+
+@theme inline {
+  --color-*: initial;
+  --color-transparent: transparent;
+  --color-current: currentColor;
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-soft: var(--accent-soft);
+  --color-on-accent: var(--on-accent);
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-surface-muted: var(--surface-muted);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-text: var(--text);
+  --color-text-muted: var(--text-muted);
+  --color-text-subtle: var(--text-subtle);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+
+  --font-*: initial;
+  --font-sans: var(--font);
+  --font-mono: var(--font-code);
+
+  --font-weight-*: initial;
+  --font-weight-normal: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
+
+  /* Type is set with the .t-* classes of base.css, never with a size utility. */
+  --text-*: initial;
+  --tracking-*: initial;
+  --leading-*: initial;
+  --shadow-*: initial;
+  --inset-shadow-*: initial;
+  --drop-shadow-*: initial;
+  --blur-*: initial;
+
+  /* Radii are the .r-* utilities below: the token names collide with Tailwind's own. */
+  --radius-*: initial;
+
+  /* p-1 is 4px, p-4 is 16px: every step a multiple of the 4px grid. */
+  --spacing: 4px;
+
+  --breakpoint-*: initial;
+  --breakpoint-md: 900px;
+  --breakpoint-lg: 1280px;
+}
+
+@utility r-sm {
+  border-radius: var(--radius-sm);
+}
+@utility r-md {
+  border-radius: var(--radius);
+}
+@utility r-lg {
+  border-radius: var(--radius-lg);
+}

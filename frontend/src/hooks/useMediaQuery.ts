@@ -11,7 +11,7 @@ import { useCallback, useSyncExternalStore } from 'react';
 const LISTS = new Map<string, MediaQueryList>();
 
 function listFor(query: string): MediaQueryList | null {
-  if (typeof window === 'undefined') return null;
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return null;
   let list = LISTS.get(query);
   if (!list) {
     list = window.matchMedia(query);
@@ -35,4 +35,5 @@ export function useMediaQuery(query: string): boolean {
   return useSyncExternalStore(subscribe, snapshot, () => false);
 }
 
-export const WIDE = '(min-width: 60rem)';
+/** Below this the sidebar becomes a top bar with a menu (the same figure as shell.css). */
+export const NARROW = '(max-width: 899px)';

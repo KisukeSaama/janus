@@ -65,6 +65,12 @@ export type Application = {
    * registered by an assistant holds no usable key before then, since nobody was ever shown one.
    */
   enrolledAt?: string | null;
+  /**
+   * Its latest call through the gateway. Null when it never made one, which is what "never seen"
+   * means. Only the list states it: the answer to a write leaves it out, and then nothing is
+   * claimed either way until the list is read again.
+   */
+  lastCallAt?: string | null;
   /** Where it was registered: in this console, which showed its key once, or by an assistant over MCP. */
   createdVia?: 'console' | 'mcp';
   createdAt: string;
@@ -209,6 +215,8 @@ export type Grant = {
   graphqlOperations?: GraphQlOperation[];
   /** The GraphQL root fields its operations may select. Empty, or absent, is all of them. */
   graphqlRootFields?: string[];
+  /** The latest call this service made to this API. Null when there was none. */
+  lastCallAt?: string | null;
   createdAt: string;
   updatedAt?: string;
 };
@@ -228,14 +236,26 @@ export type Audit = {
   occurredAt: string;
   actorType: string;
   actorId?: string;
+  /** The login of whoever made a change, or the name an assistant gave itself. */
+  actorLabel?: string;
+  /** The API a call went to, or a change was about. */
+  providerId?: string;
   action: string;
   outcome: string;
   requestMethod?: string;
   requestPath?: string;
   statusCode?: number;
   detail?: string;
+  /** How long a call took, end to end. Null on a change, and on calls recorded before it was measured. */
+  durationMs?: number | null;
   correlationId: string;
 };
+
+/** Which half of the journal: calls through the gateway, or changes made in the console and by assistants. */
+export type AuditKind = 'gateway' | 'admin';
+
+/** Calls through the gateway over a window, counted by the server. */
+export type AuditSummary = { calls: number; failed: number };
 
 export type AuditPage = {
   content: Audit[];
@@ -341,6 +361,20 @@ export type Enrollment = {
   otherPending: number;
   /** Whether this service already received a key once, which makes this a re-key rather than a first boot. */
   alreadyEnrolled: boolean;
+};
+
+/**
+ * A key request still open on one of the account's services, as the console lists them. It carries
+ * no code of any kind: the person types the one their service printed, on the approval page, and
+ * that is the check that the request is theirs.
+ */
+export type PendingEnrollment = {
+  applicationId: string;
+  applicationName: string;
+  status: 'pending' | 'approved';
+  requestedAt: string;
+  expiresAt: string;
+  requesterAddress: string | null;
 };
 
 export type EnrollmentStatus = 'pending' | 'approved' | 'denied' | 'delivered' | 'expired';

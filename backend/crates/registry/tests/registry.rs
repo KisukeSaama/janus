@@ -614,6 +614,122 @@ async fn grants_refuse_records_that_are_not_the_callers() {
     e.db.drop().await;
 }
 
+/// One journal line about a service, as the gateway (or anything else) would have written it.
+async fn journalled(e: &Env, owner: Uuid, application: &Value, provider: Option<Uuid>, action: &str, at: &str) {
+    sqlx::query(
+        "INSERT INTO audit_events (id, occurred_at, actor_type, actor_id, owner_id, action, outcome, provider_id, \
+         request_method, request_path, status_code, correlation_id) \
+         VALUES ($1, $2::timestamptz, 'APPLICATION', $3, $4, $5, 'SUCCESS', $6, 'GET', '/v1/x', 200, 'c')",
+    )
+    .bind(Uuid::new_v4())
+    .bind(at)
+    .bind(application.as_str().unwrap())
+    .bind(owner)
+    .bind(action)
+    .bind(provider)
+    .execute(&e.db.pool)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn the_lists_say_when_a_service_last_called_and_only_to_its_owner() {
+    let Some(e) = env().await else { return };
+    let bob: Uuid =
+        sqlx::query_scalar("SELECT id FROM accounts WHERE username = 'bob'").fetch_one(&e.db.pool).await.unwrap();
+    let (orders, mailer, idle) =
+        (e.app_for("ana", "orders").await, e.app_for("ana", "mailer").await, e.app_for("ana", "idle").await);
+    let billing = e.provider("billing", "BEARER", false, false).await;
+    let mail = e.provider("mail", "BEARER", false, false).await;
+    let billing_key = e.credential_for("ana", billing, "BEARER", Some("a")).await;
+    let mail_key = e.credential_for("ana", mail, "BEARER", Some("b")).await;
+    let mut grants = std::collections::HashMap::new();
+    for (name, app, provider, credential) in [
+        ("orders-billing", &orders, billing, &billing_key),
+        ("orders-mail", &orders, mail, &mail_key),
+        ("mailer-mail", &mailer, mail, &mail_key),
+    ] {
+        let body = json!({"applicationId": app["id"], "providerId": provider, "credentialId": credential["id"], "enabled": true});
+        let r = e.post("ana", "/api/admin/grants", body).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+        // What a change answers is the record; only the lists say when it was last used.
+        assert!(r.body.get("lastCallAt").is_none());
+        grants.insert(r.body["id"].as_str().unwrap().to_string(), name);
+    }
+    assert!(orders.get("lastCallAt").is_none());
+
+    // Before any call, "never" is a value, not an absence.
+    let r = e.get("ana", "/api/admin/applications").await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    assert!(r.body.as_array().unwrap().iter().all(|a| a.get("lastCallAt") == Some(&Value::Null)), "{}", r.text);
+    let r = e.get("ana", "/api/admin/grants").await;
+    assert!(r.body.as_array().unwrap().iter().all(|g| g.get("lastCallAt") == Some(&Value::Null)), "{}", r.text);
+
+    let call = "GATEWAY_REQUEST";
+    journalled(&e, e.ana, &orders["id"], Some(billing), call, "2026-08-01T05:00:00Z").await;
+    journalled(&e, e.ana, &orders["id"], Some(billing), call, "2026-08-01T07:00:00Z").await;
+    journalled(&e, e.ana, &orders["id"], Some(billing), call, "2026-08-01T06:00:00Z").await;
+    // A call that reached no API counts for the service and for none of its grants.
+    journalled(&e, e.ana, &orders["id"], None, call, "2026-08-01T07:30:00Z").await;
+    journalled(&e, e.ana, &mailer["id"], Some(mail), call, "2026-08-01T06:30:00Z").await;
+    // An API that has since left the catalogue was called all the same.
+    journalled(&e, e.ana, &mailer["id"], Some(Uuid::new_v4()), call, "2026-08-01T06:45:00Z").await;
+    // Not calls: something else journalled about a service, later than every call.
+    journalled(&e, e.ana, &idle["id"], None, "ENROLLMENT_REQUESTED", "2026-08-01T09:00:00Z").await;
+    journalled(&e, e.ana, &orders["id"], Some(mail), "ENROLLMENT_REQUESTED", "2026-08-01T09:00:00Z").await;
+    journalled(&e, e.ana, &mailer["id"], None, "ENROLLMENT_REQUESTED", "2026-08-01T09:00:00Z").await;
+    // Not ana's: the same service and API in somebody else's journal, later still.
+    journalled(&e, bob, &orders["id"], Some(billing), call, "2026-08-01T10:00:00Z").await;
+    journalled(&e, bob, &orders["id"], Some(mail), call, "2026-08-01T10:00:00Z").await;
+    journalled(&e, bob, &idle["id"], None, call, "2026-08-01T10:00:00Z").await;
+
+    let r = e.get("ana", "/api/admin/applications").await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    let last = |name: &str| {
+        let found = r.body.as_array().unwrap().iter().find(|a| a["name"] == name).unwrap();
+        found["lastCallAt"].clone()
+    };
+    assert_eq!(last("orders"), "2026-08-01T07:30:00Z");
+    assert_eq!(last("mailer"), "2026-08-01T06:45:00Z");
+    assert_eq!(last("idle"), Value::Null);
+    // The record itself is unchanged beside it.
+    let listed = r.body.as_array().unwrap().iter().find(|a| a["name"] == "orders").unwrap();
+    for (field, value) in orders.as_object().unwrap() {
+        assert_eq!(&listed[field], value, "{field}");
+    }
+
+    let r = e.get("ana", "/api/admin/grants").await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    let last: std::collections::HashMap<&str, Value> = r
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| (grants[g["id"].as_str().unwrap()], g["lastCallAt"].clone()))
+        .collect();
+    assert_eq!(last["orders-billing"], "2026-08-01T07:00:00Z");
+    assert_eq!(last["orders-mail"], Value::Null);
+    assert_eq!(last["mailer-mail"], "2026-08-01T06:30:00Z");
+
+    // Somebody else's lists carry their own services and their own calls, and nothing of ana's.
+    let theirs = e.app_for("bob", "orders").await;
+    journalled(&e, bob, &theirs["id"], None, call, "2026-08-01T08:00:00Z").await;
+    journalled(&e, e.ana, &theirs["id"], None, call, "2026-08-01T11:00:00Z").await;
+    let r = e.get("bob", "/api/admin/applications").await;
+    assert_eq!(r.body.as_array().unwrap().len(), 1, "{}", r.text);
+    assert_eq!(r.body[0]["id"], theirs["id"]);
+    assert_eq!(r.body[0]["lastCallAt"], "2026-08-01T08:00:00Z");
+    assert!(!r.text.contains("07:30:00") && !r.text.contains("mailer"), "{}", r.text);
+    assert_eq!(e.get("bob", "/api/admin/grants").await.text, "[]");
+
+    // What the MCP tools answer from is the plain list, which says nothing about traffic.
+    let plain = janus_registry::applications::list(&e.state, &e.user(e.ana, "ana")).await.unwrap();
+    assert!(!serde_json::to_string(&plain).unwrap().contains("lastCallAt"));
+    let plain = janus_registry::grants::list(&e.state, &e.user(e.ana, "ana")).await.unwrap();
+    assert!(!serde_json::to_string(&plain).unwrap().contains("lastCallAt"));
+    e.db.drop().await;
+}
+
 // ------------------------------------------------------------------ credentials
 
 #[tokio::test]

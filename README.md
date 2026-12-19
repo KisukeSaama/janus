@@ -155,7 +155,9 @@ Announcements are read in the console at `GET /api/admin/notifications`, which c
 
 Create all records through the console or the administration API. The create-application response is the only response that contains its API key.
 
-The console carries the caller's side of this at `/documentation`: what a client service sends, what it may call, what each refusal means, and the same request in cURL, PHP, JavaScript, Python, and Java. Its examples are built from the connections this deployment actually holds, so hand a developer that address rather than a copy of these snippets.
+The console shows two objects, **Services** (what calls) and **APIs** (what is called), and says the rest in their terms: an API holds its *secret*, a service holds its *key* and the list of APIs it may call (an *access*, the grant of the schema). Its screens are Overview (what needs somebody), Services, APIs, Activity (calls and the administration journal), Settings (Accounts, Assistants, Deployment) and Documentation; "Connect a service" (`/setup`) creates an API, a service and the access between them in one pass. The map is at the end of [DESIGN.md](DESIGN.md).
+
+The console carries the caller's side of this at `/docs`: what a client service sends, what it may call, what each refusal means, and the same request in cURL, PHP, JavaScript, Python, and Java. Its examples are built from the services and APIs this deployment actually holds, so hand a developer that address rather than a copy of these snippets.
 
 ```bash
 # Register an application
@@ -287,7 +289,7 @@ deployment sets nothing here. They are for a deployment that runs the image some
 
 **Register `{JANUS_PUBLIC_URL}/oauth/callback` with every provider** as the redirect URL, or the
 authorisation is refused for a redirect nobody declared. The console shows the exact address on the
-authorisation step and warns when it is still the localhost default; the server logs the same warning
+page of the API, beside its sign-in, and warns when it is still the localhost default; the server logs the same warning
 at startup.
 
 What happens then: the console sends the operator to the provider with a single-use `state` and a
@@ -334,7 +336,7 @@ console**: registering those APIs and granting them. The file is written by the 
 downloaded from the console and the one fetched over MCP are the same file. It is dated, and tells an
 agent that a listed API refused with 403 `grant_missing` means the file is stale — fetch it again,
 do not work around it; and that an API it lacks may be registered over MCP with the operator's
-agreement, or asked for otherwise. Both are documented in the console under **Reference → AI coding**.
+agreement, or asked for otherwise. Both are documented in the console under **Documentation → AI coding** (`/docs/ai`).
 
 ```sh
 claude mcp add --transport http janus https://janus.example.com/mcp
@@ -514,7 +516,7 @@ Four surfaces, for four different questions.
 - `GET /actuator/health` is open, for orchestrator probes, and says nothing beyond up or down.
 - `POST /api/admin/providers/{id}/ping` asks one registered API whether it is still there. A `HEAD` of its base URL, no credential presented and no path appended, sent through the gateway's own client so the same address rules apply, with its own short deadline. Whatever comes back — including `401` or `404` — counts as reachable: what this separates is a destination that cannot be talked to at all (a name that stopped resolving, an expired certificate, a host that stopped listening) from one that is answering and refusing, which is diagnosed on the credential instead. Administrators only, since the catalogue entry is theirs and the probe leaves the deployment.
 - `GET /actuator/metrics/janus.gateway.requests` requires a super administrator and answers in the Actuator format the Java service used: a timer tagged by provider slug, outcome, cache result, status and GraphQL operation kind, narrowed with `?tag=name:value`. The request path is deliberately never a tag: one time series per URL is how a metrics backend is brought down, and per-path detail is what the audit log is for. The slug is only tagged once a provider was actually resolved, so an unknown destination cannot mint series either.
-- The audit stream answers what happened to one request. Every response carries `X-Janus-Correlation-Id`, the same identifier appears in the application logs, and the console can filter the log by outcome.
+- The audit stream answers what happened to one request. Every response carries `X-Janus-Correlation-Id`, the same identifier appears in the application logs, and the console can filter the log by outcome, by kind (proxied calls or changes), by service, by API and by text. A proxied call is journalled with how long it took.
 
 Gateway audit events are written off the request path by a bounded single writer that inserts them in batches (up to 256 rows per statement, or whatever arrived within 20 ms). When the queue is full the call waits for room rather than dropping the event, and shutdown drains the queue, so a proxied call does not pay for an insert before it can answer and no event is lost to a normal stop.
 

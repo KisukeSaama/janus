@@ -1,27 +1,21 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Notification } from '../../api';
-import { I18nProvider } from '../../i18n';
+import { answer, at, renderWithProviders } from '../../test/render';
+
 import { NotificationsMenu } from './NotificationsMenu';
 
 /**
- * The feed carries deadlines and onboarding alerts side by side. Each alert says what it means and
- * leads to the one page where it is acted on.
+ * The feed carries deadlines and alerts side by side. Each says how serious it is in words, what it
+ * is about, and leads to the one place where it is acted on.
  */
 
+const SOON = new Date(Date.now() + 5 * 86_400_000 + 3_600_000).toISOString();
+
 const ITEMS: Notification[] = [
-  {
-    id: 'n1',
-    kind: 'ENROLLMENT_REQUESTED_AGAIN',
-    severity: 'WARN',
-    applicationId: 'a1',
-    applicationName: 'billing-worker',
-    createdAt: '2026-12-19T08:00:00Z',
-  },
+  { id: 'n1', kind: 'ENROLLMENT_REQUESTED_AGAIN', severity: 'WARN', applicationId: 'a1', applicationName: 'billing-worker', createdAt: '2026-12-19T08:00:00Z' },
   {
     id: 'n2',
     kind: 'ENROLLMENT_DELIVERED',
@@ -30,22 +24,10 @@ const ITEMS: Notification[] = [
     applicationName: 'billing-worker',
     detail: '203.0.113.7',
     createdAt: '2026-12-19T07:00:00Z',
+    readAt: '2026-12-19T07:30:00Z',
   },
-  {
-    id: 'n3',
-    kind: 'CREDENTIAL_REQUEST_EXPIRED',
-    severity: 'INFO',
-    credentialName: 'stripe',
-    providerName: 'Stripe',
-    createdAt: '2026-12-19T06:00:00Z',
-  },
-  {
-    id: 'n4',
-    kind: 'MCP_GRANT_CEILING',
-    severity: 'INFO',
-    detail: 'Claude Code',
-    createdAt: '2026-12-19T05:00:00Z',
-  },
+  { id: 'n3', kind: 'CREDENTIAL_REQUEST_EXPIRED', severity: 'INFO', credentialName: 'stripe', providerName: 'Stripe', createdAt: '2026-12-19T06:00:00Z' },
+  { id: 'n4', kind: 'MCP_GRANT_CEILING', severity: 'INFO', detail: 'Claude Code', createdAt: '2026-12-19T05:00:00Z' },
   {
     id: 'n5',
     kind: 'CREDENTIAL_EXPIRY',
@@ -54,114 +36,138 @@ const ITEMS: Notification[] = [
     credentialId: 'c9',
     credentialName: 'github',
     providerName: 'GitHub',
-    expiresAt: '2026-12-24T00:00:00Z',
+    expiresAt: SOON,
     createdAt: '2026-12-19T04:00:00Z',
   },
   { id: 'n6', kind: 'SOMETHING_NEW', severity: 'INFO', createdAt: '2026-12-19T03:00:00Z' },
-  {
-    id: 'n7',
-    kind: 'ENROLLMENT_REPLAYED',
-    severity: 'CRITICAL',
-    applicationId: 'a2',
-    applicationName: 'ledger',
-    detail: '198.51.100.4',
-    createdAt: '2026-12-19T02:00:00Z',
-  },
+  { id: 'n7', kind: 'ENROLLMENT_REPLAYED', severity: 'CRITICAL', applicationId: 'a2', applicationName: 'ledger', detail: '198.51.100.4', createdAt: '2026-12-19T02:00:00Z' },
   { id: 'n8', kind: 'constructor', severity: 'unheard-of', createdAt: '2026-12-19T01:00:00Z' },
 ];
 
 const fetchMock = vi.fn();
+let feed: { items: Notification[]; unread: number } | number;
 
 beforeEach(() => {
+  feed = { items: ITEMS, unread: 7 };
   fetchMock.mockReset();
-  fetchMock.mockResolvedValue({
-    ok: true,
-    status: 200,
-    headers: { get: () => null },
-    json: async () => ({ items: ITEMS, unread: ITEMS.length }),
-  } as unknown as Response);
+  fetchMock.mockImplementation((path: string, init?: RequestInit) => {
+    const url = String(path);
+    const method = init?.method ?? 'GET';
+    if (url.endsWith('/notifications/read')) return Promise.resolve(answer(200, { items: ITEMS.map((i) => ({ ...i, readAt: 'now' })), unread: 0 }));
+    if (method === 'DELETE') return Promise.resolve(answer(204));
+    if (url.endsWith('/notifications')) return Promise.resolve(typeof feed === 'number' ? answer(feed) : answer(200, feed));
+    if (url.endsWith('/credentials')) return Promise.resolve(answer(200, [{ id: 'c9', providerId: 'p-github', providerName: 'GitHub' }]));
+    return Promise.resolve(answer(200, []));
+  });
   vi.stubGlobal('fetch', fetchMock);
+  localStorage.setItem('janus.locale', 'en');
 });
 
-afterEach(() => window.history.replaceState(null, '', '/'));
+afterEach(() => at('/'));
 
-function Wrapper({ children }: { children: ReactNode }) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return (
-    <QueryClientProvider client={client}>
-      <I18nProvider>{children}</I18nProvider>
-    </QueryClientProvider>
-  );
-}
-
-async function open(onNavigate = vi.fn()) {
+async function open(name: RegExp = /notifications, 7 unread/i) {
   const user = userEvent.setup();
-  render(<NotificationsMenu onNavigate={onNavigate} />, { wrapper: Wrapper });
-  await user.click(await screen.findByRole('button', { name: /notifications.*unread|notifications.*non lues/i }));
-  return { user, dialog: screen.getByRole('dialog'), onNavigate };
+  renderWithProviders(<NotificationsMenu />);
+  await user.click(await screen.findByRole('button', { name }));
+  return { user, panel: within(screen.getByRole('dialog', { name: 'Notifications' })) };
 }
+
+const item = (panel: ReturnType<typeof within>, text: RegExp | string) => within((panel.getByText(text) as HTMLElement).closest('li')!);
 
 describe('NotificationsMenu', () => {
-  it('says what each alert means beside the deadlines it always carried', async () => {
-    const { dialog } = await open();
-
-    expect(within(dialog).getByText(/billing-worker asked for a key again|billing-worker a redemandé une clé/i)).toBeInTheDocument();
-    expect(within(dialog).getByText(/take its place|prendre sa place/i)).toBeInTheDocument();
-    expect(within(dialog).getByText(/billing-worker received its key|billing-worker a reçu sa clé/i)).toBeInTheDocument();
-    expect(within(dialog).getByText('203.0.113.7')).toBeInTheDocument();
-    expect(within(dialog).getByText(/request for stripe lapsed|demande pour stripe a expiré/i)).toBeInTheDocument();
-    expect(within(dialog).getByText(/daily limit|limite quotidienne/i)).toBeInTheDocument();
-    // The deadline still reads as one, and an unknown kind in the backend's words.
-    expect(within(dialog).getByText('github')).toBeInTheDocument();
-    expect(within(dialog).getByText('something new')).toBeInTheDocument();
+  it('counts the unread on the bell, with the plural the language asks for', async () => {
+    feed = { items: [ITEMS[0]], unread: 1 };
+    renderWithProviders(<NotificationsMenu />);
+    expect(await screen.findByRole('button', { name: 'Notifications, 1 unread' })).toBeInTheDocument();
   });
 
-  it('says each item’s severity in words, in the tone the deadlines already use', async () => {
-    const { dialog } = await open();
-    const item = (text: RegExp | string) => within(dialog).getByText(text).closest('li')!;
-
-    const replayed = item(/used code for ledger|code déjà utilisé pour ledger/i);
-    expect(replayed).toHaveTextContent(/critical|critique/i);
-    expect(replayed.querySelector('svg')).toHaveClass('text-bad');
-
-    const again = item(/billing-worker asked for a key again|billing-worker a redemandé une clé/i);
-    expect(again).toHaveTextContent(/warning|avertissement/i);
-    expect(again.querySelector('svg')).toHaveClass('text-warn');
-
-    // The deadline keeps its stage's tone; an unknown severity reads as information, and an unknown
-    // kind named like something every object has is still only an unknown kind.
-    expect(item('github').querySelector('svg')).toHaveClass('text-warn');
-    expect(item(/^constructor$/i)).toHaveTextContent(/information/i);
+  it('counts in French too', async () => {
+    localStorage.setItem('janus.locale', 'fr');
+    feed = { items: ITEMS, unread: 2 };
+    renderWithProviders(<NotificationsMenu />);
+    expect(await screen.findByRole('button', { name: 'Notifications, 2 non lues' })).toBeInTheDocument();
   });
 
-  it('names the API beside a credential an alert is about', async () => {
-    const { dialog } = await open();
+  it('says what happened and to which object, beside the deadlines', async () => {
+    const { panel } = await open();
 
-    const lapsed = within(dialog).getByText(/request for stripe lapsed|demande pour stripe a expiré/i).closest('li')!;
-    expect(within(lapsed).getByText('Stripe')).toBeInTheDocument();
+    expect(await panel.findByText('billing-worker asks for a key again')).toBeInTheDocument();
+    expect(panel.getByText('billing-worker collected its key')).toBeInTheDocument();
+    expect(panel.getByText('203.0.113.7')).toBeInTheDocument();
+    expect(panel.getByText('The secret request for Stripe lapsed')).toBeInTheDocument();
+    expect(panel.getByText(/daily limit/i)).toBeInTheDocument();
+    expect(panel.getByText(/The secret of GitHub expires in 5 days/)).toBeInTheDocument();
+    // A kind this console does not know is said in the server's words.
+    expect(panel.getByText('something new')).toBeInTheDocument();
   });
 
-  it('leads a key request alert to the enrollment page', async () => {
-    const { user, dialog } = await open();
+  it('says each item’s severity in words', async () => {
+    const { panel } = await open();
 
-    await user.click(within(dialog).getByRole('button', { name: /review a key request|examiner une demande de clé/i }));
+    expect(item(panel, /used key code for ledger/i).getByText('Critical')).toBeInTheDocument();
+    expect(item(panel, /asks for a key again/i).getByText('Warning')).toBeInTheDocument();
+    // The deadline takes its stage's severity; an unknown severity reads as information, and an
+    // unknown kind named like something every object has is still only an unknown kind.
+    expect(item(panel, /secret of GitHub/i).getByText('Warning')).toBeInTheDocument();
+    expect(item(panel, /^constructor$/).getByText('Info')).toBeInTheDocument();
+  });
 
+  it('leads each item to the exact place it is acted on', async () => {
+    const { panel } = await open();
+    await panel.findByText(/asks for a key again/i);
+
+    expect(item(panel, /asks for a key again/i).getByRole('link', { name: 'Review request' })).toHaveAttribute('href', '/enroll');
+    expect(item(panel, /collected its key/i).getByRole('link', { name: 'Open service' })).toHaveAttribute('href', '/services/a1');
+    expect(item(panel, /used key code for ledger/i).getByRole('link', { name: 'Open service' })).toHaveAttribute('href', '/services/a2');
+    expect(item(panel, /daily limit/i).getByRole('link', { name: 'Open assistants' })).toHaveAttribute('href', '/settings/assistants');
+    // A secret is replaced on its API's page; one that is gone leads to the list.
+    await waitFor(() =>
+      expect(item(panel, /secret of GitHub/i).getByRole('link', { name: 'Replace secret' })).toHaveAttribute('href', '/apis/p-github'),
+    );
+    expect(item(panel, /request for Stripe lapsed/i).getByRole('link', { name: 'Open API' })).toHaveAttribute('href', '/apis');
+  });
+
+  it('follows a link without reloading, and closes', async () => {
+    const { user, panel } = await open();
+
+    await user.click(await panel.findByRole('link', { name: 'Review request' }));
     expect(window.location.pathname).toBe('/enroll');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
-  it('leads the other alerts to the page that holds their record', async () => {
-    const { user, dialog, onNavigate } = await open();
+  it('marks everything read only when asked', async () => {
+    const { user, panel } = await open();
+    await panel.findByText(/asks for a key again/i);
+    expect(fetchMock.mock.calls.some(([path]) => String(path).endsWith('/notifications/read'))).toBe(false);
 
-    await user.click(within(dialog).getAllByRole('button', { name: /open your applications|ouvrir vos applications/i })[0]);
-    expect(onNavigate).toHaveBeenLastCalledWith('applications');
+    await user.click(panel.getByRole('button', { name: 'Mark all read' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Notifications' })).toBeInTheDocument());
+    const [path, init] = fetchMock.mock.calls.find(([p]) => String(p).endsWith('/notifications/read'))!;
+    expect(path).toBe('/api/admin/notifications/read');
+    expect(init.method).toBe('POST');
+    expect(panel.queryByRole('button', { name: 'Mark all read' })).not.toBeInTheDocument();
+  });
 
-    await user.click(await screen.findByRole('button', { name: /notifications/i }));
-    await user.click(screen.getByRole('button', { name: /open your apis|ouvrir vos api/i }));
-    expect(onNavigate).toHaveBeenLastCalledWith('credentials');
+  it('dismisses one item', async () => {
+    const { user, panel } = await open();
 
-    await user.click(await screen.findByRole('button', { name: /notifications/i }));
-    await user.click(screen.getByRole('button', { name: /open ai coding|ouvrir codage par ia/i }));
-    expect(onNavigate).toHaveBeenLastCalledWith('agents');
+    await user.click(await panel.findByRole('button', { name: /dismiss: billing-worker asks for a key again/i }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([path, init]) => path === '/api/admin/notifications/n1' && init?.method === 'DELETE')).toBe(true));
+  });
+
+  it('says so when there is nothing', async () => {
+    feed = { items: [], unread: 0 };
+    const { panel } = await open(/^notifications$/i);
+    expect(await panel.findByText('No notifications')).toBeInTheDocument();
+  });
+
+  it('says plainly that the feed could not be loaded, and retries', async () => {
+    feed = 500;
+    const { user, panel } = await open(/^notifications$/i);
+
+    expect(await panel.findByRole('alert')).toHaveTextContent(/could not be loaded/i);
+    feed = { items: [], unread: 0 };
+    await user.click(panel.getByRole('button', { name: /retry/i }));
+    expect(await panel.findByText('No notifications')).toBeInTheDocument();
   });
 });

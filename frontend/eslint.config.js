@@ -25,6 +25,11 @@ export default tseslint.config(
     },
   },
   {
+    // Providers that export their hook beside them, and test helpers: fast refresh is not the point.
+    files: ['src/i18n/**', 'src/theme.tsx', 'src/test/**'],
+    rules: { 'react-refresh/only-export-components': 'off' },
+  },
+  {
     files: ['*.config.{js,ts}'],
     languageOptions: { globals: globals.node },
   },

@@ -1,28 +1,37 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { en, type Dictionary, type Messages } from './en';
+
+import * as format from '../lib/format';
+
+import { en } from './en';
 import { fr } from './fr';
+import type { Messages } from './types';
 
 export const LOCALES = ['en', 'fr'] as const;
 export type Locale = (typeof LOCALES)[number];
 
 export const LOCALE_NAMES: Record<Locale, string> = { en: 'English', fr: 'Français' };
 
-// No assertion here, deliberately. `fr as Dictionary` claimed a translation was made of the very
-// string literals `en` is made of, which is untrue and is exactly the kind of statement that stops
-// the compiler from reporting the next thing that is. `Messages` is what both tables actually are.
-const DICTIONARIES: Record<Locale, Messages> = { en, fr };
+export type Dictionary = typeof en;
+
+const DICTIONARIES: Record<Locale, Messages<Dictionary>> = { en, fr };
 const STORAGE_KEY = 'janus.locale';
 
 type Paths<T> = {
   [K in keyof T & string]: T[K] extends string ? K : `${K}.${Paths<T[K]>}`;
 }[keyof T & string];
 
+/** Every message, plural variants included (`…#one`). `tc` takes the key without the suffix. */
 export type MessageKey = Paths<Dictionary>;
-type Params = Record<string, string | number>;
+/** The keys `tc` accepts: those that exist with an `#other` form. */
+export type CountKey = MessageKey extends infer K ? (K extends `${infer Base}#other` ? Base : never) : never;
+export type Params = Record<string, string | number>;
 
-function read(dictionary: Messages, key: string): string | undefined {
+export type Translate = (key: MessageKey, params?: Params) => string;
+export type TranslateCount = (key: CountKey, count: number, params?: Params) => string;
+
+function read(dictionary: object, key: string): string | undefined {
   const value = key.split('.').reduce<unknown>((node, part) => {
-    if (node && typeof node === 'object' && part in node) return (node as Record<string, unknown>)[part];
+    if (node && typeof node === 'object' && Object.hasOwn(node, part)) return (node as Record<string, unknown>)[part];
     return undefined;
   }, dictionary);
   return typeof value === 'string' ? value : undefined;
@@ -30,9 +39,7 @@ function read(dictionary: Messages, key: string): string | undefined {
 
 function fill(template: string, params?: Params): string {
   if (!params) return template;
-  return template.replace(/\{(\w+)\}/g, (match, name: string) =>
-    name in params ? String(params[name]) : match,
-  );
+  return template.replace(/\{(\w+)\}/g, (match, name: string) => (name in params ? String(params[name]) : match));
 }
 
 function detect(): Locale {
@@ -46,21 +53,42 @@ function detect(): Locale {
   return 'en';
 }
 
-type I18n = {
+/** The translators for one locale, outside React: what the provider hands out, and what tests call. */
+export function createTranslator(locale: Locale) {
+  const dictionary = DICTIONARIES[locale];
+  const plural = new Intl.PluralRules(locale);
+  const t: Translate = (key, params) => fill(read(dictionary, key) ?? read(en, key) ?? key, params);
+  const tc: TranslateCount = (key, count, params) => {
+    const message =
+      read(dictionary, `${key}#${plural.select(count)}`) ??
+      read(dictionary, `${key}#other`) ??
+      read(en, `${key}#other`) ??
+      key;
+    return fill(message, { count: format.formatNumber(count, locale), ...params });
+  };
+  /**
+   * The label of a backend enum value kept under `group` (a key prefix such as `common.authType`),
+   * with a readable fallback for a value this console does not know yet.
+   */
+  const tEnum = (group: string, value: string) =>
+    read(dictionary, `${group}.${value}`) ?? read(en, `${group}.${value}`) ?? value.replaceAll('_', ' ').toLowerCase();
+  return { t, tc, tEnum };
+}
+
+type I18n = ReturnType<typeof createTranslator> & {
   locale: Locale;
   setLocale: (locale: Locale) => void;
-  /** Look up a message, interpolating `{name}` placeholders. */
-  t: (key: MessageKey, params?: Params) => string;
-  /** Plural variant lookup: `key#one` / `key#other` chosen by the locale's rules. */
-  tc: (key: string, count: number, params?: Params) => string;
-  /** Backend enum label with a readable fallback for values this console does not know yet. */
-  tEnum: (group: 'authType' | 'actor' | 'outcome' | 'action', value: string) => string;
+  /** 12 Mar 2026 */
   formatDate: (iso: string) => string;
-  formatTimestamp: (iso: string) => string;
+  /** 12 Mar 2026, 14:05 */
+  formatDateTime: (iso: string) => string;
+  /** 14:05 */
   formatTime: (iso: string) => string;
   formatNumber: (value: number) => string;
-  /** "3 months ago" / "il y a 3 mois", picking the largest unit that still reads naturally. */
-  formatAge: (iso: string) => string;
+  /** "3 months ago" / "il y a 3 mois"; "in 2 days" for a date ahead. */
+  formatRelative: (iso: string) => string;
+  /** 84 ms, 1.2 s */
+  formatDuration: (millis: number) => string;
 };
 
 const Context = createContext<I18n | null>(null);
@@ -77,62 +105,20 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     setLocaleState(next);
   }, []);
 
-  const value = useMemo<I18n>(() => {
-    const dictionary = DICTIONARIES[locale];
-    const t = (key: MessageKey, params?: Params) =>
-      fill(read(dictionary, key) ?? read(en, key) ?? key, params);
-
-    const dateFormat = new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'short', day: '2-digit' });
-    const timestampFormat = new Intl.DateTimeFormat(locale, {
-      month: 'short',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-      hour12: false,
-    });
-    const timeFormat = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', hour12: false });
-    const numberFormat = new Intl.NumberFormat(locale);
-    const plural = new Intl.PluralRules(locale);
-    const relative = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' });
-    const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
-      ['year', 365 * 86400],
-      ['month', 30 * 86400],
-      ['day', 86400],
-      ['hour', 3600],
-      ['minute', 60],
-    ];
-
-    return {
+  const value = useMemo<I18n>(
+    () => ({
       locale,
       setLocale,
-      t,
-      tc: (key, count, params) => {
-        const rule = plural.select(count);
-        const message =
-          read(dictionary, `${key}#${rule}`) ??
-          read(dictionary, `${key}#other`) ??
-          read(en, `${key}#other`) ??
-          key;
-        return fill(message, { count, ...params });
-      },
-      tEnum: (group, value) =>
-        read(dictionary, `${group}.${value}`) ??
-        read(en, `${group}.${value}`) ??
-        value.replaceAll('_', ' ').toLowerCase(),
-      formatDate: (iso) => dateFormat.format(new Date(iso)),
-      formatTimestamp: (iso) => timestampFormat.format(new Date(iso)),
-      formatTime: (iso) => timeFormat.format(new Date(iso)),
-      formatNumber: (n) => numberFormat.format(n),
-      formatAge: (iso) => {
-        const seconds = (Date.now() - new Date(iso).getTime()) / 1000;
-        for (const [unit, size] of UNITS) {
-          if (seconds >= size) return relative.format(-Math.floor(seconds / size), unit);
-        }
-        return relative.format(0, 'minute');
-      },
-    };
-  }, [locale, setLocale]);
+      ...createTranslator(locale),
+      formatDate: (iso) => format.formatDate(iso, locale),
+      formatDateTime: (iso) => format.formatDateTime(iso, locale),
+      formatTime: (iso) => format.formatTime(iso, locale),
+      formatNumber: (n) => format.formatNumber(n, locale),
+      formatRelative: (iso) => format.formatRelative(iso, locale),
+      formatDuration: (ms) => format.formatDuration(ms, locale),
+    }),
+    [locale, setLocale],
+  );
 
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
@@ -142,3 +128,5 @@ export function useI18n(): I18n {
   if (!value) throw new Error('useI18n must be used inside I18nProvider');
   return value;
 }
+
+export type { Messages };

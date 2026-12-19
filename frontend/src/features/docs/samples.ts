@@ -1,11 +1,10 @@
 /**
- * The examples on the documentation page, built from a real connection when one exists.
+ * The examples of the guide, built from a real access when one exists.
  *
- * A guide that prints `<your-application-id>` asks the reader to do the substitution in their head
- * and to hope they guessed the gateway address right. These carry the address this console is served
- * from and the identifier of a connection the reader can see in the rail, so a snippet is copied and
- * run rather than adapted. The key is never one of them: it exists for one moment, on the screen that
- * issued it, and this page is not that screen.
+ * A guide that prints `<your-service-id>` asks the reader to do the substitution in their head.
+ * These carry the address this console is served from, the id of a service the reader has and the
+ * gateway address of an API it may call, so an example is copied and run rather than adapted. The
+ * key is never one of them: it is shown once, on the screen that issues it.
  */
 
 export type SampleContext = {
@@ -13,7 +12,7 @@ export type SampleContext = {
   origin: string;
   slug: string;
   applicationId: string;
-  /** A path the connection actually allows, or a plausible one when nothing is registered yet. */
+  /** A plausible path: any path reaches the API, so the examples do not pretend to know which. */
   path: string;
 };
 
@@ -40,26 +39,25 @@ export function gatewayUrl({ origin, slug }: SampleContext): string {
   return `${origin}/gateway/${slug}`;
 }
 
-/** The three values a caller holds, in the form every runtime already knows how to read. */
-export function environmentSample(ctx: SampleContext): Snippet {
+/**
+ * A service fetching its own key at first boot (RFC 8628): what it asks, then what it polls with.
+ * The device code is the service's own and never leaves it; only the user code is shown to a person.
+ */
+export function enrolSamples(ctx: SampleContext): { ask: Snippet; poll: Snippet } {
   return {
-    file: '.env',
-    code: [
-      `JANUS_URL=${ctx.origin}`,
-      `JANUS_APPLICATION_ID=${ctx.applicationId}`,
-      'JANUS_API_KEY=the key issued with the connection',
-    ].join('\n'),
-  };
-}
-
-export function firstRequestSample(ctx: SampleContext): Snippet {
-  return {
-    file: 'curl',
-    code: [
-      `curl -i ${gatewayUrl(ctx)}${ctx.path} \\`,
-      `  -H "X-Janus-Application-Id: ${ctx.applicationId}" \\`,
-      '  -H "X-Janus-Api-Key: $JANUS_API_KEY"',
-    ].join('\n'),
+    ask: {
+      file: 'curl',
+      code: [`curl -X POST ${ctx.origin}/oauth/device_authorization \\`, `  -d client_id=${ctx.applicationId}`].join('\n'),
+    },
+    poll: {
+      file: 'curl',
+      code: [
+        `curl -X POST ${ctx.origin}/oauth/token \\`,
+        '  -d grant_type=urn:ietf:params:oauth:grant-type:device_code \\',
+        `  -d client_id=${ctx.applicationId} \\`,
+        '  -d device_code=$DEVICE_CODE',
+      ].join('\n'),
+    },
   };
 }
 
@@ -76,7 +74,7 @@ export function tokenSample(ctx: SampleContext): Snippet {
       `  -d client_id=${ctx.applicationId} \\`,
       '  -d client_secret=$JANUS_API_KEY',
       '',
-      '// Then, on every call, instead of the two headers:',
+      '# Then, on every call, instead of the two headers:',
       `curl ${gatewayUrl(ctx)}${ctx.path} \\`,
       '  -H "Authorization: Bearer $ACCESS_TOKEN"',
     ].join('\n'),
@@ -93,7 +91,7 @@ export function samples(ctx: SampleContext): Sample[] {
       label: 'cURL',
       snippets: [
         {
-          file: 'A read',
+          file: 'GET',
           code: [
             `curl ${base}${ctx.path} \\`,
             `  -H "X-Janus-Application-Id: ${ctx.applicationId}" \\`,
@@ -101,7 +99,7 @@ export function samples(ctx: SampleContext): Sample[] {
           ].join('\n'),
         },
         {
-          file: 'A write',
+          file: 'POST',
           code: [
             `curl -X POST ${base}${ctx.path} \\`,
             `  -H "X-Janus-Application-Id: ${ctx.applicationId}" \\`,
@@ -114,7 +112,7 @@ export function samples(ctx: SampleContext): Sample[] {
     },
     {
       id: 'php',
-      label: 'PHP (Laravel)',
+      label: 'PHP',
       snippets: [
         {
           file: 'config/services.php',

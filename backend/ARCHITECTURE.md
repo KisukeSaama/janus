@@ -18,7 +18,7 @@ backend/
     oauth/     janus-oauth      token exchange, account connections, enrolment, MCP (tools.json)
     gateway/   janus-gateway    the gateway, its stores and GraphQL
     server/    janus-server     bin `janus`: wires modules, jobs, embedded console
-  migrations/  V1__... to V29__...: the schema, embedded by core
+  migrations/  V1__... to V30__...: the schema, embedded by core
   scripts/     cargo.sh, test-db.sh, clean.sh
   Dockerfile   the image (build context: the repository root)
 ```
@@ -193,6 +193,8 @@ state.audit.write(&AuditRecord::new(..)).await?;         // anything else
 
 Admin, system and sign-in records are written synchronously, as the Java code did. Gateway records go through a bounded queue (2048). One writer takes up to 256 records, or what arrived within 20 ms of the first, and writes them with one `INSERT ... SELECT * FROM UNNEST(...)`; a failed batch is written again row by row, and a row that still fails is logged. A full queue makes the request wait for room, so no record is dropped. Once the shutdown token is cancelled the writer stops waiting for batches to fill, and the queue is drained on shutdown. Text columns are truncated to the Java limits, counted in UTF-16 units. The correlation id comes from the request context.
 
+A proxied call carries its duration (`GatewayEvent::duration`, stored as `audit_events.duration_ms`): the gateway reads the clock when the request arrives and again when it journals the outcome, on the request task, and the value rides in the record through the queue. Nothing else is journalled with a duration.
+
 ### OpenBao (`openbao.rs`)
 
 - **KV v2 calls:** `state.openbao.write(path, value)`, `read(path) -> String`, `delete(path)`. A failure is `OpenBaoError::Unavailable`, which answers 503 `secret_store_unavailable`.
@@ -284,7 +286,7 @@ Outermost first (`http::app`):
 
 ## Database and migrations
 
-`crates/core` embeds `backend/migrations` (`V1__...` to `V29__...`) at compile time. The files were moved there from the Java tree byte for byte: deployed databases recorded Flyway's checksum of each one, and `applied_migrations_keep_their_checksums` (in `db/migrate.rs`) pins those values, so an accidental edit or a change of line endings fails a unit test instead of logging a mismatch on every start.
+`crates/core` embeds `backend/migrations` (`V1__...` to `V30__...`) at compile time. The files were moved there from the Java tree byte for byte: deployed databases recorded Flyway's checksum of each one, and `applied_migrations_keep_their_checksums` (in `db/migrate.rs`) pins those values, so an accidental edit or a change of line endings fails a unit test instead of logging a mismatch on every start.
 
 `db::migrate::run` behaves as Flyway did:
 
@@ -297,7 +299,7 @@ Outermost first (`http::app`):
   - a non-empty schema with no history table (Flyway's `baselineOnMigrate=false` behaviour)
 - Covered by `crates/core/tests/migrations.rs`: fresh database, a history from real Flyway, a partly migrated database, a failed row and a schema without history.
 
-A new migration means adding `V29__....sql` next to the others. Never edit an applied one.
+A new migration means adding `V31__....sql` next to the others, and its checksum to `applied_migrations_keep_their_checksums`. Never edit an applied one.
 
 ## Startup and shutdown
 
@@ -358,6 +360,14 @@ These have no Java counterpart; they let an assistant onboard a service over MCP
 22. **What an MCP client declares at `initialize` is stored on its connection** (`mcp_connections.url_elicitation`). The server keeps no session, and the next request may reach another instance; the bearer names the connection, so the connection carries it.
 23. **Guardrails live in `oauth::tools::onboarding`, not in the registry.** The console's services stay what a person may do; MCP adds only what an assistant may not do alone. Each refusal is `ToolFailure::Refused { code, message, console_url }`, answered as a tool error, and a link to open is `ToolFailure::Elicit`, answered as JSON-RPC `-32042`. The daily grant ceiling is counted in `mcp_actions` under a lock on the connection row, so it holds across instances; the per-connection rate limits are an in-memory `RateLimiter` of the module's own.
 24. **A guardrail that depends on what is stored is decided under the lock the change itself takes.** The console's services offer a checked variant for that (`providers::service::update_checked` / `delete_checked`, which show the caller the API as stored and as it would be stored and whether it holds credentials; `grants::update_scope`, which refuses a different binding), so a check made before the transaction cannot be overtaken by a write in between. Enrolments lock the enrolment and then its application, in that order everywhere, which is what makes "one key per decision" hold with several pollers and approvers.
+
+### What the console reads from the journal (V30)
+
+25. **`audit_events` has two full indexes for the console and no more, because every proxied call pays for each.** `(owner_id, actor_id, provider_id, occurred_at)` answers a service's events, a service's events on one API, and the latest call of a grant with one probe. `(owner_id, provider_id, occurred_at)` answers an API's events. The latest call of a service (`lastCallAt` on `GET /api/admin/applications`) has no index of its own: `registry::applications::LAST_CALLS` steps through the first index one API at a time. Its `ORDER BY` names the API before the time on purpose; ordered by time alone, PostgreSQL may walk the whole journal backwards looking for a service that never called.
+26. **Two partial indexes hold the small halves of the journal** (what is not a proxied call; the calls that failed), so `kind=admin` never reads through the traffic and `GET /api/admin/audit-events/summary` counts from indexes only: the calls of a span are everything in it minus what is not a call.
+27. **The journal's filters are written into the statement only when named, and those statements are not kept prepared** (`journal::from_where`), so each is planned for the service or API actually named. `q` is a substring match over the owner's span and is not indexed: its cost grows with the span, which is why it is bounded to 100 characters and why the console should send it with `from`.
+28. **`lastCallAt` is added by the console's list routes, not by `applications::list` / `grants::list`**, which the MCP tools answer from: what an assistant reads did not change.
+29. **`GET /api/admin/enrollments` lists what waits without anything that could approve it**: no code, no hash, not even the enrolment's identifier. The person still types the code their service printed.
 
 ## Fast iteration (read this before building)
 

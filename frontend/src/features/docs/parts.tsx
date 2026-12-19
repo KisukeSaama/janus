@@ -1,78 +1,115 @@
 import { Fragment, type ReactNode } from 'react';
 
-/**
- * The pieces the reference pages are built from: a numbered sequence, a bullet, a remark, a section,
- * and the rule that sets machine data apart from the sentence around it.
- *
- * Prose and machine data are two textures in this console, and the reference pages are where the two
- * are most often in the same sentence. Keeping the rule in one place is what stops a path on one page
- * from looking like ordinary words on the other.
- */
+import { paths, usePathname } from '../../app/routes';
+import { Card, CodeBlock, Link, Page, PageHeader } from '../../components';
+import { useI18n } from '../../i18n';
+
+import './docs.css';
 
 /**
- * Sets the parts of a sentence the gateway will match literally — a path, a header, a status — in the
- * monospace, marked in the dictionary with backticks.
+ * Turns `backticked` spans into monospace. The dictionary marks what is matched literally (a
+ * header, a path, a status) and stays plain strings, so a translation cannot break the markup.
  */
-export function prose(text: string): ReactNode {
-  const parts = text.split(/`([^`]+)`/g);
-  if (parts.length === 1) return text;
-  return parts.map((part, index) =>
-    index % 2 === 1 ? (
-      <code key={index} className="data rounded-[3px] border border-line bg-sunk px-1 py-px text-[0.9375em]">
-        {part}
-      </code>
-    ) : (
-      <Fragment key={index}>{part}</Fragment>
-    ),
+export function Prose({ children }: { children: string }) {
+  return children.split('`').map((part, index) => (index % 2 === 1 ? <code key={index}>{part}</code> : <Fragment key={index}>{part}</Fragment>));
+}
+
+export type DocSection = { id: string; title: string };
+
+/**
+ * The frame of both documentation pages: the sub-navigation on the left (the two pages, and the
+ * sections of the one being read), the text on the right at a reading measure.
+ */
+export function DocsLayout({ title, sections, children }: { title: string; sections: DocSection[]; children: ReactNode }) {
+  const { t } = useI18n();
+  const pathname = usePathname();
+  const pages = [
+    { to: paths.docs, label: t('docs.nav.guide') },
+    { to: paths.docsAi, label: t('docs.nav.ai') },
+  ];
+
+  return (
+    <Page>
+      <PageHeader title={title} />
+      <div className="docs">
+        <nav className="docs-nav" aria-label={t('docs.nav.label')}>
+          {pages.map((page) => {
+            const current = pathname === page.to;
+            return (
+              <Fragment key={page.to}>
+                <Link to={page.to} aria-current={current ? 'page' : undefined}>
+                  {page.label}
+                </Link>
+                {current && (
+                  <ul className="docs-nav-sections">
+                    {sections.map((section) => (
+                      <li key={section.id}>
+                        <a href={`#${section.id}`}>{section.title}</a>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </Fragment>
+            );
+          })}
+        </nav>
+        <div className="docs-body">{children}</div>
+      </div>
+    </Page>
+  );
+}
+
+/** One section of a page: a card with its title, and the anchor the sub-navigation points at. */
+export function Doc({ section, children }: { section: DocSection; children: ReactNode }) {
+  return (
+    <div id={section.id} className="docs-anchor">
+      <Card title={section.title}>
+        <div className="docs-prose">{children}</div>
+      </Card>
+    </div>
   );
 }
 
 export function Steps({ items }: { items: string[] }) {
   return (
-    <ol className="panel divide-y divide-line">
-      {items.map((item, index) => (
-        <li key={item} className="flex items-baseline gap-3 px-4 py-3">
-          <span className="data stamp shrink-0 text-accent-text">{index + 1}</span>
-          <span className="text-sm">{prose(item)}</span>
-        </li>
+    <ol className="docs-steps">
+      {items.map((item) => (
+        <li key={item}><Prose>{item}</Prose></li>
       ))}
     </ol>
   );
 }
 
-export function Bullet({ children }: { children: string }) {
+export function Bullets({ items }: { items: string[] }) {
   return (
-    <li className="flex gap-2.5 text-sm text-text-2">
-      <span aria-hidden="true" className="mt-[0.4375rem] h-1.5 w-1.5 shrink-0 bg-line-strong" />
-      <span className="max-w-[72ch]">{prose(children)}</span>
-    </li>
+    <ul className="docs-list">
+      {items.map((item) => (
+        <li key={item}><Prose>{item}</Prose></li>
+      ))}
+    </ul>
   );
 }
 
-export function Note({ children }: { children: string }) {
-  return <p className="mt-3.5 max-w-[72ch] text-sm text-text-2">{prose(children)}</p>;
+/** A reference list: the literal on the left, what it means on the right. */
+export function Terms({ items }: { items: { term: string; note: string }[] }) {
+  return (
+    <dl className="docs-terms">
+      {items.map((item) => (
+        <Fragment key={item.term}>
+          <dt>{item.term}</dt>
+          <dd><Prose>{item.note}</Prose></dd>
+        </Fragment>
+      ))}
+    </dl>
+  );
 }
 
-/**
- * A titled stretch of a reference page: a rule, a heading, the one line that says what it is for. An
- * `id` makes it a place a link on the same page can land on.
- */
-export function Section({
-  id,
-  title,
-  lead,
-  children,
-}: {
-  id?: string;
-  title: string;
-  lead: string;
-  children: ReactNode;
-}) {
+/** A block of code under the name of the file or tool it belongs to. */
+export function Sample({ file, code, copyLabel }: { file?: string; code: string; copyLabel: string }) {
   return (
-    <section id={id} className={id ? 'scroll-mt-6' : undefined}>
-      <h2 className="border-t border-line pt-6 text-lg font-semibold tracking-title">{title}</h2>
-      <p className="mb-5 mt-2 max-w-[68ch] text-sm text-text-2">{prose(lead)}</p>
-      {children}
-    </section>
+    <div className="flex flex-col gap-1">
+      {file && <code className="docs-caption">{file}</code>}
+      <CodeBlock code={code} copyLabel={copyLabel} />
+    </div>
   );
 }

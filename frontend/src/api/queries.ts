@@ -7,7 +7,9 @@ import type {
   AgentFile,
   Application,
   ApplicationInput,
+  AuditKind,
   AuditPage,
+  AuditSummary,
   Credential,
   CredentialInput,
   Enrollment,
@@ -21,6 +23,7 @@ import type {
   McpDecision,
   McpServer,
   NotificationFeed,
+  PendingEnrollment,
   Provider,
   ProviderCapabilities,
   Settings,
@@ -72,19 +75,43 @@ export const keys = {
   mcpConnections: ['mcp-connections'] as const,
   mcpAuthorization: (request: string) => ['mcp-authorization', request] as const,
   enrollment: (userCode: string) => ['enrollment', userCode] as const,
-  audit: (page: number, size: number, filter: AuditFilter) =>
-    ['audit', page, size, filter.outcome ?? '', filter.from ?? '', filter.to ?? ''] as const,
+  /** The key requests still open on the account's services. */
+  enrollments: ['enrollments'] as const,
+  audit: (page: number, size: number, filter: AuditFilter) => ['audit', 'page', page, size, auditQuery(filter).toString()] as const,
+  /** Under `audit`, so whatever makes the journal stale makes its count stale with it. */
+  auditSummary: (from: string) => ['audit', 'summary', from] as const,
 };
 
 /**
  * What the reader narrowed the journal to. The instants are ISO-8601; `from` is inclusive and `to` is
  * exclusive, so two adjacent ranges count every event once.
  */
-export type AuditFilter = { outcome?: string; from?: string; to?: string };
+export type AuditFilter = {
+  outcome?: string;
+  from?: string;
+  to?: string;
+  /** Calls through the gateway, or changes. Absent is both. */
+  kind?: AuditKind;
+  /** One service, by its id. */
+  applicationId?: string;
+  /** One API, by its id. */
+  providerId?: string;
+  /** Text looked for in the path, the detail, who acted, the service's name and the API's address. */
+  q?: string;
+};
 
+/** The longest search the server reads. */
+export const AUDIT_QUERY_MAX = 100;
+
+// A function declaration: `keys` above reads it, and is evaluated first.
 function auditQuery(filter: AuditFilter): URLSearchParams {
   const query = new URLSearchParams();
+  if (filter.kind) query.set('kind', filter.kind);
   if (filter.outcome) query.set('outcome', filter.outcome);
+  if (filter.applicationId) query.set('applicationId', filter.applicationId);
+  if (filter.providerId) query.set('providerId', filter.providerId);
+  const q = filter.q?.trim().slice(0, AUDIT_QUERY_MAX);
+  if (q) query.set('q', q);
   if (filter.from) query.set('from', filter.from);
   if (filter.to) query.set('to', filter.to);
   return query;
@@ -210,15 +237,28 @@ export function useOAuthCallback() {
   });
 }
 
-export function useAudit(page: number, size: number, filter: AuditFilter = {}) {
+export function useAudit(page: number, size: number, filter: AuditFilter = {}, options: { enabled?: boolean } = {}) {
   const query = auditQuery(filter);
   query.set('page', String(page));
   query.set('size', String(size));
   return useQuery({
     queryKey: keys.audit(page, size, filter),
     queryFn: () => api<AuditPage>(`/audit-events?${query}`),
+    enabled: options.enabled ?? true,
+    // The page before stays on screen while the next one loads: a filter typed letter by letter
+    // must not blank the table between two answers.
+    placeholderData: (previous) => previous,
     // The gateway writes to this stream continuously; a page of it is stale as soon as it lands.
     staleTime: 0,
+  });
+}
+
+/** How many calls went through the gateway since `from`, and how many of them failed. */
+export function useAuditSummary(from: string) {
+  return useQuery({
+    queryKey: keys.auditSummary(from),
+    queryFn: () => api<AuditSummary>(`/audit-events/summary?${new URLSearchParams({ from })}`),
+    staleTime: RECORD_STALE_MS,
   });
 }
 
@@ -294,8 +334,14 @@ export function useDeleteApplication() {
   });
 }
 
-// An API is registered by the setup flow, which creates the provider and its credential together.
-// Nothing else creates one, so there is no hook for it here.
+export function useCreateProvider() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: ProviderInput) => post<Provider>('/providers', input),
+    onSuccess: () => invalidate(client, keys.providers),
+  });
+}
+
 export function useUpdateProvider() {
   const client = useQueryClient();
   return useMutation({
@@ -392,6 +438,18 @@ export function useStartAuthorization() {
   return useMutation({
     mutationFn: (id: string) =>
       post<{ authorizationUrl: string }>(`/credentials/${encodeURIComponent(id)}/authorization`, {}),
+  });
+}
+
+/**
+ * Withdraws the sign-in a person gave at the API. The secret stays; calls made for that person stop
+ * until somebody signs in again.
+ */
+export function useRevokeAuthorization() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => del(`/credentials/${encodeURIComponent(id)}/authorization`),
+    onSuccess: () => invalidate(client, keys.credentials),
   });
 }
 
@@ -633,6 +691,18 @@ export function useRevokeMcpConnection() {
  * a second request for the same service can arrive while the page is open, and that is exactly
  * what the reader must see before approving.
  */
+/**
+ * The key requests waiting on the account's own services. Short-lived on purpose: a request lapses
+ * in minutes, and the row that says "approve" must not outlive it by much.
+ */
+export function usePendingEnrollments() {
+  return useQuery({
+    queryKey: keys.enrollments,
+    queryFn: () => api<PendingEnrollment[]>('/enrollments'),
+    staleTime: 10_000,
+  });
+}
+
 export function useEnrollment(userCode: string) {
   return useQuery({
     queryKey: keys.enrollment(userCode),
@@ -654,7 +724,7 @@ export function useDecideEnrollment() {
       post<void>(`/enrollments/${encodeURIComponent(userCode)}/${approve ? 'approve' : 'deny'}`),
     onSettled: (_, __, { userCode }) => {
       void client.invalidateQueries({ queryKey: keys.enrollment(userCode) });
-      invalidate(client, keys.applications, keys.notifications);
+      invalidate(client, keys.applications, keys.notifications, keys.enrollments);
     },
   });
 }

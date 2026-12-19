@@ -1,14 +1,12 @@
-/**
- * The console's own vocabulary of parts.
- *
- * One import site so a view names what it uses rather than where it lives, and one place to look
- * when a control needs a state it does not yet have.
- */
-export * from './Actions';
-export * from './Brand';
-export * from './DataTable';
-export * from './Form';
+/** The component kit. Pages import from here and nowhere deeper. See frontend/REDESIGN.md. */
+export * from './Button';
+export * from './Controls';
+export * from './Display';
+export * from './Field';
 export * from './Overlay';
 export * from './Page';
-export * from './Pager';
-export * from './Status';
+export * from './Popover';
+export * from './SecretField';
+export * from './Table';
+export * from './Toast';
+export { cx } from './cx';

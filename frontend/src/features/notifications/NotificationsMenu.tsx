@@ -1,273 +1,218 @@
-import { useRef, useState } from 'react';
-import { AlertTriangle, Bell, Check, Info, ShieldAlert, X } from 'lucide-react';
+import { Bell, X } from 'lucide-react';
 
-import { useDismissNotification, useMarkNotificationsRead, useNotifications, type Notification } from '../../api';
-import { ENROLL_PATH, openPath, type Page } from '../../app/routes';
-import { ExpiryState } from '../../components';
-import { useDismiss } from '../../hooks/useDismiss';
+import {
+  useCredentials,
+  useDismissNotification,
+  useMarkNotificationsRead,
+  useNotifications,
+  type Credential,
+  type Notification,
+} from '../../api';
+import { paths } from '../../app/routes';
+import { Badge, Button, IconButton, Link, Popover, SkeletonLines } from '../../components';
 import { useI18n, type MessageKey } from '../../i18n';
-import { STAGE_TONE } from '../../lib/expiry';
+import { stageOf } from '../../lib/expiry';
+
+import './notifications.css';
 
 /**
- * What Janus has to say, for the operator who did open the console.
+ * The bell in every page header, and the popover it opens. The shell mounts it once, through the
+ * header slot.
  *
- * The mail reaches whoever did not. This is the same announcements, read where the records are, and
- * it is deliberately not cleared by being looked at: a badge that disappears on a glance is how a
- * key expires anyway. Marking read and dismissing are both things you choose to do.
- *
- * It is not the deadline list, which is a section of the dashboard. An announcement is raised once
- * per stage and is answered by being read; a deadline stays true until a new date is stored. With
- * nothing announced this says so and points at the page that holds the standing state.
- *
- * Beside the deadlines it carries what the onboarding flow has to tell an owner about their own
- * records: a service asking for a key it already has, a used code presented again, a key delivered
- * and where to, a request for a secret that nobody answered. Each says what it means and offers the
- * one page where it is acted on, since several of them are the first sign of somebody else at work.
+ * Each item says how serious it is (in words), what happened and to which object, and offers one
+ * link to the exact place it is acted on: the API's page for a secret, the approval page for a key
+ * request. Looking at the list marks nothing read: that is a button.
  */
 
-const TONE_TEXT: Record<'bad' | 'warn' | 'info', string> = {
-  bad: 'text-bad',
-  warn: 'text-warn',
-  info: 'text-text-3',
-};
+type Tone = 'neutral' | 'warning' | 'danger';
+type Severity = 'CRITICAL' | 'WARN' | 'INFO';
 
-/** The backend's severities, drawn in the tones the expiry stages already use. */
-const SEVERITY_TONE: Record<string, 'bad' | 'warn' | 'info'> = { CRITICAL: 'bad', WARN: 'warn', INFO: 'info' };
+const TONE: Record<Severity, Tone> = { CRITICAL: 'danger', WARN: 'warning', INFO: 'neutral' };
+const STAGE: Record<string, Severity> = { EXPIRED: 'CRITICAL', WARNING: 'WARN', NOTICE: 'INFO' };
 
-/** Said as well as coloured, so the tone is not the only place the severity is. */
-const TONE_LABEL: Record<'bad' | 'warn' | 'info', MessageKey> = {
-  bad: 'notifications.severity.critical',
-  warn: 'notifications.severity.warning',
-  info: 'notifications.severity.info',
-};
+/** An expiry is the one kind with a stage and a date; a server that names no kind only raises those. */
+const isExpiry = (item: Notification) => !item.kind || item.kind === 'CREDENTIAL_EXPIRY';
 
-/** An expiry is the one kind with a stage and a deadline; a server that names no kind only raises those. */
-function isExpiry(notification: Notification): boolean {
-  return !notification.kind || notification.kind === 'CREDENTIAL_EXPIRY';
+function severityOf(item: Notification): Severity {
+  if (isExpiry(item) && item.stage && Object.hasOwn(STAGE, item.stage)) return STAGE[item.stage];
+  const stated = String(item.severity ?? '').toUpperCase();
+  // An unknown severity is information, not a crash.
+  return stated === 'CRITICAL' || stated === 'WARN' ? stated : 'INFO';
 }
 
-function toneOf(notification: Notification): 'bad' | 'warn' | 'info' {
-  if (isExpiry(notification) && notification.stage) return STAGE_TONE[notification.stage];
-  // Own keys only, and read in any case: an unknown severity is information, not a crash.
-  const severity = String(notification.severity ?? '').toUpperCase();
-  return Object.hasOwn(SEVERITY_TONE, severity) ? SEVERITY_TONE[severity] : 'info';
+const KNOWN = [
+  'ENROLLMENT_REQUESTED_AGAIN',
+  'ENROLLMENT_CONTESTED',
+  'ENROLLMENT_REPLAYED',
+  'ENROLLMENT_DELIVERED',
+  'CREDENTIAL_REQUEST_EXPIRED',
+  'MCP_GRANT_CEILING',
+] as const;
+type Known = (typeof KNOWN)[number];
+
+const isKnown = (kind: string | undefined): kind is Known => (KNOWN as readonly string[]).includes(kind ?? '');
+
+/** The page of the API a secret belongs to, or the list when the secret is gone. */
+function apiPath(item: Notification, credentials: Credential[]): string {
+  const secret = credentials.find((credential) => credential.id === item.credentialId);
+  return secret ? paths.api(secret.providerId) : paths.apis;
 }
 
-function StageIcon({ notification }: { notification: Notification }) {
-  const tone = toneOf(notification);
-  // A replayed code is the one alert that means something holds a copy of what it should not.
-  const Icon = tone === 'info' ? Info : notification.kind === 'ENROLLMENT_REPLAYED' ? ShieldAlert : AlertTriangle;
-  return <Icon size={16} strokeWidth={2.25} aria-hidden="true" className={`mt-0.5 shrink-0 ${TONE_TEXT[tone]}`} />;
-}
-
-/**
- * What each alert says, and where it sends the reader. The title names the record; the line under
- * it says what it means and what to do, because an alert that only reports an event leaves the
- * reader to work out whether it is the good kind.
- */
-type Alert = { title: MessageKey; body: MessageKey; go: MessageKey; to: Page | 'enroll' };
-
-const ALERTS: Record<string, Alert> = {
-  ENROLLMENT_REQUESTED_AGAIN: {
-    title: 'notifications.alert.requestedAgainTitle',
-    body: 'notifications.alert.requestedAgainBody',
-    go: 'notifications.alert.goEnroll',
-    to: 'enroll',
-  },
-  ENROLLMENT_CONTESTED: {
-    title: 'notifications.alert.contestedTitle',
-    body: 'notifications.alert.contestedBody',
-    go: 'notifications.alert.goEnroll',
-    to: 'enroll',
-  },
-  ENROLLMENT_REPLAYED: {
-    title: 'notifications.alert.replayedTitle',
-    body: 'notifications.alert.replayedBody',
-    go: 'notifications.alert.goApplication',
-    to: 'applications',
-  },
-  ENROLLMENT_DELIVERED: {
-    title: 'notifications.alert.deliveredTitle',
-    body: 'notifications.alert.deliveredBody',
-    go: 'notifications.alert.goApplication',
-    to: 'applications',
-  },
-  CREDENTIAL_REQUEST_EXPIRED: {
-    title: 'notifications.alert.requestExpiredTitle',
-    body: 'notifications.alert.requestExpiredBody',
-    go: 'notifications.alert.goApis',
-    to: 'credentials',
-  },
-  MCP_GRANT_CEILING: {
-    title: 'notifications.alert.ceilingTitle',
-    body: 'notifications.alert.ceilingBody',
-    go: 'notifications.alert.goAssistants',
-    to: 'agents',
-  },
-};
-
-/** The record an announcement is about, by the name it had when it was raised. */
-function subjectOf(notification: Notification): string {
-  return notification.applicationName ?? notification.credentialName ?? notification.providerName ?? '';
-}
-
-/** The API a credential belongs to, under its name, as the expiry lines already show it. */
-function apiOf(notification: Notification): string | undefined {
-  return !notification.applicationName && notification.credentialName ? notification.providerName : undefined;
-}
-
-export function NotificationsMenu({ onNavigate }: { onNavigate?: (page: Page) => void }) {
-  const { t, tc, formatAge } = useI18n();
-  const feed = useNotifications();
-  const markAllRead = useMarkNotificationsRead();
-  const dismiss = useDismissNotification();
-
-  const [open, setOpen] = useState(false);
-  const wrapRef = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-
-  useDismiss(open, wrapRef, triggerRef, () => setOpen(false));
-
-  // A feed that cannot be read is not worth an error banner over the whole console; the
-  // announcements are still in the audit trail and in the mail that carried them.
-  const items = feed.data?.items ?? [];
-  const unread = feed.data?.unread ?? 0;
-  const busy = markAllRead.isPending || dismiss.isPending;
-  const expiries = items.some(isExpiry);
-
-  function go(to: Page | 'enroll') {
-    setOpen(false);
-    if (to === 'enroll') openPath(ENROLL_PATH);
-    else onNavigate?.(to);
+/** Where an item is acted on, and the verb that leads there. */
+function destination(item: Notification, credentials: Credential[]): { to: string; verb: MessageKey } | null {
+  if (isExpiry(item)) return { to: apiPath(item, credentials), verb: 'common.todo.verb.replaceSecret' };
+  switch (item.kind) {
+    case 'ENROLLMENT_REQUESTED_AGAIN':
+    case 'ENROLLMENT_CONTESTED':
+      return { to: paths.enroll, verb: 'notifications.verb.review' };
+    case 'ENROLLMENT_REPLAYED':
+    case 'ENROLLMENT_DELIVERED':
+      return {
+        to: item.applicationId ? paths.service(item.applicationId) : paths.services,
+        verb: 'common.todo.verb.openService',
+      };
+    case 'CREDENTIAL_REQUEST_EXPIRED':
+      return { to: apiPath(item, credentials), verb: 'notifications.verb.openApi' };
+    case 'MCP_GRANT_CEILING':
+      return { to: paths.settings('assistants'), verb: 'notifications.verb.openAssistants' };
+    default:
+      return null;
   }
+}
+
+export function NotificationsMenu() {
+  const { t, tc } = useI18n();
+  const feed = useNotifications();
+  const unread = feed.data?.unread ?? 0;
 
   return (
-    <div className="relative" ref={wrapRef}>
-      <button
-        ref={triggerRef}
-        className="btn btn-secondary relative aspect-square px-0"
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        aria-label={
-          unread > 0 ? `${t('notifications.label')}, ${tc('notifications.unread', unread)}` : t('notifications.label')
-        }
-        onClick={() => setOpen((o) => !o)}
-      >
-        <Bell size={16} strokeWidth={2} />
-        {unread > 0 && (
-          <span
-            aria-hidden="true"
-            className="stamp num absolute -right-1.5 -top-1.5 min-w-[1.15rem] rounded-[3px] bg-accent px-1 py-0.5 text-center text-on-accent"
-          >
-            {unread > 9 ? '9+' : unread}
-          </span>
-        )}
-      </button>
-
-      {open && (
-        <div
-          role="dialog"
-          aria-label={t('notifications.title')}
-          className="fixed inset-x-4 top-[calc(env(safe-area-inset-top)+4.5rem)] z-40 max-h-[calc(100svh-env(safe-area-inset-top)-5.5rem)] overflow-y-auto rounded-panel border border-line bg-surface shadow-overlay [animation:fade-in_140ms_var(--ease-out-quint)] sm:absolute sm:inset-x-auto sm:right-0 sm:top-[calc(100%+0.5rem)] sm:max-h-none sm:w-[min(24rem,calc(100vw-2rem))] sm:overflow-visible"
-        >
-          <div className="flex items-start justify-between gap-3 border-b border-line px-4 py-3">
-            <div>
-              <p className="text-sm font-semibold">{t('notifications.title')}</p>
-              <p className="mt-0.5 text-xs text-text-2">{t('notifications.lead')}</p>
-            </div>
-            {unread > 0 && (
-              <button
-                className="btn btn-sm btn-quiet shrink-0"
-                disabled={busy}
-                onClick={() => markAllRead.mutate()}
-              >
-                {t('notifications.markAllRead')}
-              </button>
-            )}
-          </div>
-
-          {items.length === 0 ? (
-            <div className="flex items-start gap-3 px-4 py-6">
-              <Check size={17} strokeWidth={2.25} className="mt-0.5 shrink-0 text-ok" />
-              <div>
-                <p className="text-sm font-medium">{t('notifications.empty')}</p>
-                <p className="mt-1 text-xs text-text-2">{t('notifications.emptyHint')}</p>
-              </div>
-            </div>
-          ) : (
-            <ul className="max-h-[min(26rem,calc(100svh-13rem))] divide-y divide-line overflow-y-auto">
-              {items.map((item) => {
-                const alert = !isExpiry(item) && item.kind && Object.hasOwn(ALERTS, item.kind) ? ALERTS[item.kind] : undefined;
-                const subject = subjectOf(item);
-                const api = apiOf(item);
-                const severity = <span className="sr-only">{t(TONE_LABEL[toneOf(item)])}: </span>;
-                return (
-                  <li key={item.id} className="flex items-start gap-3 px-4 py-3">
-                    <StageIcon notification={item} />
-                    <div className="min-w-0 flex-1">
-                      {alert ? (
-                        <>
-                          <p className={`text-sm ${item.readAt ? 'text-text-2' : 'font-medium'}`}>
-                            {severity}
-                            {t(alert.title, { name: subject })}
-                          </p>
-                          {api && <p className="mt-0.5 truncate text-xs text-text-2">{api}</p>}
-                          <p className="mt-0.5 text-xs text-text-2">{t(alert.body)}</p>
-                          {item.detail && <p className="data mt-1 break-all text-xs text-text-2">{item.detail}</p>}
-                          {onNavigate && (
-                            <button className="btn btn-sm btn-quiet -ml-2 mt-1" onClick={() => go(alert.to)}>
-                              {t(alert.go)}
-                            </button>
-                          )}
-                        </>
-                      ) : isExpiry(item) ? (
-                        <>
-                          <p className={`truncate text-sm ${item.readAt ? 'text-text-2' : 'font-medium'}`}>
-                            {severity}
-                            {item.credentialName}
-                          </p>
-                          <p className="mt-0.5 truncate text-xs text-text-2">{item.providerName}</p>
-                          <div className="mt-1.5">
-                            <ExpiryState expiresAt={item.expiresAt} />
-                          </div>
-                        </>
-                      ) : (
-                        // A kind this console does not know yet: said in the backend's own words.
-                        <>
-                          <p className={`text-sm ${item.readAt ? 'text-text-2' : 'font-medium'}`}>
-                            {severity}
-                            {item.kind?.replaceAll('_', ' ').toLowerCase()}
-                          </p>
-                          {subject && <p className="mt-0.5 truncate text-xs text-text-2">{subject}</p>}
-                        </>
-                      )}
-                      <p className="mt-1 text-2xs text-text-3">
-                        {t('notifications.raised', { age: formatAge(item.createdAt) })}
-                      </p>
-                    </div>
-                    <button
-                      className="btn btn-sm btn-quiet -mr-2 aspect-square shrink-0 px-0"
-                      disabled={busy}
-                      aria-label={t('notifications.dismissLabel', { name: subject })}
-                      onClick={() => dismiss.mutate(item.id)}
-                    >
-                      <X size={15} />
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
+    <Popover
+      label={t('notifications.title')}
+      align="end"
+      className="notif-panel"
+      trigger={(props) => (
+        <span className="notif-bell">
+          <IconButton
+            icon={Bell}
+            label={
+              unread > 0
+                ? t('notifications.bellUnread', { unread: tc('notifications.unread', unread) })
+                : t('notifications.title')
+            }
+            variant="secondary"
+            {...props}
+          />
+          {unread > 0 && (
+            <span className="notif-count" aria-hidden="true">
+              {unread > 9 ? '9+' : unread}
+            </span>
           )}
-
-          {expiries && onNavigate && (
-            <div className="border-t border-line px-4 py-3">
-              <button className="btn btn-sm btn-secondary w-full" onClick={() => go('credentials')}>
-                {t('notifications.go')}
-              </button>
-            </div>
-          )}
-        </div>
+        </span>
       )}
-    </div>
+    >
+      {(close) => <Feed close={close} />}
+    </Popover>
+  );
+}
+
+function Feed({ close }: { close: () => void }) {
+  const { t } = useI18n();
+  const feed = useNotifications();
+  // Only to find the API a secret belongs to; the list every other screen already holds.
+  const credentials = useCredentials();
+  const markRead = useMarkNotificationsRead();
+  const dismiss = useDismissNotification();
+
+  const items = feed.data?.items ?? [];
+  const unread = feed.data?.unread ?? 0;
+  const busy = markRead.isPending || dismiss.isPending;
+
+  return (
+    <>
+      <div className="notif-head">
+        <h2 className="t-strong">{t('notifications.title')}</h2>
+        {unread > 0 && (
+          <Button variant="ghost" disabled={busy} onClick={() => markRead.mutate()}>
+            {t('notifications.markRead')}
+          </Button>
+        )}
+      </div>
+
+      {feed.isPending ? (
+        <div className="p-4">
+          <SkeletonLines />
+        </div>
+      ) : feed.isError ? (
+        <div className="state" role="alert">
+          <p className="state-text">{t('notifications.error')}</p>
+          <Button onClick={() => void feed.refetch()} loading={feed.isFetching}>
+            {t('common.action.retry')}
+          </Button>
+        </div>
+      ) : items.length === 0 ? (
+        <p className="t-muted p-4">{t('notifications.empty')}</p>
+      ) : (
+        <ul>
+          {items.map((item) => (
+            <Item key={item.id} item={item} credentials={credentials.data ?? []} busy={busy} onGo={close} onDismiss={() => dismiss.mutate(item.id)} />
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
+function Item({
+  item,
+  credentials,
+  busy,
+  onGo,
+  onDismiss,
+}: {
+  item: Notification;
+  credentials: Credential[];
+  busy: boolean;
+  onGo: () => void;
+  onDismiss: () => void;
+}) {
+  const { t, tEnum, formatRelative } = useI18n();
+  const severity = severityOf(item);
+  const name = item.applicationName ?? item.providerName ?? item.credentialName ?? '';
+
+  let title: string;
+  let body: string | undefined;
+  if (isExpiry(item)) {
+    // Worked out from the date where it is drawn, so a console left open overnight does not keep
+    // announcing a deadline that has passed.
+    const expired = item.expiresAt ? stageOf(item.expiresAt) === 'EXPIRED' : item.stage === 'EXPIRED';
+    title = expired
+      ? t('notifications.expiry.expired', { name })
+      : t('notifications.expiry.soon', { name, when: item.expiresAt ? formatRelative(item.expiresAt) : '' }).trim();
+  } else if (isKnown(item.kind)) {
+    title = t(`notifications.kind.${item.kind}`, { name });
+    body = t(`notifications.body.${item.kind}`);
+  } else {
+    // A kind this console does not know yet: said in the server's own words, with its object.
+    title = [tEnum('notifications.kind', String(item.kind)), name].filter(Boolean).join(': ');
+  }
+
+  const go = destination(item, credentials);
+
+  return (
+    <li className="notif-item">
+      <div className="notif-text">
+        <Badge tone={TONE[severity]}>{t(`notifications.severity.${severity}`)}</Badge>
+        <p className={item.readAt ? 't-body' : 't-strong'}>{title}</p>
+        {body && <p className="t-meta">{body}</p>}
+        {item.detail && !isExpiry(item) && <p className="t-code">{item.detail}</p>}
+        <p className="t-meta">{formatRelative(item.createdAt)}</p>
+        {go && (
+          <Link to={go.to} className="link" onClick={onGo}>
+            {t(go.verb)}
+          </Link>
+        )}
+      </div>
+      <IconButton icon={X} label={t('notifications.dismiss', { name: title })} disabled={busy} onClick={onDismiss} />
+    </li>
   );
 }

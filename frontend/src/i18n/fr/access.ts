@@ -1,0 +1,38 @@
+import type { Messages } from '../types';
+import type { access as en } from '../en/access';
+
+/** Messages du panneau d’accès. */
+export const access: Messages<typeof en> = {
+  title: 'Accès',
+  addApi: 'Ajouter une API',
+  allowService: 'Autoriser un service',
+  editLimits: 'Modifier les limites',
+  service: 'Service',
+  api: 'API',
+  chooseService: 'Choisir un service',
+  chooseApi: 'Choisir une API',
+  noSecret: '{api} n’a pas encore de secret.',
+  noService: 'Il ne reste aucun service à autoriser.',
+  noApi: 'Il ne reste aucune API à ajouter.',
+  openServices: 'Ouvrir les services',
+  openApis: 'Ouvrir les API',
+  limits: 'Limites',
+  path: 'Chemin',
+  pathHelp: 'Seulement les appels sous ce chemin. Vide : tous les chemins.',
+  methods: 'Méthodes',
+  methodsHelp: 'Aucune cochée : toutes les méthodes.',
+  perMinute: 'Appels par minute',
+  perMinuteHelp: 'Vide ou 0 : pas de quota.',
+  burst: 'Rafale',
+  burstHelp: 'Appels supplémentaires tolérés lors d’un pic.',
+  graphqlOperations: 'Opérations GraphQL',
+  graphqlOperationsHelp: 'Aucune cochée : toutes les opérations.',
+  graphqlFields: 'Champs racine GraphQL',
+  graphqlFieldsHelp: 'Séparés par des virgules. Vide : tous les champs.',
+  asAccount: 'Peut agir au nom du compte connecté',
+  asAccountHelp: 'Décoché : il appelle uniquement en tant que service.',
+  submitAdd: 'Ajouter l’accès',
+  submitSave: 'Enregistrer les limites',
+  added: '{service} peut maintenant appeler {api}.',
+  saved: 'Limites enregistrées.',
+};

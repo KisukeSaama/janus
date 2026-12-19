@@ -104,6 +104,7 @@ impl Audit {
                 path: path.map(str::to_string),
                 status: Some(i32::from(status)),
                 detail: Some(described),
+                duration: None,
                 correlation_id: self.correlation_id.clone(),
             })
             .await;

@@ -288,6 +288,7 @@ impl PreparedGrant {
                 path: Some(PATH.into()),
                 status: Some(200),
                 detail: Some(format!("Issued an access token valid for {ttl}s")),
+                duration: None,
                 correlation_id: janus_core::context::correlation_id(),
             })
             .await;

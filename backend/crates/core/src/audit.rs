@@ -126,6 +126,9 @@ pub struct GatewayEvent {
     pub path: Option<String>,
     pub status: Option<i32>,
     pub detail: Option<String>,
+    /// How long the gateway spent on the call, measured on the request task. None when the event
+    /// is not a proxied call (a token exchange, a WebSocket's journal lines).
+    pub duration: Option<Duration>,
     /// Captured on the request task: the write happens elsewhere.
     pub correlation_id: String,
 }
@@ -146,6 +149,8 @@ pub struct AuditRecord {
     pub request_path: Option<String>,
     pub status_code: Option<i32>,
     pub detail: Option<String>,
+    /// Milliseconds a proxied call took; null for everything else.
+    pub duration_ms: Option<i32>,
     pub correlation_id: String,
 }
 
@@ -166,6 +171,7 @@ impl AuditRecord {
             request_path: None,
             status_code: None,
             detail: None,
+            duration_ms: None,
             correlation_id: context::correlation_id(),
         }
     }
@@ -184,6 +190,12 @@ pub fn truncate(value: Option<String>, max: usize) -> Option<String> {
         }
         v
     })
+}
+
+/// A duration as the column holds it: whole milliseconds, rounded down, and the column's maximum
+/// (about 24 days) for anything longer.
+fn whole_millis(duration: Duration) -> i32 {
+    i32::try_from(duration.as_millis()).unwrap_or(i32::MAX)
 }
 
 pub struct AuditService {
@@ -276,6 +288,7 @@ impl AuditService {
         record.request_method = decision.method;
         record.request_path = truncate(decision.path, PATH_LIMIT);
         record.status_code = decision.status;
+        record.duration_ms = decision.duration.map(whole_millis);
         record.correlation_id = decision.correlation_id;
         record.owner_id = decision.owner_id;
         let queue = self.queue.lock().unwrap().clone();
@@ -363,9 +376,10 @@ async fn insert_many(db: &PgPool, batch: &[AuditRecord]) -> Result<(), sqlx::Err
     let column = |f: fn(&AuditRecord) -> Option<&str>| batch.iter().map(f).collect::<Vec<_>>();
     sqlx::query(
         "INSERT INTO audit_events (id, occurred_at, actor_type, actor_id, actor_label, owner_id, action, outcome, \
-         provider_id, request_method, request_path, status_code, detail, correlation_id) \
+         provider_id, request_method, request_path, status_code, detail, correlation_id, duration_ms) \
          SELECT * FROM UNNEST($1::uuid[], $2::timestamptz[], $3::text[], $4::text[], $5::text[], $6::uuid[], \
-         $7::text[], $8::text[], $9::uuid[], $10::text[], $11::text[], $12::int4[], $13::text[], $14::text[])",
+         $7::text[], $8::text[], $9::uuid[], $10::text[], $11::text[], $12::int4[], $13::text[], $14::text[], \
+         $15::int4[])",
     )
     .bind(batch.iter().map(|r| r.id).collect::<Vec<_>>())
     .bind(batch.iter().map(|r| r.occurred_at).collect::<Vec<_>>())
@@ -381,6 +395,7 @@ async fn insert_many(db: &PgPool, batch: &[AuditRecord]) -> Result<(), sqlx::Err
     .bind(batch.iter().map(|r| r.status_code).collect::<Vec<_>>())
     .bind(column(|r| r.detail.as_deref()))
     .bind(batch.iter().map(|r| r.correlation_id.as_str()).collect::<Vec<_>>())
+    .bind(batch.iter().map(|r| r.duration_ms).collect::<Vec<_>>())
     .execute(db)
     .await?;
     Ok(())
@@ -389,8 +404,8 @@ async fn insert_many(db: &PgPool, batch: &[AuditRecord]) -> Result<(), sqlx::Err
 async fn write(db: &PgPool, r: &AuditRecord) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO audit_events (id, occurred_at, actor_type, actor_id, actor_label, owner_id, action, outcome, \
-         provider_id, request_method, request_path, status_code, detail, correlation_id) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
+         provider_id, request_method, request_path, status_code, detail, correlation_id, duration_ms) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
     )
     .bind(r.id)
     .bind(r.occurred_at)
@@ -406,6 +421,7 @@ async fn write(db: &PgPool, r: &AuditRecord) -> Result<(), sqlx::Error> {
     .bind(r.status_code)
     .bind(&r.detail)
     .bind(&r.correlation_id)
+    .bind(r.duration_ms)
     .execute(db)
     .await?;
     Ok(())
@@ -421,6 +437,13 @@ mod tests {
         assert_eq!(truncate(Some("ab".into()), 3).unwrap(), "ab");
         assert_eq!(truncate(Some("a😀b".into()), 2).unwrap(), "a");
         assert_eq!(truncate(None, 3), None);
+    }
+
+    #[test]
+    fn a_duration_is_stored_in_whole_milliseconds() {
+        assert_eq!(whole_millis(Duration::from_micros(1999)), 1);
+        assert_eq!(whole_millis(Duration::ZERO), 0);
+        assert_eq!(whole_millis(Duration::from_secs(u64::MAX)), i32::MAX);
     }
 
     #[test]
