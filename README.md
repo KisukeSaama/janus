@@ -8,9 +8,11 @@ Application ──API key──> Janus gateway ──────grant───�
                                └──── fixed registered provider <──┘
 ```
 
-The project is a Java 25 / Spring Boot 4 modular monolith with a React administration console. Each module is layered controller → service → repository: the HTTP class decides nothing, the service owns the transaction and the audit record, and the entities enforce their own invariants. PostgreSQL contains identity, provider, grant, and audit metadata. It never contains plaintext external secrets.
+The project is one Rust binary, `janus` (axum on tokio, sqlx for PostgreSQL), with a React administration console that is built into the binary and served by it. It is a modular monolith: each module is a crate under `backend/crates/` that depends only on the shared core, and inside one the HTTP handler decides nothing, the service owns the transaction and the audit record, and the records enforce their own invariants. PostgreSQL contains identity, provider, grant, and audit metadata. It never contains plaintext external secrets.
 
-Requests run on virtual threads. A proxied call spends nearly all of its life waiting on someone else's API, and that wait now costs a stack rather than a platform thread, so concurrency is bounded by the database pool instead of by the servlet container.
+Requests are tasks on an asynchronous runtime. A proxied call spends nearly all of its life waiting on someone else's API, and that wait costs a few kilobytes of task state rather than a thread, so concurrency is bounded by the database pool and the deployment's own ceilings rather than by a worker pool. `backend/ARCHITECTURE.md` describes the crates, the request pipeline and how to build them.
+
+Janus was first written in Java with Spring Boot. The Rust service replaced it with the same HTTP contract — paths, JSON, status codes, problem documents, cookies and headers — on the same database, so a deployment moves from one to the other without a manual step; the Java code is in the Git history before the commit that removed it. Why it was replaced is in [Footprint](#footprint).
 
 ## Security boundaries
 
@@ -21,8 +23,8 @@ Requests run on virtual threads. A proxied call spends nearly all of its life wa
 - An unknown application identifier still costs a hash comparison, so response timing does not disclose which identifiers exist.
 - The administrator password is cached the same way and for the same reason. HTTP Basic is stateless, so every console request would otherwise repeat a comparison the hash was tuned to make expensive — roughly a tenth of a second each, several per screen, and a multiplier on anything sent in bulk. Only verified passwords are remembered, keyed on a digest of the value together with the hash it was checked against — which is what makes a changed password invalidate its own entries, since accounts live in the database and the new hash simply does not match a key built from the old one. Changing your own password requires the current one, and ends every other console session that account holds: a session left open must not be enough to replace the password that opened it, and somebody changing theirs because they believe it was learned is asking for exactly that. An administrator resetting somebody else's cannot supply the old one and is not asked to, and none of the target's sessions are spared.
 - Repeated authentication failures from one client are throttled on both surfaces, and every rejection is audited.
-- Every client is also capped on volume, whatever the outcome: 1200 console requests a minute per address, 6000 gateway requests, and the token exchange on the console's tighter allowance, refused with 429 and a `Retry-After` before authentication is attempted. Both ceilings sit far above what legitimate use costs, because an address is shared — an office behind one NAT, a cluster behind one egress — and a false 429 is felt by everybody there at once; they exist to stop a runaway loop or a scripted flood, not to shape traffic, which is what the per-grant policy is for. nginx enforces a rate and a connection ceiling in front of that, and the two are deliberately redundant — any route that reaches the backend without passing the reverse proxy still meets a limit. Refusals here are counted as `janus.ratelimit.rejected`, never audited: a row per rejected call would turn a flood into a second flood against the database.
-- Who a client *is*, for all of the above, is decided by Tomcat's `RemoteIpValve`: it walks `X-Forwarded-For` from the far end and keeps the first address that is not a hop listed in `JANUS_TRUSTED_PROXIES`. A caller cannot pick its own throttling identity by sending the header itself, which would otherwise buy it unlimited password and API-key guesses. Two things follow. **A reverse proxy on a public address must be named in `JANUS_TRUSTED_PROXIES`** — the default lists loopback and the private ranges, where a containerised nginx or Traefik lives. And **the backend's own port must not be reachable except through that proxy**, because a caller connecting from a trusted range is believed when it names its predecessor. Both Compose files enforce this: the backend publishes no port and sits on an `internal` network. The development file deliberately does not, alongside its exposed database and OpenBao.
+- Every client is also capped on volume, whatever the outcome: 1200 console requests a minute per address, 6000 gateway requests, and the token exchange on the console's tighter allowance, refused with 429 and a `Retry-After` before authentication is attempted. Both ceilings sit far above what legitimate use costs, because an address is shared — an office behind one NAT, a cluster behind one egress — and a false 429 is felt by everybody there at once; they exist to stop a runaway loop or a scripted flood, not to shape traffic, which is what the per-grant policy is for. In the self-hosted Compose file nginx enforces a rate and a connection ceiling in front of that, and the two are deliberately redundant — any route that reaches the backend without passing the reverse proxy still meets a limit. Behind Traefik, the pipeline's deployment, the backend's own ceilings are the only ones. Refusals here are never audited and never logged per request (a `janus.ratelimit.rejected` trace line at most): a row per rejected call would turn a flood into a second flood against the database.
+- Who a client *is*, for all of the above, is decided the way Tomcat's `RemoteIpValve` decided it for the Java service: only when the connecting peer is a hop listed in `JANUS_TRUSTED_PROXIES`, `X-Forwarded-For` is walked from the near end and the first address that is not such a hop is kept. A caller cannot pick its own throttling identity by sending the header itself, which would otherwise buy it unlimited password and API-key guesses. Two things follow. **A reverse proxy on a public address must be named in `JANUS_TRUSTED_PROXIES`** — the default lists loopback and the private ranges, where a containerised nginx or Traefik lives. And **the backend's own port must not be reachable except through that proxy**, because a caller connecting from a trusted range is believed when it names its predecessor. Neither deployment publishes the port. `compose.prod.yml` keeps Janus on an `internal` network that only nginx shares; the pipeline's `deploy/compose.yml` cannot, because Traefik reaches it over the shared `traefik` network, so every other container on that network sits in a trusted range too — narrow `JANUS_TRUSTED_PROXIES` to Traefik's address where that matters (the file says how). The development file deliberately publishes it, alongside its exposed database and OpenBao.
 - Credential values are accepted only on credential create/update and written to a server-derived OpenBao KV v2 path. API responses expose only an `openbao://` reference.
 - A client id is not a secret, and an API that wants one on the request itself says so on the destination rather than on every caller. Twitch refuses a Helix call without `Client-Id` whatever token it carries, so the catalogue entry names that header and Janus fills it with the left half of the stored `client_id:client_secret`, read from OpenBao at call time. A calling service that had to send it would be holding a piece of the authentication contract, and rotating the OAuth client would mean chasing every service that hard-coded half of it. Free-form constant headers were considered and left out: the first thing one would carry is an API key, in plaintext, in Postgres.
 - One deployment holds one environment. Janus runs as a separate instance per environment, each with its own database and OpenBao, so no record carries an environment discriminator and no request can be pointed at the wrong side by getting a field wrong.
@@ -37,19 +39,27 @@ Requests run on virtual threads. A proxied call spends nearly all of its life wa
 ## Repository layout
 
 ```text
-src/main/java/io/janus/
-  applications/   machine identities and one-time API keys
-  providers/      fixed destinations and SSRF validation
-  credentials/    OpenBao-backed credential metadata
-  grants/         application/provider bindings and their per-caller quotas
-  gateway/        authorization, path handling, the outbound proxy, JSON normalisation, and GraphQL
-                  (reading operations, streaming subscriptions, the WebSocket relay)
-  audit/          immutable operational event stream
-  security/       separate admin and gateway filter chains, key cache, throttling, per-client rate limit
-  openbao/        minimal KV v2 integration
-  shared/         correlation IDs, request URI guard, API errors
+backend/
+  crates/
+    core/         configuration, the request pipeline (correlation, client address, security headers,
+                  URI guard, per-client rate limit, the admin and gateway chains), console sign-in,
+                  API-key authentication, audit writer, OpenBao KV v2 client, migration runner, jobs
+    accounts/     console accounts, settings, the agent file download
+    registry/     applications and their one-time API keys, credentials, grants
+    providers/    fixed destinations and SSRF validation
+    audit/        the journal's read side and retention, expiry notifications
+    oauth/        the token exchange, account connections, device enrolment, MCP and its tool
+                  catalogue (tools.json)
+    gateway/      authorization, path handling, the outbound proxy, the response store, JSON
+                  normalisation, and GraphQL (reading operations, streaming subscriptions, the
+                  WebSocket relay)
+    server/       the `janus` binary: wires the modules and jobs, embeds the console
+  migrations/     Flyway-compatible SQL migrations, applied at startup
+  scripts/        cargo.sh (cargo in a container), test-db.sh, clean.sh
+  Dockerfile      the one image
 frontend/         React, TypeScript, Vite, TailwindCSS admin console
-deploy/           Traefik-facing Compose file and OpenBao production configuration
+deploy/           Traefik-facing Compose file, OpenBao production configuration, and the nginx used
+                  by compose.prod.yml
 ```
 
 ## Development
@@ -70,21 +80,29 @@ Development ports are intentionally exposed for debugging:
 
 The OpenBao container runs only in dev mode in `compose.dev.yml`. Its data is ephemeral. PostgreSQL uses a named development volume.
 
-For local backend work without Docker, run PostgreSQL and OpenBao from the development Compose file, then use the Maven wrapper with a Java 25 toolchain:
+The `janus` service there is the release image, so `up --build` takes a few minutes the first time. For a faster loop, build and run the binary with `backend/scripts/cargo.sh`, which runs cargo inside `rust:1.99-bookworm` so no toolchain is needed on the host, and point the Vite server (`cd frontend && npm ci && npm run dev`) at it. `backend/ARCHITECTURE.md` has the exact commands, including a throwaway database (`backend/scripts/test-db.sh`).
 
-```powershell
-./mvnw spring-boot:run
+```bash
+backend/scripts/cargo.sh check
+backend/scripts/cargo.sh run     # needs JANUS_DATABASE_URL and JANUS_ADMIN_PASSWORD, see ARCHITECTURE.md
 ```
+
+Always build through `cargo.sh`: it caps the build at four jobs, shares one registry and compiler cache across every checkout, and keeps `target/` in `backend/target`. The machine this runs on also hosts GitLab, and RAM is what it is short of.
 
 ## Configuration
 
 Everything below has a working default for development; the ones without a safe default are marked.
 
-**Running it at home?** `SPRING_PROFILES_ACTIVE=lab` sets the handful of these that a self-hosted deployment changes anyway: destinations on the local network may be registered, the response store is sized for a household, both nightly schedules run in the host's own `TZ`, the connection pool is sized for one instance, and shutdown is graceful. It relaxes no address rule, no throttle and no ceiling, and every value it sets can still be overridden by the variable named in the table. Combine it with `prod` (`SPRING_PROFILES_ACTIVE=prod,lab`) when the deployment reads its secrets from files.
+**Running it at home?** `JANUS_PROFILES=lab` sets the handful of these that a self-hosted deployment changes anyway: destinations on the local network may be registered, the response store is sized for a household, both nightly schedules run in the host's own `TZ`, the connection pool is sized for one instance, and shutdown is graceful. It relaxes no address rule, no throttle and no ceiling, and every value it sets can still be overridden by the variable named in the table. Combine it with `prod` (`JANUS_PROFILES=prod,lab`) when the deployment reads its secrets from files: `prod` reads `postgres_password`, `admin_password` and `openbao_token` from `/run/secrets` (`JANUS_SECRETS_DIR` moves it) and refuses a weak bootstrap password. `SPRING_PROFILES_ACTIVE` is still read when `JANUS_PROFILES` is unset, so a deployment configured for the Java service keeps its profiles.
+
+A few names still carry `SPRING_` for the same reason — the mail relay and the shutdown grace period — and durations accept the forms the Java service did (`30s`, `PT30S`, or a bare number in the setting's unit). `JANUS_DATABASE_URL` may be a `postgres://` URL or the JDBC form the Compose files use.
 
 | Variable | Default | Purpose |
 |---|---|---|
 | `JANUS_DATABASE_URL` / `_USERNAME` / `_PASSWORD` | local PostgreSQL | datastore connection |
+| `JANUS_DATABASE_POOL_SIZE` | 10 (5 with `lab`) | connections held to PostgreSQL. Each one is a backend process on the database side, which is the memory that matters there. |
+| `SERVER_PORT` / `SERVER_ADDRESS` | 8080 / `0.0.0.0` | where the binary listens |
+| `JANUS_LOG_FORMAT` / `JANUS_LOG_LEVEL` | text / `info` | `json` writes one object per line, each request's lines carrying its `correlationId`. `RUST_LOG`, when set, replaces the level with a full filter. |
 | `JANUS_ADMIN_PASSWORD` | placeholder | password for the `kisuke` bootstrap super-administrator. **A production profile refuses to start on a placeholder, a value under 8 characters, one missing an upper-case letter, a lower-case letter or a digit, or a password equal to the username.** Read once, on the first start; afterwards the account is managed from the console. |
 | `JANUS_ADMIN_EMAIL` | `admin@localhost` | where the bootstrap account's own expiry notices go. Applied while that account still carries the address the migration wrote; once a real one is set, here or from the console, that one stands. |
 | `JANUS_CORS_ORIGINS` | `http://localhost:5173` | comma-separated console origins. `*` is refused. |
@@ -96,7 +114,7 @@ Everything below has a working default for development; the ones without a safe 
 | `JANUS_CONNECT_TIMEOUT_MILLIS` / `JANUS_RESPONSE_TIMEOUT_SECONDS` | 5000 / 30 | outbound timeouts |
 | `JANUS_PING_TIMEOUT_SECONDS` | 5 | deadline for a destination probed from the console, where somebody is waiting for the answer |
 | `JANUS_MAX_AUTH_FAILURES` / `JANUS_AUTH_FAILURE_WINDOW_SECONDS` / `JANUS_AUTH_BLOCK_SECONDS` | 10 / 300 / 900 | authentication throttling |
-| `JANUS_TRUSTED_PROXIES` | loopback and RFC 1918 | regular expression for the hops Janus sits behind. **Everything throttled or rate-limited is keyed on the address this decides.** Too narrow and the proxy becomes the throttled client, so one caller locks everybody out; too wide and a caller's own `X-Forwarded-For` is believed. |
+| `JANUS_TRUSTED_PROXIES` | loopback, RFC 1918, link-local and unique-local | comma-separated CIDR blocks for the hops Janus sits behind (a regular expression, the form the Java service took, is still accepted). **Everything throttled or rate-limited is keyed on the address this decides.** Too narrow and the proxy becomes the throttled client, so one caller locks everybody out; too wide and a caller's own `X-Forwarded-For` is believed. |
 | `JANUS_RATE_LIMIT_ADMIN_PER_MINUTE` / `_ADMIN_BURST` | 1200 / 240 | per-address ceiling on `/api/**`, before authentication. Set well above normal console use: the address is shared by everybody behind the same NAT, so only a flood should meet it. Zero disables it. |
 | `JANUS_RATE_LIMIT_GATEWAY_PER_MINUTE` / `_GATEWAY_BURST` | 6000 / 1200 | per-address ceiling on `/gateway/**`, before authentication. 100 calls a second sustained, sized to stop a runaway loop rather than to shape traffic — use the per-grant policy for that. Zero disables it. |
 | `JANUS_CACHE_ENABLED` | `true` | master switch for response reuse; `false` overrides every provider |
@@ -104,7 +122,7 @@ Everything below has a working default for development; the ones without a safe 
 | `JANUS_CACHE_STALE_IF_ERROR_SECONDS` | 300 | how long a stale response may answer while an upstream is failing |
 | `JANUS_TRANSFORM_ENABLED` | `true` | master switch for restating responses as JSON; `false` overrides every provider |
 | `JANUS_MAX_TRANSFORM_BYTES` | 2 MiB | largest body a conversion is attempted on. Far below the response limit on purpose: that one bounds what arrives, this one what a conversion has to build, and a conversion expands. Past it the original is returned unchanged. |
-| `JANUS_GRAPHQL_STREAM_IDLE_TIMEOUT_SECONDS` / `JANUS_GRAPHQL_MAX_STREAM_SECONDS` | 300 / 0 | how long a subscription may hear nothing from its upstream, and how long it may stay open at all (0: no limit). A reverse proxy in front must allow at least the first; both shipped nginx files allow 330 s. |
+| `JANUS_GRAPHQL_STREAM_IDLE_TIMEOUT_SECONDS` / `JANUS_GRAPHQL_MAX_STREAM_SECONDS` | 300 / 0 | how long a subscription may hear nothing from its upstream, and how long it may stay open at all (0: no limit). A reverse proxy in front must allow at least the first; `deploy/nginx/prod.conf` allows 330 s. |
 | `JANUS_GRAPHQL_MAX_STREAMS_PER_APPLICATION` / `JANUS_GRAPHQL_MAX_OPERATIONS_PER_SOCKET` | 20 / 100 | open subscriptions one application may hold, over HTTP and WebSocket together (0: no limit), and operations one WebSocket may carry at once |
 | `JANUS_GRAPHQL_PERSISTED_QUERIES` / `JANUS_GRAPHQL_MAX_BATCH` | 5000 / 25 | persisted-query documents remembered across all destinations, and operations one batched request may carry |
 | `JANUS_THROTTLE_MAX_WAIT_MILLIS` | 2000 | how long a request may wait for a provider allowance before 429 |
@@ -112,7 +130,7 @@ Everything below has a working default for development; the ones without a safe 
 | `JANUS_RETRY_MAX_ATTEMPTS` / `JANUS_RETRY_INITIAL_BACKOFF_MILLIS` / `JANUS_RETRY_MAX_BACKOFF_MILLIS` | 2 / 200 / 2000 | retries after the first attempt, for idempotent methods only |
 | `JANUS_EXPIRY_CHECK_CRON` / `JANUS_EXPIRY_CHECK_ZONE` | `0 15 7 * * *` / `UTC` | when the daily expiry sweep runs, and the zone that schedule is read in |
 | `JANUS_EXPIRY_NOTICE_DAYS` / `JANUS_EXPIRY_WARNING_DAYS` | 30 / 7 | how far ahead each of the two announcements is made |
-| `JANUS_EXPIRY_EMAIL_ENABLED` / `_RECIPIENTS` / `_FROM` / `_SUBJECT_PREFIX` | `false` / empty / `janus@localhost` / `[Janus]` | outbound notice. Needs `SPRING_MAIL_HOST`; without a relay no sender is built and nothing is sent. |
+| `JANUS_EXPIRY_EMAIL_ENABLED` / `_RECIPIENTS` / `_FROM` / `_SUBJECT_PREFIX` | `false` / empty / `janus@localhost` / `[Janus]` | outbound notice. Needs `SPRING_MAIL_HOST` (with `_PORT`, `_USERNAME`, `_PASSWORD`, `SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_ENABLE`); without a relay no sender is built and nothing is sent. |
 | `JANUS_AUDIT_TRAFFIC_RETENTION_DAYS` | 30 | how long a call, or a refusal to admit one, is kept. The volume setting: written per request, by whoever is knocking. `0` keeps them forever. |
 | `JANUS_AUDIT_RETENTION_DAYS` | 365 | how long everything else in the journal is kept — credentials, grants, consents, successful sign-ins. Rare, and what somebody comes back to months later. `0` keeps them forever. |
 | `JANUS_CREDENTIAL_REQUEST_TTL` | `7d` | how long a credential requested by an assistant waits for its owner to type it or connect the account. Past it the request is removed with any grant pointing at it, and the owner is told. |
@@ -185,11 +203,11 @@ curl -X POST http://localhost:8080/oauth/revoke -d token=jnt_…
 
 Client credentials may also be presented as HTTP Basic, per RFC 6749 §2.3.1.
 
-Access tokens are opaque, held in memory, and honoured for `janus.oauth.access-token-ttl`. Opaque
+Access tokens are opaque, held in memory, and honoured for `JANUS_ACCESS_TOKEN_TTL` (15 minutes). Opaque
 rather than signed so that revocation is immediate: disabling an application, rotating its key or
 handing it to somebody else stops its tokens on the next call rather than whenever they expire.
 
-Refresh tokens are stored as a SHA-256, live for `janus.oauth.refresh-token-ttl`, and **rotate**:
+Refresh tokens are stored as a SHA-256, live for `JANUS_REFRESH_TOKEN_TTL` (30 days), and **rotate**:
 using one retires it and issues a successor. A value presented twice is evidence that it leaked, so
 the second attempt is refused and the whole chain is dropped.
 
@@ -368,8 +386,9 @@ never what it binds); and asking for
 credentials and approving enrolments are rate-limited per connection. Every refusal is a tool error
 carrying `{"code", "message", "consoleUrl"}`: what an assistant may not do alone, a person still can.
 
-Behind a reverse proxy, `/mcp` (exact) and `/.well-known/` must reach the backend, as the bundled
-nginx configurations do; `/mcp/authorize` is the console's consent screen. `JANUS_PUBLIC_URL` is the
+Behind a reverse proxy, `/mcp` (exact) and `/.well-known/` must reach Janus. Both deployments
+forward everything to the one binary, which serves the console too; `/mcp/authorize` is the
+console's consent screen. `JANUS_PUBLIC_URL` is the
 OAuth issuer, so it must be the address clients use. Token lifetimes: `JANUS_MCP_ACCESS_TOKEN_TTL`
 (1h) and `JANUS_MCP_REFRESH_TOKEN_TTL` (30d).
 
@@ -420,7 +439,7 @@ The setting says only *whether*, never *from what*: the converter is chosen from
 
 Two things follow from the mapping. XML carries no types, so every value stays a string — inferring them would turn the identifier `"0123"` into `123`. And XML cannot say "this is a list", so an element seen once is indistinguishable from a list of one: a library holding one section would return an object where the same library holding two returns an array, and the client breaks on the day a section is added. Declare those elements on the provider — `Directory` applies wherever it appears, `MediaContainer.Directory` at that one place — and they are arrays whatever the data does. A caller can have the original for one request with `Accept: application/xml`, which is also why a normalised response carries `Vary: Accept`. It carries no `ETag`: the upstream issued that for the document it sent, and Janus goes on using it against the upstream rather than handing a caller a validator for a representation it never received.
 
-**GraphQL.** A GraphQL API is one address and one method, so everything above that is decided from the method would read a query that lists repositories and a mutation that deletes one as the same `POST`. Declare the endpoint on the provider (`graphqlPath`, usually `/graphql`) and Janus reads every operation sent there before deciding anything: the kind of operation, the root fields it selects, how deeply it nests and how many fields it aliases. It never executes the document and never needs the schema; the parser is graphql-java's, bounded by its own token and depth limits.
+**GraphQL.** A GraphQL API is one address and one method, so everything above that is decided from the method would read a query that lists repositories and a mutation that deletes one as the same `POST`. Declare the endpoint on the provider (`graphqlPath`, usually `/graphql`) and Janus reads every operation sent there before deciding anything: the kind of operation, the root fields it selects, how deeply it nests and how many fields it aliases. It never executes the document and never needs the schema; the parser is Janus's own, keeps only operations, fragments and selections, and is bounded the way graphql-java's was — 1 MiB of document, 15,000 tokens, a rule depth of 500 — so a hostile document costs less to refuse than to read.
 
 What that buys, with no change to the calling service:
 
@@ -494,7 +513,7 @@ Four surfaces, for four different questions.
 
 - `GET /actuator/health` is open, for orchestrator probes, and says nothing beyond up or down.
 - `POST /api/admin/providers/{id}/ping` asks one registered API whether it is still there. A `HEAD` of its base URL, no credential presented and no path appended, sent through the gateway's own client so the same address rules apply, with its own short deadline. Whatever comes back — including `401` or `404` — counts as reachable: what this separates is a destination that cannot be talked to at all (a name that stopped resolving, an expired certificate, a host that stopped listening) from one that is answering and refusing, which is diagnosed on the credential instead. Administrators only, since the catalogue entry is theirs and the probe leaves the deployment.
-- `GET /actuator/metrics` requires administrator authentication and carries `janus.gateway.requests`, a timer tagged by provider slug, outcome, cache result, and status. The request path is deliberately never a tag: one time series per URL is how a metrics backend is brought down, and per-path detail is what the audit log is for. The slug is only tagged once a provider was actually resolved, so an unknown destination cannot mint series either.
+- `GET /actuator/metrics/janus.gateway.requests` requires a super administrator and answers in the Actuator format the Java service used: a timer tagged by provider slug, outcome, cache result, status and GraphQL operation kind, narrowed with `?tag=name:value`. The request path is deliberately never a tag: one time series per URL is how a metrics backend is brought down, and per-path detail is what the audit log is for. The slug is only tagged once a provider was actually resolved, so an unknown destination cannot mint series either.
 - The audit stream answers what happened to one request. Every response carries `X-Janus-Correlation-Id`, the same identifier appears in the application logs, and the console can filter the log by outcome.
 
 Gateway audit events are written off the request path by a bounded single writer that inserts them in batches (up to 256 rows per statement, or whatever arrived within 20 ms). When the queue is full the call waits for room rather than dropping the event, and shutdown drains the queue, so a proxied call does not pay for an insert before it can answer and no event is lost to a normal stop.
@@ -515,7 +534,7 @@ The rest looks after itself already: abandoned consent screens are swept every f
 
 ## CI/CD deployment
 
-GitLab runs the backend and frontend test suites, then builds backend and web images in its registry. A push to `develop` builds the `develop` images and exposes a manual DEV deployment; a `v*` tag builds immutable release images and automatically deploys PROD. Traefik is the only public reverse proxy and terminates HTTPS.
+GitLab runs the backend and frontend test suites and a dependency scan, then builds one image, `janus`, in its registry: the binary with the console inside it. It is scanned before it is pushed. A push to `develop` builds the `develop` images and exposes a manual DEV deployment; a `v*` tag builds immutable release images and automatically deploys PROD. Traefik is the only public reverse proxy and terminates HTTPS.
 
 - DEV: `https://janus-d.kisukesaama.com`
 - PROD: `https://janus.kisukesaama.com`
@@ -530,7 +549,7 @@ Configure these GitLab CI/CD variables (names only; never commit their values):
 - `JANUS_OPENBAO_SEAL_KEY` (environment-scoped; 32 random bytes in base64, from `openssl rand -base64 32`)
 - `JANUS_ADMIN_EMAIL` (optional, defaults to `admin@localhost`; set it, or the first account's expiry notices go nowhere)
 
-Use environment-scoped values for `dev` and `production`, protect the production values, and protect the `v*` tag pattern so those values are available to release pipelines. The runner must have the `devops` tag and Docker socket access; the server must already provide the external `traefik` network. Deployment files live in `/home/kisuke/deploy-janus/{dev,prod}` and persistent data in `/home/kisuke/janus/{dev,prod}`. Because the runner exposes the host Docker socket but does not mount `/home/kisuke`, the pipeline stages those files onto the host through a short-lived container. Secret files are written under a `077` umask, then land on the host as `644` inside a root-owned `700` directory. Compose uses file bind mounts for these secrets, so this lets the non-root application user read them without making them reachable through the host filesystem.
+Use environment-scoped values for `dev` and `production`, protect the production values, and protect the `v*` tag pattern so those values are available to release pipelines. The runner must have the `devops` tag and Docker socket access; the server must already provide the external `traefik` network. Deployment files live in `/home/kisuke/deploy-janus/{dev,prod}` and persistent data in `/home/kisuke/janus/{dev,prod}`. Because the runner exposes the host Docker socket but does not mount `/home/kisuke`, the pipeline stages those files onto the host through a short-lived container. Secret files are written under a `077` umask, then land on the host as `600` inside a root-owned `700` directory, owned by uid 10001, which the image runs as. Compose uses file bind mounts for these secrets and the daemon resolves them as root, so the directory bounds other host users and the file's own owner and mode decide which container can read it. The OpenBao seal key is the exception, `644`, because the vault reads it as a user its image chooses.
 
 DEV and PROD both keep OpenBao file storage persistent and need no manual step: `deploy/openbao/bootstrap.sh` runs as part of every deployment and reconciles the vault with the environment-scoped variables. On a first pipeline it initializes OpenBao, enables the `secret` KV v2 mount, writes the `janus` policy, and creates the application token with the id held in `JANUS_OPENBAO_TOKEN`. On later runs it verifies and renews. The policy it writes is:
 
@@ -563,11 +582,36 @@ git push origin v1.2.3
 ## Verification
 
 ```bash
-./mvnw verify
-cd frontend && npm ci && npm run lint && npm run build
+backend/scripts/test-db.sh start            # throwaway PostgreSQL, data in tmpfs
+backend/scripts/cargo.sh fmt --all -- --check
+backend/scripts/cargo.sh clippy --workspace --all-targets -- -D warnings
+backend/scripts/cargo.sh test --workspace   # picks the test database up automatically
+backend/scripts/test-db.sh stop
+cd frontend && npm ci && npm run lint && npm run test && npm run build
+docker build -f backend/Dockerfile .        # the image, from the repository root
 ```
 
-The backend schema is managed only by Flyway (`src/main/resources/db/migration`). Hibernate runs in validation mode and will not mutate production schemas.
+Tests that need a database create and drop their own inside the throwaway server, so they run in parallel; without it they skip, which is why CI sets `JANUS_TEST_DATABASE_URL` rather than leaving it to chance. `backend/scripts/clean.sh` gives the disk back when you are done.
+
+The schema is changed only by the SQL files in `backend/migrations`, which the binary embeds and applies at startup under an advisory lock, recording each in Flyway's own `flyway_schema_history` with Flyway's checksum — a database the Java service migrated is picked up as it is, and one migrated here could be handed back to Flyway. Nothing else issues DDL. Add a new `V<n>__<words>.sql`; never edit one that was applied, which a unit test pinning their checksums enforces.
+
+## Footprint
+
+The reason for the rewrite. Janus runs on a small host that also runs GitLab, where memory is the resource that runs out, and the Java service held about a third of a gigabyte doing nothing.
+
+Measured on that host, with each build limited to 2 CPUs and 1 GB, PostgreSQL and OpenBao alongside, a local mock as the upstream, and `wrk` on separate cores; each figure is a 60-second run after a 30-second warm-up:
+
+| | Java (Spring Boot) | Rust |
+|---|---|---|
+| Start to `/actuator/health` UP | ~16 s (15–20) | 0.4–0.9 s |
+| Resident memory, idle after start | ~325 MB | ~18 MB |
+| Gateway, API key, 64 connections | ~1.3k req/s, p99 ~225 ms | ~12.3k req/s, p99 8.7 ms |
+| Gateway, API key, 256 connections | ~1.9k req/s, p99 ~500 ms | ~10.2k req/s, p99 44 ms |
+| Gateway, bearer token, 64 connections | ~2.4k req/s | ~11.7k req/s |
+| Gateway, stored response, 64 connections | ~2.2–2.8k req/s | ~25.5k req/s |
+| Resident memory under that load | 0.5–0.9 GB | 26–55 MB |
+
+Read them as orders of magnitude, not as capacity. The host was not idle (GitLab ran throughout, at a load average around 10), the upstream answered instantly from the same machine, so the figures measure Janus's own cost per call and nothing a real API adds, and each case ran once or twice. A real deployment is bounded long before this by its upstreams' rate limits, which Janus enforces. What carries over is the shape: the binary starts in under a second, so a restart is not an outage, and idles at a size that leaves the host's memory to GitLab.
 
 ## MVP limitations and next production steps
 
@@ -579,4 +623,4 @@ The property that makes them safe on one instance is that every administrative c
 
 Two more consequences of the same shape. A response store warms per replica, which costs latency and nothing else. A rate limit, on the other hand, is effectively multiplied by the number of replicas: divide the configured allowances accordingly, or move the buckets to Redis, before scaling out.
 
-Also still open: outbound DNS/IP pinning appropriate to your network, and integration tests against disposable PostgreSQL/OpenBao containers.
+Also still open: outbound DNS/IP pinning appropriate to your network, and integration tests against a real OpenBao (the database tests use a disposable PostgreSQL; OpenBao is stood in for).

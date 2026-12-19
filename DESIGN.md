@@ -176,7 +176,7 @@ Forms live in a right-hand panel at 480px, and become a bottom sheet below 60rem
 
 ## Where you are is in the address bar
 
-Every destination has a URL — `/dashboard`, `/connections/{id}`, `/activity`, `/registry/{record}` — so a page can be linked to, reloaded, and reached with the back button. A connection keeps an address of its own rather than one under the dashboard, because it is a record and not a state of the page that lists it; `/connections` on its own, which was the home before the dashboard was, lands on the dashboard. Position used to live in component state, which meant none of that worked and a refresh always landed on the home page. nginx serves `index.html` on any unmatched path, so a deep link survives a cold load.
+Every destination has a URL — `/dashboard`, `/connections/{id}`, `/activity`, `/registry/{record}` — so a page can be linked to, reloaded, and reached with the back button. A connection keeps an address of its own rather than one under the dashboard, because it is a record and not a state of the page that lists it; `/connections` on its own, which was the home before the dashboard was, lands on the dashboard. Position used to live in component state, which meant none of that worked and a refresh always landed on the home page. The binary serves `index.html` on any path that is not one of its own API, gateway or asset paths, so a deep link survives a cold load.
 
 Seven destinations do not justify a routing library. The History API and one parser do it, in one file that knows the shape of every URL.
 

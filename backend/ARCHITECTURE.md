@@ -1,8 +1,8 @@
 # Janus backend (Rust)
 
-This is one binary, `janus`. It serves the HTTP contract of the Spring Boot monolith in `src/main/java/io/janus`: the same paths, JSON field names, status codes, problem documents, cookies and headers. It also serves the built console from `frontend/dist`, which replaces the nginx `web` container. It runs on an existing Janus database with no manual step.
+This is one binary, `janus`. It serves the whole of Janus: the administration API, the gateway, OAuth and MCP, and the built console from `frontend/dist`, embedded at compile time. It runs on an existing Janus database with no manual step.
 
-The Java code is the specification. When porting a class, read it and its tests first. Match its behaviour, not its structure.
+It replaced a Spring Boot monolith (`io.janus.*`), and serves that service's HTTP contract unchanged: the same paths, JSON field names, status codes, problem documents, cookies and headers. The Java code was the specification while it was ported and is gone now; it is in the Git history before the commit "Remove the Java implementation". Many comments and the tables below still name the Java class a piece of behaviour came from (`ErrorCode.java`, `RemoteIpValve`, `SecurityConfig`): that is where to look in the history when a behaviour's reason is not written down here.
 
 ## Layout
 
@@ -11,17 +11,19 @@ backend/
   Cargo.toml            workspace, pinned shared versions, build profiles
   crates/
     core/      janus-core       all shared infrastructure (below)
-    accounts/  janus-accounts   io.janus.accounts (CRUD, transfer), io.janus.settings, io.janus.agents (handler)
-    registry/  janus-registry   io.janus.applications, io.janus.credentials, io.janus.grants
-    providers/ janus-providers  io.janus.providers
-    audit/     janus-audit      audit read side (list, CSV, retention), io.janus.notifications
-    oauth/     janus-oauth      io.janus.oauth, io.janus.mcp
-    gateway/   janus-gateway    io.janus.gateway (+ ApiKeyAuthenticationFilter)
+    accounts/  janus-accounts   accounts (CRUD, transfer), settings, the agent file download
+    registry/  janus-registry   applications, credentials, grants
+    providers/ janus-providers  the API catalogue and destination validation
+    audit/     janus-audit      audit read side (list, CSV, retention), notifications
+    oauth/     janus-oauth      token exchange, account connections, enrolment, MCP (tools.json)
+    gateway/   janus-gateway    the gateway, its stores and GraphQL
     server/    janus-server     bin `janus`: wires modules, jobs, embedded console
+  migrations/  V1__... to V29__...: the schema, embedded by core
   scripts/     cargo.sh, test-db.sh, clean.sh
+  Dockerfile   the image (build context: the repository root)
 ```
 
-A module crate depends on `janus-core` and on nothing else in the workspace, so modules can be ported in parallel. Anything two modules need lives in core. Today that covers application API-key authentication, the bearer hook, the event bus, audit writing, the OpenBao client and the agent file (`agent_file::render`, `AgentFileService`, shared by the console download and the MCP tool). The one exception is `janus-oauth`: its MCP tools call the console's own services, as Java's `McpTools` did, so it depends on `janus-registry` and `janus-providers` (`applications`, `credentials`, `grants`, `providers::service`), which never depend on it. A provider lookup that the gateway, registry and oauth crates all need belongs in core as well, as a small read-only function.
+A module crate depends on `janus-core` and on nothing else in the workspace, so modules can be changed in parallel and none can reach into another's state. Anything two modules need lives in core. Today that covers application API-key authentication, the bearer hook, the event bus, audit writing, the OpenBao client and the agent file (`agent_file::render`, `AgentFileService`, shared by the console download and the MCP tool). The one exception is `janus-oauth`: its MCP tools call the console's own services, as Java's `McpTools` did, so it depends on `janus-registry` and `janus-providers` (`applications`, `credentials`, `grants`, `providers::service`), which never depend on it. A provider lookup that the gateway, registry and oauth crates all need belongs in core as well, as a small read-only function.
 
 Each module exposes exactly two items:
 
@@ -136,7 +138,7 @@ user.audit_detail(stated) -> Option<String>   // appends "(via MCP: <client>)" w
 pub enum AccountRole { SuperAdmin, Admin, User }   // "SUPER_ADMIN" ... in JSON and in the DB
 ```
 
-The route authorization table in `http/admin.rs` already enforces what `SecurityConfig` enforced. Inside a handler, check only what the Java service checked, such as ownership through `owner_filter()`.
+The route authorization table in `http/admin.rs` already enforces what `SecurityConfig` enforced. Inside a handler, check only what the table cannot express, such as ownership through `owner_filter()`.
 
 Hooks that other modules need:
 
@@ -229,7 +231,7 @@ Outermost first (`http::app`):
    - `X-Forwarded-For` is read right to left. `X-Forwarded-Proto` sets `RequestSecure`, which decides whether cookies are `Secure`.
    - Extractors: `ClientIp(String)` and `RequestSecure(bool)`.
 3. **Security headers**:
-   - On every response, nginx's `security-headers.conf` headers are added when absent, including the console CSP.
+   - On every response, the headers the Java deployment's nginx added (`security-headers.conf`) are added when absent, including the console CSP.
    - Backend paths also get Spring's no-cache headers and `X-XSS-Protection: 0`.
    - The admin chain sets `default-src 'none'; frame-ancestors 'none'`.
 4. **Header size**: above 16 KB, 400 `bad_request`.
@@ -282,7 +284,7 @@ Outermost first (`http::app`):
 
 ## Database and migrations
 
-`crates/core` embeds `backend/migrations` (`V1__...` to `V29__...`) at compile time. The files were moved there from the Java tree byte for byte: deployed databases recorded Flyway's checksum of each one, and `applied_migrations_keep_their_checksums` (in `db/migrate.rs`) pins those values, so an accidental edit or a change of line endings fails the build instead of logging a mismatch on every start.
+`crates/core` embeds `backend/migrations` (`V1__...` to `V29__...`) at compile time. The files were moved there from the Java tree byte for byte: deployed databases recorded Flyway's checksum of each one, and `applied_migrations_keep_their_checksums` (in `db/migrate.rs`) pins those values, so an accidental edit or a change of line endings fails a unit test instead of logging a mismatch on every start.
 
 `db::migrate::run` behaves as Flyway did:
 
@@ -325,7 +327,7 @@ On SIGTERM or Ctrl-C:
 
 ## Decisions
 
-Where Java's behaviour was accidental, or could not be carried over, these choices were made. Each is the option closest to Java.
+Made during the port, where the Java service's behaviour was accidental or could not be carried over. Each is the option closest to what it did.
 
 1. **Chains by path in one middleware.** This mirrors Spring's `securityMatcher`. Module routers carry no security, so a module cannot forget it.
 2. **`/api/**` and `/actuator/**` are the admin chain; every other unmatched path is the console.** In Java the admin chain caught `/**`, and nginx kept non-API paths away from it.
@@ -343,7 +345,7 @@ Where Java's behaviour was accidental, or could not be carried over, these choic
 14. **Audit truncation counts UTF-16 units**, so column limits behave like `String.length()`.
 15. **Module state lives in `Extensions`, and cross-module invalidation goes through `EventBus`.** This replaces Spring beans calling each other and keeps module crates independent.
 16. **`init(ctx)` replaces a separate `jobs()` function**, because a module often needs state, subscriptions and jobs together.
-17. **`/actuator/metrics` is a stub (`{"names": []}`) until the gateway metrics are ported.** `/actuator/prometheus` is not served.
+17. **`/actuator/metrics` lists no names (`{"names": []}`); `janus.gateway.requests` is served at its own path by the gateway crate.** `/actuator/prometheus` is not served.
 18. **When `frontend/dist` is missing at build time, the console is a placeholder page**, so `cargo check` and CI never depend on the frontend build.
 
 ### Secret-less onboarding (V29)
@@ -359,7 +361,7 @@ These have no Java counterpart; they let an assistant onboard a service over MCP
 
 ## Fast iteration (read this before building)
 
-Several agents build this workspace at the same time on a machine that also runs GitLab. RAM and disk are scarce.
+Several checkouts may build this workspace at the same time on a machine that also runs GitLab. RAM and disk are scarce.
 
 - **Always go through `scripts/cargo.sh`**, never a host cargo. It runs `rust:1.99-bookworm` with `--rm`, as your user. It mounts the repository at `/work` and keeps `target/` in `backend/target`.
   - Builds use at most `CARGO_BUILD_JOBS=4`.
@@ -377,11 +379,12 @@ Several agents build this workspace at the same time on a machine that also runs
 - **Add dependencies only to your own crate's `Cargo.toml`.** When a crate is already in `[workspace.dependencies]`, use `name.workspace = true`.
   - Versions shared by every crate are pinned there: axum, tokio, sqlx, serde, serde_json, reqwest, tracing, uuid, chrono, thiserror. Do not override them.
   - Prefer what is already in the lockfile.
-- **Do not change `janus-core` from a module worktree** unless the task says so. Its API is shared. Ask the coordinator for an addition instead.
+- **Change `janus-core` deliberately.** Its API is shared by every module, so an addition there is a change to all of them.
 - **Linking:** the default linker for x86_64 Linux is `rust-lld` (the binary's `.comment` shows `Linker: LLD 23.1.1`), so no linker is configured.
 - **Profiles:**
   - `dev` uses `debug = "line-tables-only"`, no debug info for dependencies, incremental, `opt-level = 0`. `bcrypt`/`blowfish` are built at `opt-level = 3`, so password tests stay fast.
   - `release` uses thin LTO and is built only by the image build.
+- **Formatting:** `scripts/cargo.sh fmt --all` (settings in `rustfmt.toml`); CI runs `fmt --all -- --check`.
 - **Measured** (this host, 4 jobs):
 
   | Build | Time |
