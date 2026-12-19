@@ -151,8 +151,13 @@ pub async fn admin_chain(State(state): State<AppState>, mut req: Request, next: 
     }
 
     // The sign-in throttle: a blocked address is refused before any password is compared.
+    //
+    // Health is exempt, as it already is from the per-address volume ceiling. It compares no
+    // password, so there is nothing for a block to protect there; and the address being blocked is
+    // often the one the orchestrator probes from — the reverse proxy, a shared NAT — so refusing it
+    // turned somebody's failed sign-ins into a container reported unhealthy and restarted.
     let throttle_key = format!("admin:{client}");
-    let blocked = state.throttle.blocked_for_seconds(&throttle_key);
+    let blocked = if under(&path, "/actuator/health") { 0 } else { state.throttle.blocked_for_seconds(&throttle_key) };
     if blocked > 0 {
         let refusal = ApiError::new(
             StatusCode::TOO_MANY_REQUESTS,

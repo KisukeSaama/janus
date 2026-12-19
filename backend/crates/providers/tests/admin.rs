@@ -432,6 +432,34 @@ async fn a_changed_strategy_reaches_every_credential_held_for_it() {
     h.finish().await;
 }
 
+/// Withdrawing an account connection destroys what only the connection used: its own OAuth client
+/// and the connected account's refresh token. The API's own value stays: it is still sent.
+#[tokio::test]
+async fn withdrawing_a_connection_destroys_its_client_and_the_account_token() {
+    let Some(h) = permissive().await else { return };
+    let mut b = body("Spotify", "spotify-connected", "https://api.spotify.com");
+    b["authType"] = json!("BEARER");
+    b["connectionAuthorizationUrl"] = json!("https://accounts.spotify.com/authorize");
+    b["connectionTokenUrl"] = json!("https://accounts.spotify.com/api/token");
+    let created = h.create(b.clone()).await;
+    assert_eq!(created.status, StatusCode::OK, "{:?}", created.body);
+    let id: Uuid = created.body["id"].as_str().unwrap().parse().unwrap();
+    let (_, credential, _) = h.connect(id, "BEARER").await;
+
+    b["connectionAuthorizationUrl"] = Value::Null;
+    b["connectionTokenUrl"] = Value::Null;
+    let r = h.send(Method::PUT, &format!("/api/admin/providers/{id}"), Some(b)).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    let mut queued: Vec<String> = sqlx::query_scalar("SELECT secret_path FROM pending_secret_deletions")
+        .fetch_all(&h.state.db)
+        .await
+        .unwrap();
+    queued.sort();
+    let base = format!("janus/{credential}/credential");
+    assert_eq!(queued, vec![format!("{base}/connection"), format!("{base}/refresh")]);
+    h.finish().await;
+}
+
 #[tokio::test]
 async fn removes_a_destination_and_what_the_gateway_held_for_it() {
     let Some(h) = permissive().await else { return };
@@ -459,9 +487,15 @@ async fn removes_an_api_that_an_application_is_connected_to() {
     let events = h.events();
     assert!(events.contains(&RegistryEvent::GrantChanged { grant_id: grant, application_id: application, provider_id: id }));
     assert!(events.contains(&RegistryEvent::CredentialChanged { credential_id: credential, provider_id: Some(id) }));
-    // Nothing is stored for an anonymous credential, so nothing is queued.
-    let queued: i64 = sqlx::query_scalar("SELECT count(*) FROM pending_secret_deletions").fetch_one(&h.state.db).await.unwrap();
-    assert_eq!(queued, 0);
+    // An open API stores no value, but its connection may have kept a client secret and the
+    // account's refresh token beside the base path: all three go, so nothing outlives the record.
+    let mut queued: Vec<String> = sqlx::query_scalar("SELECT secret_path FROM pending_secret_deletions")
+        .fetch_all(&h.state.db)
+        .await
+        .unwrap();
+    queued.sort();
+    let base = format!("janus/{credential}/credential");
+    assert_eq!(queued, vec![base.clone(), format!("{base}/connection"), format!("{base}/refresh")]);
     h.finish().await;
 }
 
@@ -473,12 +507,15 @@ async fn queues_stored_values_for_destruction_when_removing_an_api() {
     let (_, credential, _) = h.connect(id, "BEARER").await;
     let r = h.send(Method::DELETE, &format!("/api/admin/providers/{id}"), None).await;
     assert_eq!(r.status, StatusCode::OK);
-    // OpenBao is not running, so the queued row stays for the retry job.
-    let queued: Vec<String> = sqlx::query_scalar("SELECT secret_path FROM pending_secret_deletions")
+    // OpenBao is not running, so the queued rows stay for the retry job: the value, the
+    // connection's own OAuth client and the connected account's refresh token.
+    let mut queued: Vec<String> = sqlx::query_scalar("SELECT secret_path FROM pending_secret_deletions")
         .fetch_all(&h.state.db)
         .await
         .unwrap();
-    assert_eq!(queued, vec![format!("janus/{credential}/credential")]);
+    queued.sort();
+    let base = format!("janus/{credential}/credential");
+    assert_eq!(queued, vec![base.clone(), format!("{base}/connection"), format!("{base}/refresh")]);
     h.finish().await;
 }
 

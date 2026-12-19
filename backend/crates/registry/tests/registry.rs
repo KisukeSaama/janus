@@ -530,13 +530,27 @@ async fn an_open_api_is_registered_without_anything_reaching_openbao() {
     let r = e.post("ana", "/api/admin/credentials", json!({"name": "x", "providerId": provider, "authType": "NONE", "enabled": true})).await;
     assert_eq!(r.body["detail"], "This API is already active on your account");
 
-    // Deleting it has nothing to destroy.
-    let id = r_id(&e.get("ana", "/api/admin/credentials").await.body[0]);
+    // Deleting it stores no value of its own, but an open API's account connection keeps its
+    // client and the account's refresh token beside the base path, so those are destroyed too.
+    let listed = e.get("ana", "/api/admin/credentials").await.body[0].clone();
+    let id = r_id(&listed);
     assert_eq!(e.delete("ana", &format!("/api/admin/credentials/{id}")).await.status, StatusCode::OK);
-    let pending: i64 = sqlx::query_scalar("SELECT count(*) FROM pending_secret_deletions").fetch_one(&e.db.pool).await.unwrap();
-    assert_eq!(pending, 0);
-    assert_eq!(e.vault.calls.load(Ordering::SeqCst), 0);
+    let destroyed = wait_for_deletes(&e, 3).await;
+    assert_eq!(destroyed.len(), 3, "{destroyed:?}");
+    assert!(destroyed.iter().any(|p| p.ends_with("/refresh")), "{destroyed:?}");
+    assert!(destroyed.iter().any(|p| p.ends_with("/connection")), "{destroyed:?}");
     e.db.drop().await;
+}
+
+/// The vault deletions recorded so far, once at least `count` arrived or a second went by.
+async fn wait_for_deletes(e: &Env, count: usize) -> Vec<String> {
+    for _ in 0..50 {
+        if e.vault.deletes.lock().unwrap().len() >= count {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    e.vault.deletes.lock().unwrap().clone()
 }
 
 fn r_id(v: &Value) -> Uuid {
@@ -622,15 +636,12 @@ async fn deleting_a_stored_credential_removes_its_grants_and_queues_its_value_fo
     let events = e.take_events();
     assert!(events.contains(&RegistryEvent::GrantChanged { grant_id, application_id: r_id(&app), provider_id: provider }));
     assert!(events.contains(&RegistryEvent::CredentialChanged { credential_id: id, provider_id: Some(provider) }));
-    // Destroyed after commit, in the background.
+    // Destroyed after commit, in the background: the value, the connection's own OAuth client and
+    // the connected account's refresh token, none of which may outlive the record naming them.
     let path = credential["secretRef"].as_str().unwrap().strip_prefix("openbao://").unwrap().to_string();
-    for _ in 0..50 {
-        if e.vault.deletes.lock().unwrap().contains(&path) {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
-    assert_eq!(e.vault.deletes.lock().unwrap().clone(), vec![path]);
+    let mut destroyed = wait_for_deletes(&e, 3).await;
+    destroyed.sort();
+    assert_eq!(destroyed, vec![path.clone(), format!("{path}/connection"), format!("{path}/refresh")]);
     assert_eq!(e.audit("CREDENTIAL_DELETED").await.len(), 1);
     e.db.drop().await;
 }

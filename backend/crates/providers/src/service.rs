@@ -265,6 +265,8 @@ pub async fn update(state: &AppState, user: &ConsoleUser, id: Uuid, request: Pro
         orphaned.extend(
             held.iter().filter(|c| !c.connection_shares_application_secret()).map(|c| c.connection_secret_path()),
         );
+        // And the account it connected: nothing will refresh with that token again.
+        orphaned.extend(held.iter().map(|c| format!("{}/refresh", c.secret_path)));
     }
     let mut changed = Vec::new();
     for credential in &held {
@@ -306,8 +308,10 @@ pub async fn delete(state: &AppState, user: &ConsoleUser, id: Uuid) -> ApiResult
             .fetch_all(&mut *tx)
             .await?;
     sqlx::query("DELETE FROM providers WHERE id = $1").bind(id).execute(&mut *tx).await?;
+    // Every path, anonymous strategies included: an open API may still have held a connection's
+    // client secret and the account's refresh token.
     let stored: Vec<String> =
-        held.iter().filter(|(_, kind, _)| !kind.anonymous()).map(|(_, _, path)| path.clone()).collect();
+        held.iter().flat_map(|(_, _, path)| janus_core::openbao::credential_secret_paths(path)).collect();
     let pending = state.secret_deletions.enqueue(&mut tx, &stored).await?;
     tx.commit().await?;
     state.secret_deletions.destroy_after_commit(pending);

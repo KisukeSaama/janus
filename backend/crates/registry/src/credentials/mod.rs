@@ -152,20 +152,17 @@ async fn delete(State(state): State<AppState>, user: ConsoleUser, ApiPath(id): A
             .fetch_all(&mut *tx)
             .await?;
     sqlx::query("DELETE FROM credentials WHERE id = $1").bind(id).execute(&mut *tx).await?;
-    let stored = !credential.auth_type.anonymous();
-    let pending = if stored {
-        Some(state.secret_deletions.enqueue(&mut tx, std::slice::from_ref(&credential.secret_path)).await?)
-    } else {
-        None
-    };
+    // Anonymous credentials too: an open API's connection keeps its client and refresh token there.
+    let pending = state
+        .secret_deletions
+        .enqueue(&mut tx, &janus_core::openbao::credential_secret_paths(&credential.secret_path))
+        .await?;
     state
         .audit
         .record_admin(Some(&user), AuditAction::CredentialDeleted, Some(credential.provider_id), Some(&id.to_string()))
         .await?;
     tx.commit().await?;
-    if let Some(pending) = pending {
-        state.secret_deletions.destroy_after_commit(pending);
-    }
+    state.secret_deletions.destroy_after_commit(pending);
     for (grant_id, application_id, provider_id) in grants {
         state.events.publish(RegistryEvent::GrantChanged { grant_id, application_id, provider_id });
     }
