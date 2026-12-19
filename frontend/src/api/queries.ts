@@ -53,6 +53,8 @@ export const keys = {
   providerCapabilities: ['provider-capabilities'] as const,
   settings: ['settings'] as const,
   credentials: ['credentials'] as const,
+  /** One credential, read by the provide page. Under the collection key, so a write to either reaches both. */
+  credential: (id: string) => ['credentials', id] as const,
   grants: ['grants'] as const,
   notifications: ['notifications'] as const,
   traffic: ['traffic'] as const,
@@ -165,6 +167,20 @@ export function useCredentials() {
   return useQuery({
     queryKey: keys.credentials,
     queryFn: () => api<Credential[]>('/credentials'),
+    staleTime: RECORD_STALE_MS,
+  });
+}
+
+/**
+ * One credential, for the page an assistant's link leads to. A 404 is the answer for a request that
+ * does not exist, was swept, or belongs to somebody else — the server does not say which — so it is
+ * not retried.
+ */
+export function useCredential(id: string) {
+  return useQuery({
+    queryKey: keys.credential(id),
+    queryFn: () => api<Credential>(`/credentials/${encodeURIComponent(id)}`),
+    retry: false,
     staleTime: RECORD_STALE_MS,
   });
 }
@@ -336,6 +352,33 @@ export function useDeleteCredential() {
   return useMutation({
     mutationFn: (id: string) => del(`/credentials/${id}`),
     onSuccess: () => invalidate(client, keys.credentials, keys.grants, keys.notifications),
+  });
+}
+
+/**
+ * The secret an assistant asked for, typed by its owner. The answer is the credential, now ready,
+ * and never the value: it went to OpenBao and this console does not keep it anywhere either.
+ */
+export function useProvideSecret() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, secret }: { id: string; secret: string }) =>
+      post<Credential>(`/credentials/${encodeURIComponent(id)}/secret`, { secret }),
+    onSuccess: (credential) => {
+      client.setQueryData(keys.credential(credential.id), credential);
+      invalidate(client, keys.credentials, keys.grants, keys.notifications, keys.traffic);
+    },
+  });
+}
+
+/**
+ * Starts an account connection: the answer is the provider's consent page, which the browser is sent
+ * to whole. Nothing is stored until the person agrees there and the provider sends them back.
+ */
+export function useStartAuthorization() {
+  return useMutation({
+    mutationFn: (id: string) =>
+      post<{ authorizationUrl: string }>(`/credentials/${encodeURIComponent(id)}/authorization`, {}),
   });
 }
 

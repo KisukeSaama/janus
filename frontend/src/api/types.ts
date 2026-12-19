@@ -158,10 +158,23 @@ export type Credential = {
   authorizedSubject?: string;
   /** When the upstream key stops working. Absent when no date was recorded for it. */
   expiresAt?: string;
+  /**
+   * Whether the gateway can use it. Anything but `ready` is a credential an assistant asked for and
+   * nobody has provided yet: a secret to type, or an account to connect, on the console's provide
+   * page. Absent from a server that predates requests, which only ever held ready ones.
+   */
+  status?: CredentialStatus;
+  /** When an assistant asked for it, and when the request lapses. Null on a credential not requested. */
+  requestedAt?: string | null;
+  requestExpiresAt?: string | null;
+  /** The name the assistant that asked calls itself, when the server recorded one. A claim, not an identity. */
+  requestedBy?: string | null;
   createdAt: string;
   updatedAt?: string;
 } & SignatureFields &
   ConnectionFields;
+
+export type CredentialStatus = 'ready' | 'awaiting_secret' | 'awaiting_connection' | 'expired';
 
 export type Grant = {
   id: string;

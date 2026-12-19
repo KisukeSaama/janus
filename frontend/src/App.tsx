@@ -3,12 +3,14 @@ import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@ta
 
 import { keys, useSession } from './api';
 import { Console } from './app/Console';
-import { CONSENT_PATH, usePathname } from './app/routes';
+import { parseStandalone, usePathname } from './app/routes';
 import { SignIn } from './app/SignIn';
 import { isAuthError } from './lib/errors';
 
 // Reached only from an MCP client's authorization request, so it is not in the first bundle.
 const ConsentPage = lazy(() => import('./app/Consent').then((m) => ({ default: m.ConsentPage })));
+// Reached from an assistant's link and from a service's first boot, so neither is in it either.
+const ProvidePage = lazy(() => import('./features/onboarding/ProvidePage').then((m) => ({ default: m.ProvidePage })));
 
 /**
  * One client for the whole console.
@@ -59,10 +61,11 @@ export default function App() {
  * one. The blank first frame is deliberate: a sign-in form that appears for an instant before the
  * session comes back reads as having been signed out.
  *
- * An MCP client's authorization request is answered here too, above the console rather than inside
- * it: the consent screen stands alone, with no rail offering seven other places to go in the middle
- * of a decision. Signing in does not move the address, so a request that arrived signed out is the
- * screen that appears the moment the session lands.
+ * The pages that are questions rather than places — an MCP client's authorization request, an
+ * assistant's request for a secret, a service asking for its key — are answered here too, above the
+ * console rather than inside it: each stands alone, with no rail offering seven other places to go in
+ * the middle of a decision. Signing in does not move the address, query string included, so a link
+ * opened signed out is the screen that appears the moment the session lands.
  */
 function Gate() {
   const session = useSession();
@@ -70,10 +73,14 @@ function Gate() {
 
   if (session.isPending) return <main className="min-h-svh" aria-busy="true" />;
   if (!session.data) return <SignIn />;
-  if (pathname === CONSENT_PATH) {
+  const standalone = parseStandalone(pathname);
+  if (standalone) {
     return (
       <Suspense fallback={<main className="min-h-svh" aria-busy="true" />}>
-        <ConsentPage identity={session.data} />
+        {standalone.screen === 'consent' && <ConsentPage identity={session.data} />}
+        {standalone.screen === 'provide' && (
+          <ProvidePage identity={session.data} credentialId={standalone.credentialId} />
+        )}
       </Suspense>
     );
   }
