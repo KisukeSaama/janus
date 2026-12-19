@@ -35,9 +35,11 @@ pub fn sha256(document: &str) -> String {
 pub const MAX_DOCUMENT_CHARS: usize = 100_000;
 
 /// Two generations, keyed by destination and hash.
+type Generation = HashMap<(Uuid, String), Arc<str>>;
+
 pub struct PersistedQueries {
     generation: usize,
-    maps: Mutex<(HashMap<(Uuid, String), Arc<str>>, HashMap<(Uuid, String), Arc<str>>)>,
+    maps: Mutex<(Generation, Generation)>,
 }
 
 impl PersistedQueries {

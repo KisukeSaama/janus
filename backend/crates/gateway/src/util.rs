@@ -14,6 +14,7 @@ pub fn read_json(bytes: &[u8]) -> Option<Value> {
 
 /// `URLDecoder.decode(value, UTF_8)`: `+` is a space, `%XX` an octet; a malformed escape fails and
 /// malformed UTF-8 is replaced.
+#[allow(clippy::result_unit_err)]
 pub fn form_decode(value: &str) -> Result<String, ()> {
     if !value.contains(['%', '+']) {
         return Ok(value.to_string());
@@ -22,6 +23,7 @@ pub fn form_decode(value: &str) -> Result<String, ()> {
 }
 
 /// The octets a form-encoded value stands for, for a caller decoding them in another charset.
+#[allow(clippy::result_unit_err)]
 pub fn form_decode_bytes(value: &str) -> Result<Vec<u8>, ()> {
     let bytes = value.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -50,6 +52,7 @@ pub fn form_decode_bytes(value: &str) -> Result<Vec<u8>, ()> {
 }
 
 /// The query string as `(name, value)` pairs, form-decoded, in order.
+#[allow(clippy::result_unit_err)]
 pub fn query_pairs(raw_query: Option<&str>) -> Result<Vec<(String, String)>, ()> {
     let mut pairs = Vec::new();
     let Some(raw) = raw_query.filter(|q| !q.is_empty()) else { return Ok(pairs) };
