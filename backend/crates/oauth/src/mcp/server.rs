@@ -112,13 +112,37 @@ pub async fn dispatch(
         _ => &empty,
     };
     let answer = match name.as_str() {
-        "initialize" => result(id, initialize(params)),
+        "initialize" => {
+            remember_client(state, user, params).await;
+            result(id, initialize(params))
+        }
         "ping" => result(id, json!({})),
         "tools/list" => result(id, json!({ "tools": tools.definitions() })),
         "tools/call" => call(state, user, tools, id, params).await,
         other => error(id, -32601, &format!("Method not found: {other}")),
     };
     axum::Json(answer).into_response()
+}
+
+/// Whether the client can open a link for its user (`capabilities.elicitation.url`, MCP
+/// 2025-11-25). A client that declares `elicitation: {}` supports forms only.
+pub fn declares_url_elicitation(params: &Map<String, Value>) -> bool {
+    params
+        .get("capabilities")
+        .and_then(|c| c.get("elicitation"))
+        .and_then(|e| e.get("url"))
+        .is_some_and(Value::is_object)
+}
+
+/// Stores what the client declared on its connection: this server keeps no session, so the next
+/// request (which may reach another instance) reads it from there. A failure costs the link its
+/// nicer form, never the request.
+async fn remember_client(state: &AppState, user: &ConsoleUser, params: &Map<String, Value>) {
+    let Some(assistant) = &user.assistant else { return };
+    let url = declares_url_elicitation(params);
+    if let Err(err) = super::oauth::record_client_capabilities(state, assistant.connection_id, url).await {
+        tracing::warn!("Could not record what MCP connection {} declares: {err}", assistant.connection_id);
+    }
 }
 
 fn initialize(params: &Map<String, Value>) -> Value {
@@ -205,14 +229,18 @@ mod tests {
         }
     }
 
+    /// Without a connection behind it, so `initialize` has nothing to record and these tests never
+    /// reach for the database.
     fn user() -> ConsoleUser {
-        ConsoleUser::for_assistant(
+        let mut user = ConsoleUser::for_assistant(
             Uuid::nil(),
             "ana".into(),
             "Ana".into(),
             AccountRole::Admin,
             ActingAssistant { connection_id: Uuid::nil(), client_name: "test".into() },
-        )
+        );
+        user.assistant = None;
+        user
     }
 
     async fn rpc_with(version: Option<&str>, body: &str) -> (StatusCode, HeaderMap, String) {
@@ -244,6 +272,15 @@ mod tests {
         assert!(body["result"]["capabilities"]["tools"].is_object());
         assert_eq!(body["result"]["serverInfo"]["name"], "janus");
         assert!(!headers.contains_key("mcp-session-id"));
+    }
+
+    #[test]
+    fn url_elicitation_is_what_the_client_declares_and_nothing_less() {
+        let declared = |v: Value| declares_url_elicitation(v.as_object().unwrap());
+        assert!(declared(json!({"capabilities": {"elicitation": {"form": {}, "url": {}}}})));
+        assert!(!declared(json!({"capabilities": {"elicitation": {}}})));
+        assert!(!declared(json!({"capabilities": {"elicitation": {"url": true}}})));
+        assert!(!declared(json!({})));
     }
 
     #[tokio::test]

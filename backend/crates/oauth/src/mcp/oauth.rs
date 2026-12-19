@@ -34,6 +34,10 @@ const FORBIDDEN_SCHEMES: [&str; 5] = ["javascript", "data", "file", "vbscript", 
 const REQUEST_LIFETIME: Duration = Duration::from_secs(10 * 60);
 /// How long the client has to redeem a code.
 const CODE_LIFETIME: Duration = Duration::from_secs(2 * 60);
+/// What a person may grant an assistant beyond acting as them, on the consent screen. Each is
+/// unticked by default.
+pub const ENROLL: &str = "enroll";
+pub const CAPABILITIES: [&str; 1] = [ENROLL];
 
 /// Where the service answers and how long its tokens live.
 #[derive(Debug, Clone)]
@@ -411,6 +415,14 @@ pub struct Pending {
     pub loopback: bool,
     #[serde(with = "janus_core::json::instant")]
     pub expires_at: DateTime<Utc>,
+    /// What may be granted on top, each to be ticked by the person or not at all.
+    pub capabilities: Vec<CapabilityOffer>,
+}
+
+/// One capability, as the consent screen offers it and the list of connections shows it granted.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct CapabilityOffer {
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -430,6 +442,7 @@ struct AuthorizationRow {
     account_id: Option<Uuid>,
     code_hash: Option<String>,
     expires_at: DateTime<Utc>,
+    capabilities: Vec<String>,
 }
 
 impl AuthorizationRow {
@@ -443,7 +456,7 @@ impl AuthorizationRow {
 }
 
 const AUTHORIZATION_COLUMNS: &str = "a.id, a.client_id, c.client_name, a.redirect_uri, a.code_challenge, a.state, \
-     a.account_id, a.code_hash, a.expires_at FROM mcp_authorizations a JOIN mcp_clients c ON c.id = a.client_id";
+     a.account_id, a.code_hash, a.expires_at, a.capabilities FROM mcp_authorizations a JOIN mcp_clients c ON c.id = a.client_id";
 
 async fn pending(state: &AppState, request_id: &str) -> Result<AuthorizationRow, ApiError> {
     sqlx::query_as::<_, AuthorizationRow>(&format!("SELECT {AUTHORIZATION_COLUMNS} WHERE a.id = $1"))
@@ -469,27 +482,58 @@ pub async fn describe(state: &AppState, request_id: &str) -> Result<Pending, Api
         redirect_host: host,
         loopback,
         expires_at: pending.expires_at,
+        capabilities: CAPABILITIES.iter().map(|name| CapabilityOffer { name: (*name).to_string() }).collect(),
     })
 }
 
+/// The capabilities a person ticked, refused when one is not on offer: a client cannot be granted
+/// something the screen never showed.
+pub fn chosen_capabilities(requested: &[String]) -> Result<Vec<String>, ApiError> {
+    let mut chosen = Vec::new();
+    for name in requested {
+        let Some(known) = CAPABILITIES.iter().find(|c| **c == name.as_str()) else {
+            return Err(ApiError::bad_request(format!("'{name}' is not a capability this consent offers")));
+        };
+        if !chosen.iter().any(|c: &String| c == known) {
+            chosen.push((*known).to_string());
+        }
+    }
+    Ok(chosen)
+}
+
 /// The signed-in person agrees. The code is handed to the client through the browser, once.
-pub async fn approve(state: &AppState, oauth: &McpOAuth, user: &ConsoleUser, request_id: &str) -> Result<Decision, ApiError> {
+pub async fn approve(
+    state: &AppState,
+    oauth: &McpOAuth,
+    user: &ConsoleUser,
+    request_id: &str,
+    capabilities: &[String],
+) -> Result<Decision, ApiError> {
+    let capabilities = chosen_capabilities(capabilities)?;
     let pending = pending(state, request_id).await?;
     let code = format!("{CODE_PREFIX}{}", random_value(32));
     let decided = sqlx::query(
-        "UPDATE mcp_authorizations SET account_id = $2, code_hash = $3, expires_at = $4 WHERE id = $1 AND code_hash IS NULL",
+        "UPDATE mcp_authorizations SET account_id = $2, code_hash = $3, expires_at = $4, capabilities = $5 \
+         WHERE id = $1 AND code_hash IS NULL",
     )
     .bind(&pending.id)
     .bind(user.id)
     .bind(digest(&code))
     .bind(after(now(), CODE_LIFETIME))
+    .bind(&capabilities)
     .execute(&state.db)
     .await?
     .rows_affected();
     if decided == 0 {
         return Err(ApiError::not_found("This authorisation request has expired or was already used"));
     }
-    state.audit.record_admin(Some(user), AuditAction::McpClientAuthorized, None, Some(&pending.client_name)).await?;
+    // What was granted beyond acting as the person is part of what they agreed to, so it is journalled with it.
+    let stated = if capabilities.is_empty() {
+        pending.client_name.clone()
+    } else {
+        format!("{} (may: {})", pending.client_name, capabilities.join(", "))
+    };
+    state.audit.record_admin(Some(user), AuditAction::McpClientAuthorized, None, Some(&stated)).await?;
     let mut params = vec![("code", code.as_str()), ("iss", oauth.issuer())];
     if let Some(s) = pending.state.as_deref() {
         params.push(("state", s));
@@ -579,8 +623,8 @@ pub async fn exchange_code(
     let authorized_at = now();
     sqlx::query(
         "INSERT INTO mcp_connections (id, client_id, account_id, access_token_hash, access_expires_at, \
-         refresh_token_hash, previous_refresh_hash, refresh_expires_at, authorized_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, NULL, $7, $8)",
+         refresh_token_hash, previous_refresh_hash, refresh_expires_at, authorized_at, capabilities) \
+         VALUES ($1, $2, $3, $4, $5, $6, NULL, $7, $8, $9)",
     )
     .bind(Uuid::new_v4())
     .bind(pending.client_id)
@@ -590,6 +634,7 @@ pub async fn exchange_code(
     .bind(&hashes.refresh)
     .bind(hashes.refresh_expires_at)
     .bind(authorized_at)
+    .bind(&pending.capabilities)
     .execute(&state.db)
     .await?;
     Ok(TokenResponse::bearer(access, oauth.access_ttl.as_secs(), Some(refresh)))
@@ -625,10 +670,13 @@ struct ConnectionRow {
     refresh_expires_at: DateTime<Utc>,
     authorized_at: DateTime<Utc>,
     last_used_at: Option<DateTime<Utc>>,
+    capabilities: Vec<String>,
+    url_elicitation: bool,
 }
 
 const CONNECTION_COLUMNS: &str = "n.id, n.client_id, c.client_name, n.account_id, n.access_expires_at, \
-     n.refresh_expires_at, n.authorized_at, n.last_used_at FROM mcp_connections n JOIN mcp_clients c ON c.id = n.client_id";
+     n.refresh_expires_at, n.authorized_at, n.last_used_at, n.capabilities, n.url_elicitation \
+     FROM mcp_connections n JOIN mcp_clients c ON c.id = n.client_id";
 
 async fn connection_by(state: &AppState, column: &str, hash: &str) -> Result<Option<ConnectionRow>, sqlx::Error> {
     sqlx::query_as::<_, ConnectionRow>(&format!("SELECT {CONNECTION_COLUMNS} WHERE n.{column} = $1"))
@@ -758,6 +806,11 @@ pub struct ConnectionView {
     pub last_used_at: Option<DateTime<Utc>>,
     #[serde(with = "janus_core::json::instant")]
     pub expires_at: DateTime<Utc>,
+    /// What the person granted beyond acting as them, in the consent screen's shape.
+    pub capabilities: Vec<CapabilityOffer>,
+    /// Whether the client said, at initialize, that it can open a link for its user (MCP URL
+    /// elicitation); links are then offered that way rather than as text to relay.
+    pub url_elicitation: bool,
 }
 
 pub async fn list(state: &AppState, user: &ConsoleUser) -> Result<Vec<ConnectionView>, sqlx::Error> {
@@ -775,8 +828,46 @@ pub async fn list(state: &AppState, user: &ConsoleUser) -> Result<Vec<Connection
             created_at: c.authorized_at,
             last_used_at: c.last_used_at,
             expires_at: c.refresh_expires_at,
+            capabilities: c.capabilities.into_iter().map(|name| CapabilityOffer { name }).collect(),
+            url_elicitation: c.url_elicitation,
         })
         .collect())
+}
+
+/* ── What a connection may do, read by the tools ───────────────────── */
+
+/// What the tools need to know about the connection a call came through.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ConnectionFacts {
+    pub capabilities: Vec<String>,
+    pub url_elicitation: bool,
+}
+
+impl ConnectionFacts {
+    pub fn may(&self, capability: &str) -> bool {
+        self.capabilities.iter().any(|c| c == capability)
+    }
+}
+
+/// Read fresh on every call: a capability withdrawn (by disconnecting) is withdrawn at once.
+pub async fn facts(state: &AppState, connection_id: Uuid) -> Result<ConnectionFacts, sqlx::Error> {
+    let row: Option<(Vec<String>, bool)> =
+        sqlx::query_as("SELECT capabilities, url_elicitation FROM mcp_connections WHERE id = $1")
+            .bind(connection_id)
+            .fetch_optional(&state.db)
+            .await?;
+    Ok(row.map(|(capabilities, url_elicitation)| ConnectionFacts { capabilities, url_elicitation }).unwrap_or_default())
+}
+
+/// What the client declared at initialize. Stored on the connection because nothing else outlives
+/// the request: the server keeps no session, and the bearer is what names the connection next time.
+pub async fn record_client_capabilities(state: &AppState, connection_id: Uuid, url_elicitation: bool) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE mcp_connections SET url_elicitation = $2 WHERE id = $1 AND url_elicitation <> $2")
+        .bind(connection_id)
+        .bind(url_elicitation)
+        .execute(&state.db)
+        .await?;
+    Ok(())
 }
 
 pub async fn disconnect(state: &AppState, user: &ConsoleUser, id: Uuid) -> Result<(), ApiError> {

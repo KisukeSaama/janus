@@ -2,7 +2,9 @@
 //! let in. Behind the console's session and CSRF protection (admin chain, signed in).
 
 use axum::Router;
+use axum::body::Bytes;
 use axum::extract::State;
+use serde::Deserialize;
 use axum::routing::{delete, get, post};
 use janus_core::prelude::*;
 use serde_json::{Value, json};
@@ -33,13 +35,24 @@ async fn describe(
     Ok(ApiJson(oauth::describe(&state, &request).await?))
 }
 
+/// What the person ticked on the consent screen. The body is optional: absent, nothing beyond
+/// acting as them is granted.
+#[derive(Debug, Default, Deserialize)]
+struct Approval {
+    #[serde(default)]
+    capabilities: Vec<String>,
+}
+
 async fn approve(
     State(state): State<AppState>,
     user: ConsoleUser,
     ApiPath(request): ApiPath<String>,
+    body: Bytes,
 ) -> ApiResult<ApiJson<Decision>> {
+    let approval: Approval =
+        if body.iter().all(u8::is_ascii_whitespace) { Approval::default() } else { janus_core::extract::parse_json(&body)? };
     let oauth = McpOAuth::from_state(&state);
-    Ok(ApiJson(oauth::approve(&state, &oauth, &user, &request).await?))
+    Ok(ApiJson(oauth::approve(&state, &oauth, &user, &request, &approval.capabilities).await?))
 }
 
 async fn deny(

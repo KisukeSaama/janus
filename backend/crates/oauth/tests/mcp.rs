@@ -45,7 +45,7 @@ async fn pending_request(w: &World, client: &str) -> String {
 
 async fn approved_code(w: &World, user: &ConsoleUser, client: &str) -> String {
     let request = pending_request(w, client).await;
-    let decision = oauth::approve(&w.state, &service(), user, &request).await.unwrap();
+    let decision = oauth::approve(&w.state, &service(), user, &request, &[]).await.unwrap();
     query_param(&decision.redirect_url, "code").expect("a code")
 }
 
@@ -118,8 +118,8 @@ async fn the_console_describes_where_the_code_will_go_and_a_request_is_decided_o
     assert_eq!(pending.redirect_host, "127.0.0.1");
     assert!(pending.loopback);
 
-    oauth::approve(&w.state, &service(), &user, &request).await.unwrap();
-    let again = oauth::approve(&w.state, &service(), &user, &request).await.unwrap_err();
+    oauth::approve(&w.state, &service(), &user, &request, &[]).await.unwrap();
+    let again = oauth::approve(&w.state, &service(), &user, &request, &[]).await.unwrap_err();
     assert_eq!(again.status(), StatusCode::NOT_FOUND);
 
     let denied = pending_request(&w, &client).await;
@@ -328,7 +328,7 @@ async fn an_mcp_client_finds_its_way_in_over_http() {
     let location = reply.headers["location"].to_str().unwrap().to_string();
     assert!(location.starts_with("https://console.example.com/mcp/authorize?request="), "{location}");
     let request_id = query_param(&location, "request").unwrap();
-    let decision = oauth::approve(&w.state, &McpOAuth::from_state(&w.state), &user, &request_id).await.unwrap();
+    let decision = oauth::approve(&w.state, &McpOAuth::from_state(&w.state), &user, &request_id, &[]).await.unwrap();
     assert_eq!(query_param(&decision.redirect_url, "state").as_deref(), Some("s1"));
     assert_eq!(query_param(&decision.redirect_url, "iss").as_deref(), Some("https://janus.example.com"));
     let code = query_param(&decision.redirect_url, "code").unwrap();
@@ -382,5 +382,64 @@ async fn an_mcp_client_finds_its_way_in_over_http() {
     assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
     assert!(reply.headers["www-authenticate"].to_str().unwrap().contains("error=\"invalid_token\""));
     let _: Value = reply.body;
+    w.done().await;
+}
+
+/* ── What a person grants beyond acting as them ────────────────────── */
+
+#[tokio::test]
+async fn the_consent_offers_enroll_unticked_and_the_connection_remembers_what_was_granted_and_declared() {
+    let Some(w) = world(VARS).await else { return };
+    let user = w.console_account(AccountRole::User).await;
+    let client = register(&w).await;
+
+    // Offered, over the console's own endpoint, and granted only when ticked.
+    let request_id = pending_request(&w, &client).await;
+    let offered = w.console(&user, Method::GET, &format!("/api/admin/mcp/authorizations/{request_id}"), None).await;
+    assert_eq!(offered.body["capabilities"], json!([{ "name": "enroll" }]), "{}", offered.text);
+    let refused = w
+        .console(&user, Method::POST, &format!("/api/admin/mcp/authorizations/{request_id}/approve"), Some(json!({"capabilities": ["everything"]})))
+        .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.text);
+    let approved = w
+        .console(&user, Method::POST, &format!("/api/admin/mcp/authorizations/{request_id}/approve"), Some(json!({"capabilities": ["enroll"]})))
+        .await;
+    assert_eq!(approved.status, StatusCode::OK, "{}", approved.text);
+    let code = query_param(approved.body["redirectUrl"].as_str().unwrap(), "code").unwrap();
+    let tokens = exchange(&w, &code, &client, VERIFIER).await.unwrap();
+
+    // Without a body nothing is granted.
+    let plain_request = pending_request(&w, &client).await;
+    let plain = w.console(&user, Method::POST, &format!("/api/admin/mcp/authorizations/{plain_request}/approve"), None).await;
+    assert_eq!(plain.status, StatusCode::OK, "{}", plain.text);
+    let plain_code = query_param(plain.body["redirectUrl"].as_str().unwrap(), "code").unwrap();
+    exchange(&w, &plain_code, &client, VERIFIER).await.unwrap();
+
+    // The client declares URL elicitation at initialize; it is remembered on its connection.
+    let reply = w
+        .send(
+            request(Method::POST, "/mcp")
+                .header("content-type", "application/json")
+                .header("authorization", format!("Bearer {}", tokens.access_token))
+                .body(
+                    r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{"elicitation":{"form":{},"url":{}}}}}"#
+                        .into(),
+                )
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
+    let listed = w.console(&user, Method::GET, "/api/admin/mcp/connections", None).await;
+    let connections = listed.body.as_array().unwrap();
+    assert_eq!(connections.len(), 2, "{}", listed.text);
+    let granted: Vec<&Value> = connections.iter().filter(|c| c["capabilities"] == json!([{ "name": "enroll" }])).collect();
+    assert_eq!(granted.len(), 1);
+    assert_eq!(granted[0]["urlElicitation"], true);
+    let other = connections.iter().find(|c| c["capabilities"] == json!([])).unwrap();
+    assert_eq!(other["urlElicitation"], false);
+    let audited = w
+        .count("SELECT count(*) FROM audit_events WHERE owner_id = $1 AND action = 'MCP_CLIENT_AUTHORIZED' AND detail = 'Claude Code (may: enroll)'", user.id)
+        .await;
+    assert_eq!(audited, 1);
     w.done().await;
 }
