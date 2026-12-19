@@ -5,7 +5,7 @@ import reactRefresh from 'eslint-plugin-react-refresh';
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['dist', 'coverage', 'node_modules'] },
+  { ignores: ['dist', 'coverage', 'node_modules', 'legacy-reference'] },
   {
     files: ['**/*.{ts,tsx}'],
     extends: [js.configs.recommended, ...tseslint.configs.recommended],
@@ -23,6 +23,11 @@ export default tseslint.config(
       // Unused arguments are usually a deliberate signature match; unused locals are not.
       '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
     },
+  },
+  {
+    // Providers that export their hook beside them, and test helpers: fast refresh is not the point.
+    files: ['src/i18n/**', 'src/theme.tsx', 'src/test/**'],
+    rules: { 'react-refresh/only-export-components': 'off' },
   },
   {
     files: ['*.config.{js,ts}'],

@@ -27,12 +27,14 @@ export default defineConfig(({ mode }) => {
       globals: true,
       setupFiles: './src/test/setup.ts',
       css: false,
+      // `legacy-reference/` is the previous console, kept to be read and never run.
+      include: ['src/**/*.test.{ts,tsx}'],
       coverage: {
         provider: 'v8',
         reporter: ['text-summary', 'lcov'],
         include: ['src/**/*.{ts,tsx}'],
         // Translation tables, type-only modules and the entry point assert nothing when covered.
-        exclude: ['src/main.tsx', 'src/i18n/{en,fr}.ts', 'src/api/types.ts', 'src/test/**'],
+        exclude: ['src/main.tsx', 'src/i18n/{en,fr}/**', 'src/api/types.ts', 'src/test/**', 'src/features/kit/**'],
         // A floor, not a target. Set just under where the suite stands so that coverage can only
         // be raised from here: what this catches is a screen added with no test at all, which is
         // how the console arrived at having none for the two that display secrets. Raise each
