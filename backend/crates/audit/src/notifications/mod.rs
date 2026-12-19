@@ -142,22 +142,41 @@ impl TryFrom<NotificationRow> for Notification {
 pub(crate) const NOTIFICATION_COLUMNS: &str =
     "id, stage, credential_id, owner_id, credential_name, provider_name, expires_at, created_at, read_at";
 
+/// Only an expiry has a stage and a deadline; the monitor reads nothing else.
+pub(crate) const EXPIRY_ONLY: &str = "kind = 'CREDENTIAL_EXPIRY'";
+
 pub(crate) fn decode(rows: Vec<NotificationRow>) -> Result<Vec<Notification>, sqlx::Error> {
     rows.into_iter().map(Notification::try_from).collect()
 }
 
-/// `NotificationResponse`: the stage and the deadline rather than a countdown.
+/// The kind an expiry announcement is stored as.
+pub const CREDENTIAL_EXPIRY: &str = "CREDENTIAL_EXPIRY";
+
+/// `NotificationResponse`: the stage and the deadline rather than a countdown. An announcement of
+/// another kind ([`janus_core::alerts::AlertKind`]) has no stage and no deadline, and names the
+/// service it is about and, where it helps, a detail such as the address a key was delivered to.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NotificationResponse {
     pub id: Uuid,
-    pub stage: ExpiryStage,
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stage: Option<ExpiryStage>,
     pub severity: &'static str,
-    pub credential_id: Uuid,
-    pub credential_name: String,
-    pub provider_name: String,
-    #[serde(with = "janus_core::json::instant")]
-    pub expires_at: DateTime<Utc>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub credential_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub credential_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub application_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub application_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(with = "janus_core::json::instant_opt", skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<DateTime<Utc>>,
     #[serde(with = "janus_core::json::instant")]
     pub created_at: DateTime<Utc>,
     #[serde(with = "janus_core::json::instant_opt", skip_serializing_if = "Option::is_none")]
@@ -168,14 +187,64 @@ impl From<Notification> for NotificationResponse {
     fn from(n: Notification) -> Self {
         Self {
             id: n.id,
-            stage: n.stage,
+            kind: CREDENTIAL_EXPIRY.to_string(),
+            stage: Some(n.stage),
             severity: n.stage.severity(),
-            credential_id: n.credential_id,
-            credential_name: n.credential_name,
-            provider_name: n.provider_name,
-            expires_at: n.expires_at,
+            credential_id: Some(n.credential_id),
+            credential_name: Some(n.credential_name),
+            provider_name: Some(n.provider_name),
+            application_id: None,
+            application_name: None,
+            detail: None,
+            expires_at: Some(n.expires_at),
             created_at: n.created_at,
             read_at: n.read_at,
+        }
+    }
+}
+
+/// A row of the feed, whatever its kind.
+#[derive(FromRow)]
+pub(crate) struct FeedRow {
+    id: Uuid,
+    kind: String,
+    stage: Option<String>,
+    credential_id: Option<Uuid>,
+    credential_name: Option<String>,
+    provider_name: Option<String>,
+    application_id: Option<Uuid>,
+    application_name: Option<String>,
+    detail: Option<String>,
+    expires_at: Option<DateTime<Utc>>,
+    created_at: DateTime<Utc>,
+    read_at: Option<DateTime<Utc>>,
+}
+
+pub(crate) const FEED_COLUMNS: &str = "id, kind, stage, credential_id, credential_name, provider_name, application_id, \
+     application_name, detail, expires_at, created_at, read_at";
+
+impl From<FeedRow> for NotificationResponse {
+    fn from(r: FeedRow) -> Self {
+        let stage = r.stage.as_deref().and_then(ExpiryStage::parse);
+        let severity = match (stage, janus_core::alerts::AlertKind::parse(&r.kind)) {
+            (Some(stage), _) => stage.severity(),
+            (None, Some(kind)) => kind.severity(),
+            (None, None) => "INFO",
+        };
+        Self {
+            id: r.id,
+            kind: r.kind,
+            stage,
+            severity,
+            credential_id: r.credential_id,
+            credential_name: r.credential_name,
+            provider_name: r.provider_name,
+            application_id: r.application_id,
+            application_name: r.application_name,
+            detail: r.detail,
+            expires_at: r.expires_at,
+            created_at: r.created_at,
+            read_at: r.read_at,
         }
     }
 }
@@ -197,11 +266,11 @@ pub(crate) fn now_micros() -> DateTime<Utc> {
 
 pub async fn feed(db: &PgPool, owner: Uuid, unread_only: bool) -> Result<NotificationFeed, sqlx::Error> {
     let sql = if unread_only {
-        format!("SELECT {NOTIFICATION_COLUMNS} FROM notifications WHERE owner_id = $1 AND read_at IS NULL ORDER BY created_at DESC")
+        format!("SELECT {FEED_COLUMNS} FROM notifications WHERE owner_id = $1 AND read_at IS NULL ORDER BY created_at DESC")
     } else {
-        format!("SELECT {NOTIFICATION_COLUMNS} FROM notifications WHERE owner_id = $1 ORDER BY created_at DESC")
+        format!("SELECT {FEED_COLUMNS} FROM notifications WHERE owner_id = $1 ORDER BY created_at DESC")
     };
-    let items = decode(sqlx::query_as::<_, NotificationRow>(&sql).bind(owner).fetch_all(db).await?)?;
+    let items = sqlx::query_as::<_, FeedRow>(&sql).bind(owner).fetch_all(db).await?;
     let unread =
         sqlx::query_scalar::<_, i64>("SELECT count(*) FROM notifications WHERE owner_id = $1 AND read_at IS NULL")
             .bind(owner)
@@ -218,10 +287,9 @@ fn not_found() -> ApiError {
 
 pub async fn mark_read(db: &PgPool, owner: Uuid, id: Uuid) -> ApiResult<NotificationResponse> {
     let sql = format!(
-        "UPDATE notifications SET read_at = COALESCE(read_at, $3) WHERE id = $1 AND owner_id = $2 RETURNING {NOTIFICATION_COLUMNS}"
+        "UPDATE notifications SET read_at = COALESCE(read_at, $3) WHERE id = $1 AND owner_id = $2 RETURNING {FEED_COLUMNS}"
     );
-    let found =
-        decode(sqlx::query_as::<_, NotificationRow>(&sql).bind(id).bind(owner).bind(now_micros()).fetch_all(db).await?)?;
+    let found = sqlx::query_as::<_, FeedRow>(&sql).bind(id).bind(owner).bind(now_micros()).fetch_all(db).await?;
     found.into_iter().next().map(NotificationResponse::from).ok_or_else(not_found)
 }
 
@@ -353,8 +421,32 @@ mod tests {
         let keys: Vec<&String> = json.as_object().unwrap().keys().collect();
         assert_eq!(
             keys,
-            ["id", "stage", "severity", "credentialId", "credentialName", "providerName", "expiresAt", "createdAt"]
+            ["id", "kind", "stage", "severity", "credentialId", "credentialName", "providerName", "expiresAt", "createdAt"]
         );
+        assert_eq!(json["kind"], "CREDENTIAL_EXPIRY");
+    }
+
+    #[test]
+    fn an_alert_has_a_kind_and_no_deadline() {
+        let row = FeedRow {
+            id: Uuid::new_v4(),
+            kind: "ENROLLMENT_DELIVERED".into(),
+            stage: None,
+            credential_id: None,
+            credential_name: None,
+            provider_name: None,
+            application_id: Some(Uuid::new_v4()),
+            application_name: Some("orders".into()),
+            detail: Some("203.0.113.7".into()),
+            expires_at: None,
+            created_at: at("2026-08-10T09:00:00Z"),
+            read_at: None,
+        };
+        let json = serde_json::to_value(NotificationResponse::from(row)).unwrap();
+        assert_eq!(json["kind"], "ENROLLMENT_DELIVERED");
+        assert_eq!(json["severity"], "INFO");
+        assert_eq!(json["applicationName"], "orders");
+        assert!(json.get("stage").is_none() && json.get("expiresAt").is_none());
     }
 
     #[test]

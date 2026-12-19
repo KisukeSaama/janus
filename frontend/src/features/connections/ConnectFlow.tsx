@@ -3,7 +3,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ArrowRight } from 'lucide-react';
 
 import { del, keys, post, type AuthType, type Credential, type Provider } from '../../api';
-import { CheckField, ConfirmDialog, Field, Sheet } from '../../components';
+import { CheckField, ConfirmDialog, Field, SecretField, Sheet } from '../../components';
+import { useSecretInput } from '../../hooks/useSecretInput';
 import { useI18n } from '../../i18n';
 import { gatewayUrl, toSlug } from '../../lib/connections';
 import { useErrorMessage } from '../../lib/errors';
@@ -61,9 +62,10 @@ export function ConnectFlow({
   const [draft, setDraft] = useState<ProviderDraft>(NEW_PROVIDER);
   const set: SetDraft = (patch) => setDraft((current) => ({ ...current, ...patch }));
   const [slugEdited, setSlugEdited] = useState(false);
-  const [connectionSecret, setConnectionSecret] = useState('');
+  // Held out of render state: see `useSecretInput`. Kept across the step back and the box unticked.
+  const connectionSecret = useSecretInput();
   const [activate, setActivate] = useState(false);
-  const [secret, setSecret] = useState('');
+  const secret = useSecretInput();
   const [expiresAt, setExpiresAt] = useState('');
   const [busy, setBusy] = useState(false);
   // The way out that is waiting on an answer, not merely the fact that one is. There are two exits
@@ -75,7 +77,7 @@ export function ConnectFlow({
   // The gateway path follows the name until somebody edits it.
   const effective: ProviderDraft = slugEdited ? draft : { ...draft, slug: toSlug(draft.name) };
   const { authType } = draft;
-  const started = draft.name !== '' || draft.baseUrl !== '' || secret !== '' || expiresAt !== '';
+  const started = draft.name !== '' || draft.baseUrl !== '' || secret.filled || expiresAt !== '';
 
   /** Nothing typed, nothing to lose: an empty form leaves on the click rather than on a question. */
   const leave = (exit: () => void) => (started ? setLeaving(() => exit) : exit());
@@ -90,8 +92,8 @@ export function ConnectFlow({
     2:
       // The contract is always required; the secret only when this account is activating with it.
       contractComplete(effective) &&
-      (!activate || authType === 'NONE' || secret !== '') &&
-      (!activate || !connectionNeedsSecret || connectionSecret !== ''),
+      (!activate || authType === 'NONE' || secret.filled) &&
+      (!activate || !connectionNeedsSecret || connectionSecret.filled),
   };
 
   /** Every list this flow can have written to, told at once that it is out of date. */
@@ -131,9 +133,9 @@ export function ConnectFlow({
           name: authType === 'NONE' ? `${effective.slug}-open` : `${effective.slug}-secret`,
           providerId: provider.id,
           ...contractOf(effective),
-          secret: authType === 'NONE' ? null : secret,
+          secret: authType === 'NONE' ? null : secret.read(),
           // Only where the connection does not share what the application already stores.
-          connectionSecret: connectionNeedsSecret ? connectionSecret : null,
+          connectionSecret: connectionNeedsSecret ? connectionSecret.read() : null,
           // Empty is a supported answer: many upstream keys have no published end date. Converting
           // only here keeps the form in the operator's calendar while the API receives an instant.
           expiresAt: authType === 'NONE' ? null : fromDateInput(expiresAt),
@@ -142,6 +144,9 @@ export function ConnectFlow({
         undo.push(() => del(`/credentials/${credential.id}`));
       }
 
+      // Accepted: nothing on this page holds them any longer.
+      secret.clear();
+      connectionSecret.clear();
       await refresh();
       onDone();
     } catch (x) {
@@ -293,15 +298,12 @@ export function ConnectFlow({
               />
               {activate && authType !== 'NONE' && (
                 <>
-                  <Field
+                  <SecretField
                     label={secretLabel(authType, t)}
-                    type="password"
                     required
                     autoFocus
-                    autoComplete="new-password"
                     placeholder={secretPlaceholder(authType, t)}
-                    value={secret}
-                    onChange={(e) => setSecret(e.target.value)}
+                    {...secret.field}
                     hint={
                       authType === 'OAUTH2_CLIENT_CREDENTIALS'
                         ? t('connect.secretExchangeHint')
@@ -309,14 +311,11 @@ export function ConnectFlow({
                     }
                   />
                   {connectionNeedsSecret && (
-                    <Field
+                    <SecretField
                       label={t('connect.connectionSecret')}
-                      type="password"
                       required
-                      autoComplete="new-password"
                       placeholder="client_id:client_secret"
-                      value={connectionSecret}
-                      onChange={(e) => setConnectionSecret(e.target.value)}
+                      {...connectionSecret.field}
                       hint={t('connect.connectionSecretHint')}
                     />
                   )}

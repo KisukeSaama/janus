@@ -213,18 +213,31 @@ pub async fn revoke(state: &AppState, token: Option<&str>) -> Result<(), sqlx::E
     tx.commit().await
 }
 
-async fn grant(
+pub(crate) async fn grant(
     state: &AppState,
     conn: &mut PgConnection,
     principal: GatewayPrincipal,
     family_id: Uuid,
 ) -> Result<TokenResponse, Failure> {
-    let config = &state.config.oauth;
-    let ttl = config.access_token_ttl.as_secs();
-    let application_id = principal.application_id;
-    let owner_id = principal.owner_id;
-    let access_token = store(state).issue(principal, ttl);
+    let prepared = prepare_grant(state, conn, principal.application_id, family_id).await?;
+    Ok(prepared.issue(state, principal).await)
+}
 
+/// What can fail in issuing a token, done first and inside the caller's transaction: the refresh
+/// token's row. What is left, the access token itself, is held in memory and cannot fail, so a
+/// caller that has to hand something over together with a token (a key) can commit knowing the
+/// token will follow.
+pub(crate) struct PreparedGrant {
+    refresh_token: Option<String>,
+}
+
+pub(crate) async fn prepare_grant(
+    state: &AppState,
+    conn: &mut PgConnection,
+    application_id: Uuid,
+    family_id: Uuid,
+) -> Result<PreparedGrant, Failure> {
+    let config = &state.config.oauth;
     let mut refresh_token = None;
     if config.refresh_enabled {
         let value = format!("{PREFIX}{}", random_value(ENTROPY_BYTES));
@@ -244,22 +257,33 @@ async fn grant(
         .await?;
         refresh_token = Some(value);
     }
+    Ok(PreparedGrant { refresh_token })
+}
 
-    state
-        .audit
-        .record_gateway(GatewayEvent {
-            application_id: Some(application_id),
-            owner_id: Some(owner_id),
-            outcome: AuditOutcome::Success,
-            provider_id: None,
-            method: Some("POST".into()),
-            path: Some(PATH.into()),
-            status: Some(200),
-            detail: Some(format!("Issued an access token valid for {ttl}s")),
-            correlation_id: janus_core::context::correlation_id(),
-        })
-        .await;
-    Ok(TokenResponse::bearer(access_token, ttl, refresh_token))
+impl PreparedGrant {
+    /// Issues the access token beside the prepared refresh token. Infallible: the store is in memory
+    /// and the journal line goes through the gateway's queue.
+    pub(crate) async fn issue(self, state: &AppState, principal: GatewayPrincipal) -> TokenResponse {
+        let ttl = state.config.oauth.access_token_ttl.as_secs();
+        let application_id = principal.application_id;
+        let owner_id = principal.owner_id;
+        let access_token = store(state).issue(principal, ttl);
+        state
+            .audit
+            .record_gateway(GatewayEvent {
+                application_id: Some(application_id),
+                owner_id: Some(owner_id),
+                outcome: AuditOutcome::Success,
+                provider_id: None,
+                method: Some("POST".into()),
+                path: Some(PATH.into()),
+                status: Some(200),
+                detail: Some(format!("Issued an access token valid for {ttl}s")),
+                correlation_id: janus_core::context::correlation_id(),
+            })
+            .await;
+        TokenResponse::bearer(access_token, ttl, self.refresh_token)
+    }
 }
 
 /// Drops the refresh tokens that have run out (hourly).
@@ -276,7 +300,7 @@ pub async fn sweep_expired(db: &PgPool) -> Result<u64, sqlx::Error> {
 }
 
 /// A client id that is not an identifier fails as a credential, not as a malformed request.
-fn parse_client_id(client_id: Option<&str>) -> Result<Uuid, OAuthError> {
+pub(crate) fn parse_client_id(client_id: Option<&str>) -> Result<Uuid, OAuthError> {
     let client_id = client_id.filter(|c| !c.trim().is_empty()).ok_or_else(|| {
         OAuthError::invalid_request("A client_id is required, in the body or via Basic authentication")
     })?;

@@ -125,6 +125,40 @@ describe('ConnectFlow', () => {
     expect(JSON.parse(writes()[1][1].body)).toMatchObject({ providerId: 'p1', secret: 'sk-live-1' });
   });
 
+  it('never writes either secret into the page’s markup, and keeps both across a step back', async () => {
+    const SENTINEL = 'sk_live_SENTINEL_flow';
+    renderFlow();
+    const user = await describeApi();
+
+    await user.click(screen.getByRole('checkbox', { name: /account can be connected|compte peut être connecté/i }));
+    await user.type(screen.getByLabelText(/authorisation page|page d.autorisation/i), 'https://id.example.com/authorize');
+    await user.type(screen.getByLabelText(/token endpoint|point de d.livrance/i), 'https://id.example.com/token');
+    await user.click(screen.getByRole('checkbox', { name: /activate for my account|activer pour mon compte/i }));
+    const secret = screen.getByLabelText(/the secret itself|le secret lui-m.me/i);
+    const connection = screen.getByLabelText(/connection’s client id|identifiants oauth de la connexion/i);
+    // Neither is this site's: a password manager is kept out of both.
+    expect(secret).toHaveAttribute('autocomplete', 'off');
+    expect(connection).toHaveAttribute('autocomplete', 'off');
+    await user.type(secret, SENTINEL);
+    await user.type(connection, `client:${SENTINEL}-connection`);
+    expect(document.body.innerHTML).not.toContain(SENTINEL);
+
+    // A step back unmounts both fields; coming forward they hold what was typed, still not as markup.
+    await user.click(screen.getByRole('button', { name: /^back$|^retour$/i }));
+    await user.click(screen.getByRole('button', { name: /continue|continuer/i }));
+    expect(screen.getByLabelText(/the secret itself|le secret lui-m.me/i)).toHaveValue(SENTINEL);
+    expect(document.body.innerHTML).not.toContain(SENTINEL);
+
+    await user.click(screen.getByRole('button', { name: /register the API|enregistrer l.API/i }));
+
+    await waitFor(() => expect(paths()).toEqual(['/api/admin/providers', '/api/admin/credentials']));
+    expect(JSON.parse(writes()[1][1].body)).toMatchObject({
+      secret: SENTINEL,
+      connectionSecret: `client:${SENTINEL}-connection`,
+    });
+    expect(document.body.innerHTML).not.toContain(SENTINEL);
+  });
+
   it('records where an exchange puts its client credentials', async () => {
     renderFlow();
     const user = await describeApi();

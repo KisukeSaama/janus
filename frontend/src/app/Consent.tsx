@@ -1,20 +1,20 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { AlertTriangle, Laptop } from 'lucide-react';
 
 import {
   ApiError,
   useDecideMcpAuthorization,
   useMcpAuthorization,
-  useSignOut,
   type Identity,
   type McpAuthorization,
+  type McpCapability,
 } from '../api';
-import { Wordmark } from '../components';
+import { CheckField } from '../components';
 import { useI18n, type MessageKey } from '../i18n';
 import { useErrorMessage } from '../lib/errors';
 
-import { leaveFor, useLocation } from './routes';
-import { SettingsMenu } from './SettingsMenu';
+import { leaveFor } from './routes';
+import { Alert, DeadEnd, Frame, Item, Loading, Title } from './Standalone';
 
 /**
  * An AI assistant asking to act as the person signed in.
@@ -41,6 +41,15 @@ const REFUSAL: Record<string, MessageKey> = {
 };
 
 /**
+ * What each optional capability is called on this screen, and the sentence that says what ticking it
+ * allows and where that stops. Typed against the capability names, so a new one cannot be offered
+ * without somebody writing down what it means.
+ */
+const CAPABILITY: Record<McpCapability, { label: MessageKey; hint: MessageKey }> = {
+  enroll: { label: 'consent.capability.enroll', hint: 'consent.capability.enrollHint' },
+};
+
+/**
  * Schemes a browser would run or read rather than leave for. The server writes the address and has
  * already checked it against the client's registration; this is the last line, not the first, and it
  * leaves custom schemes alone because a native client may legitimately be reached through one.
@@ -48,90 +57,27 @@ const REFUSAL: Record<string, MessageKey> = {
 const UNSAFE_SCHEME = /^\s*(javascript|data|vbscript|blob|file):/i;
 
 export function ConsentPage({ identity }: { identity: Identity }) {
+  const { t } = useI18n();
   const params = new URLSearchParams(window.location.search);
   const request = params.get('request') ?? '';
   const refused = params.get('error') ?? (request ? null : 'invalid_request');
 
   return (
-    <Frame identity={identity}>
+    <Frame identity={identity} tagline={t('consent.tagline')}>
       {refused ? <Unusable reason={refused} /> : <Request id={request} identity={identity} />}
     </Frame>
   );
 }
 
-/** The sign-in screen's frame, at the width a decision needs rather than a form. */
-function Frame({ identity, children }: { identity: Identity; children: ReactNode }) {
-  const { t } = useI18n();
-  const signOut = useSignOut();
-
-  return (
-    <main className="grid min-h-svh place-items-center px-5 pb-[8vh] pt-8">
-      <div className="w-full max-w-[34rem]">
-        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-          <Wordmark />
-          <div className="flex items-center gap-2">
-            <span className="stamp text-text-3">{t('consent.tagline')}</span>
-            <SettingsMenu />
-          </div>
-        </div>
-
-        <div className="panel px-5 py-5 md:px-6 md:py-6">{children}</div>
-
-        {/*
-         * Who is about to be delegated, and the way to become somebody else first. Signing out does
-         * not move the address, so the same request is asked again of whoever signs in next.
-         */}
-        <p className="mt-5 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-center text-xs text-text-3">
-          <span>{t('consent.signedInAs', { name: identity.displayName })}</span>
-          <span aria-hidden="true">·</span>
-          <button
-            type="button"
-            className="rounded-[3px] underline underline-offset-2 transition-colors hover:text-text"
-            disabled={signOut.isPending}
-            onClick={() => void signOut.mutateAsync().catch(() => undefined)}
-          >
-            {t('consent.switch')}
-          </button>
-        </p>
-      </div>
-    </main>
-  );
-}
-
-/** A heading the screen reader lands on, since nothing on this page is a field to focus instead. */
-function Title({ children }: { children: ReactNode }) {
-  const ref = useRef<HTMLHeadingElement>(null);
-  useEffect(() => ref.current?.focus(), []);
-  return (
-    <h1 ref={ref} tabIndex={-1} className="text-lg font-semibold tracking-title outline-none">
-      {children}
-    </h1>
-  );
-}
-
-/** A dead end, said plainly, with the one way out that leads somewhere. */
-function DeadEnd({ title, body }: { title: string; body: string }) {
-  const { t } = useI18n();
-  const [, navigate] = useLocation();
-  return (
-    <>
-      <Title>{title}</Title>
-      <p className="mt-2 text-sm text-text-2">{body}</p>
-      <p className="mt-2 text-sm text-text-2">{t('consent.startAgain')}</p>
-      <button
-        type="button"
-        className="btn btn-secondary mt-6 w-full"
-        onClick={() => navigate({ page: 'dashboard' }, { replace: true })}
-      >
-        {t('consent.openConsole')}
-      </button>
-    </>
-  );
-}
-
 function Unusable({ reason }: { reason: string }) {
   const { t } = useI18n();
-  return <DeadEnd title={t('consent.unusableTitle')} body={t(REFUSAL[reason] ?? REFUSAL.invalid_request)} />;
+  return (
+    <DeadEnd
+      title={t('consent.unusableTitle')}
+      body={t(REFUSAL[reason] ?? REFUSAL.invalid_request)}
+      next={t('consent.startAgain')}
+    />
+  );
 }
 
 function Request({ id, identity }: { id: string; identity: Identity }) {
@@ -140,27 +86,19 @@ function Request({ id, identity }: { id: string; identity: Identity }) {
   const authorization = useMcpAuthorization(id);
 
   if (authorization.isPending) {
-    return (
-      <div aria-busy="true" aria-label={t('consent.loading')}>
-        <div className="skeleton h-6 w-3/4" />
-        <div className="skeleton mt-4 h-16" />
-        <div className="skeleton mt-4 h-24" />
-      </div>
-    );
+    return <Loading label={t('consent.loading')} />;
   }
 
   if (authorization.isError) {
     // Unknown, expired and already answered are one answer from the server, and one to the reader:
     // whichever it was, this request can no longer be decided and a new one has to be started.
     if (authorization.error instanceof ApiError && authorization.error.status === 404) {
-      return <DeadEnd title={t('consent.expiredTitle')} body={t('consent.expiredBody')} />;
+      return <DeadEnd title={t('consent.expiredTitle')} body={t('consent.expiredBody')} next={t('consent.startAgain')} />;
     }
     return (
       <>
         <Title>{t('consent.failedTitle')}</Title>
-        <p role="alert" className="mt-4 rounded-panel border border-bad/40 bg-bad-wash px-3 py-2.5 text-sm">
-          {describe(authorization.error)}
-        </p>
+        <Alert>{describe(authorization.error)}</Alert>
         <button type="button" className="btn btn-secondary mt-6 w-full" onClick={() => void authorization.refetch()}>
           {t('consent.retry')}
         </button>
@@ -186,11 +124,27 @@ function Decision({ id, identity, request }: { id: string; identity: Identity; r
   const administrator = identity.role !== 'USER';
   const busy = answering !== null;
 
+  /**
+   * The powers on offer beyond the delegation itself, and the ones ticked. Only those this screen
+   * can explain are drawn: a capability granted from a box whose consequence nobody read is not
+   * consent, so an unknown name from a newer server is simply never offered.
+   */
+  // Own keys only: `in` would also find `constructor` and the rest of the prototype, and a name the
+  // screen cannot explain must never reach the approval.
+  const offered = (request.capabilities ?? [])
+    .map((c) => c?.name)
+    .filter((name): name is McpCapability => typeof name === 'string' && Object.hasOwn(CAPABILITY, name));
+  const [granted, setGranted] = useState<McpCapability[]>([]);
+
   async function answer(approve: boolean) {
     setError('');
     setAnswering(approve ? 'approve' : 'deny');
     try {
-      const { redirectUrl } = await decide.mutateAsync({ request: id, approve });
+      const { redirectUrl } = await decide.mutateAsync({
+        request: id,
+        approve,
+        capabilities: approve ? granted.filter((name) => offered.includes(name)) : [],
+      });
       if (UNSAFE_SCHEME.test(redirectUrl)) {
         setError(t('consent.badRedirect'));
         return;
@@ -264,6 +218,7 @@ function Decision({ id, identity, request }: { id: string; identity: Identity; r
           <Item>{administrator ? t('consent.can.apisAdmin') : t('consent.can.apisUser')}</Item>
           <Item>{t('consent.can.services')}</Item>
           <Item>{t('consent.can.credentials')}</Item>
+          <Item>{t('consent.can.requests')}</Item>
           <Item>{t('consent.can.file')}</Item>
         </ul>
       </section>
@@ -278,15 +233,37 @@ function Decision({ id, identity, request }: { id: string; identity: Identity; r
         </ul>
       </section>
 
+      {offered.length > 0 && (
+        <section className="mt-5 border-t border-line pt-5" aria-labelledby="consent-optional">
+          <h2 id="consent-optional" className="text-base font-semibold">
+            {t('consent.optionalTitle')}
+          </h2>
+          <p className="mt-1 text-sm text-text-2">{t('consent.optionalLead')}</p>
+          <div className="mt-3 space-y-3">
+            {offered.map((name) => (
+              <CheckField
+                key={name}
+                name={`capability-${name}`}
+                label={t(CAPABILITY[name].label)}
+                hint={t(CAPABILITY[name].hint)}
+                checked={granted.includes(name)}
+                disabled={busy}
+                onChange={(e) =>
+                  setGranted((current) =>
+                    e.target.checked ? [...current, name] : current.filter((held) => held !== name),
+                  )
+                }
+              />
+            ))}
+          </div>
+        </section>
+      )}
+
       <p className="mt-5 text-xs text-text-2">
         {t('consent.revoke')} {t('consent.expires', { time: formatTime(request.expiresAt) })}
       </p>
 
-      {error && (
-        <p role="alert" className="mt-5 rounded-panel border border-bad/40 bg-bad-wash px-3 py-2.5 text-sm">
-          {error}
-        </p>
-      )}
+      {error && <Alert>{error}</Alert>}
 
       {/*
        * Neither button takes the focus on arrival: a delegation should not be one stray Enter away.
@@ -305,14 +282,5 @@ function Decision({ id, identity, request }: { id: string; identity: Identity; r
         {leaving ? t('consent.returning') : ''}
       </p>
     </>
-  );
-}
-
-function Item({ children }: { children: string }) {
-  return (
-    <li className="flex gap-2.5 text-sm text-text-2">
-      <span aria-hidden="true" className="mt-[0.4375rem] h-1.5 w-1.5 shrink-0 bg-line-strong" />
-      <span>{children}</span>
-    </li>
   );
 }

@@ -8,6 +8,7 @@
 //! wording of a refusal (`McpServerController.call`).
 
 mod args;
+pub mod onboarding;
 
 use std::collections::BTreeSet;
 
@@ -31,6 +32,12 @@ pub enum ToolFailure {
     Message(String),
     /// Anything unexpected: logged by the caller and answered without its message.
     Internal(anyhow::Error),
+    /// A guardrail: what an assistant may not do alone. Answered as an error result whose text is
+    /// `{"code", "message", "consoleUrl"}`, the code stable and the link where a person can do it.
+    Refused { code: &'static str, message: String, console_url: String },
+    /// Something only the user can do, at a link their client can open for them: answered as MCP's
+    /// URLElicitationRequiredError (-32042), for a client that declared URL elicitation.
+    Elicit { elicitation_id: String, url: String, message: String },
 }
 
 /// What the console's services refuse with, worded as `McpServerController` words each exception:
@@ -135,6 +142,10 @@ const HANDLERS: &[&str] = &[
     "update_grant",
     "delete_grant",
     "get_janus_md",
+    "request_credential",
+    "await_credential",
+    "connect_credential",
+    "approve_enrollment",
 ];
 
 /// The tool catalogue (`mcp/tools.json`) and its handlers.
@@ -202,10 +213,10 @@ impl Tools {
             "update_api" => {
                 let id = args::uuid(args, "id")?;
                 let current = providers::get(s, id).await?;
-                json_of(&providers::update(s, user, id, patch(&current, args, PROVIDER)?).await?)
+                json_of(&onboarding::update_api(s, user, id, patch(&current, args, PROVIDER)?).await?)
             }
             "delete_api" => {
-                providers::delete(s, user, args::uuid(args, "id")?).await?;
+                onboarding::delete_api(s, user, args::uuid(args, "id")?).await?;
                 json_of(&json!({"deleted": true}))
             }
             "ping_api" => json_of(&providers::ping(s, user, args::uuid(args, "id")?).await?),
@@ -213,12 +224,13 @@ impl Tools {
             "list_apps" => json_of(&json!({"apps": applications::list(s, user).await?})),
             "create_app" => {
                 // The key is issued and thrown away here: it exists only as a hash from this point
-                // on, and the person who needs it issues their own from the console.
+                // on, and the service fetches its own through an enrolment.
                 let issued = applications::create(s, user, create(args, APPLICATION)?).await?;
+                let enrollment = onboarding::enrollment_instructions(s, issued.application.id);
                 json_of(&json!({
                     "application": issued.application,
-                    "apiKey": "Not disclosed over MCP. Ask the user to open this app in the Janus console, choose \
-                               'Rotate key', and store the key as JANUS_API_KEY in the service's secret store.",
+                    "apiKey": "Never disclosed over MCP. The service fetches its own key: see enrollment.",
+                    "enrollment": enrollment,
                 }))
             }
             "update_app" => {
@@ -238,7 +250,17 @@ impl Tools {
             "list_credentials" => json_of(&json!({"credentials": credentials::list(s, user).await?})),
 
             "list_grants" => json_of(&json!({"grants": grants::list(s, user).await?})),
-            "create_grant" => json_of(&grants::create(s, user, create(args, GRANT)?).await?),
+            "create_grant" => {
+                let request = create(args, GRANT)?;
+                let reservation = onboarding::reserve_grant(s, user).await?;
+                match grants::create(s, user, request).await {
+                    Ok(grant) => json_of(&grant),
+                    Err(err) => {
+                        onboarding::release_grant(s, reservation).await;
+                        Err(err.into())
+                    }
+                }
+            }
             "update_grant" => {
                 let id = args::uuid(args, "id")?;
                 let current = grants::list(s, user)
@@ -246,7 +268,8 @@ impl Tools {
                     .into_iter()
                     .find(|g| g.id == id)
                     .ok_or_else(|| refuse("Grant not found"))?;
-                json_of(&grants::update(s, user, id, patch(&current, args, GRANT)?).await?)
+                onboarding::guard_binding(s, &current, args)?;
+                json_of(&grants::update_scope(s, user, id, patch(&current, args, GRANT)?).await?)
             }
             "delete_grant" => {
                 grants::delete(s, user, args::uuid(args, "id")?).await?;
@@ -274,6 +297,10 @@ impl Tools {
                     file.content,
                 ])
             }
+            "request_credential" => onboarding::request_credential(s, user, args).await,
+            "await_credential" => onboarding::await_credential(s, user, args).await,
+            "connect_credential" => onboarding::connect_credential(s, user, args).await,
+            "approve_enrollment" => onboarding::approve_enrollment(s, user, args).await,
             other => Err(ToolFailure::Internal(anyhow::anyhow!("no tool {other}"))),
         }
     }

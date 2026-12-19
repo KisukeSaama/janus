@@ -77,6 +77,13 @@ pub struct ApplicationResponse {
     pub created_at: DateTime<Utc>,
     #[serde(with = "janus_core::json::instant")]
     pub updated_at: DateTime<Utc>,
+    /// When the service last fetched its own key through an enrolment (RFC 8628); null until it
+    /// has. Written as null rather than omitted, so "never" reads as a value.
+    #[serde(default, with = "janus_core::json::instant_opt")]
+    pub enrolled_at: Option<DateTime<Utc>>,
+    /// `console` or `mcp`: where the record was made, which decides who may hand it a key.
+    #[serde(default)]
+    pub created_via: String,
 }
 
 /// The only two responses that ever carry an API key (`IssuedApplication.java`).
@@ -97,6 +104,8 @@ struct ApplicationRow {
     api_key_rotated_at: DateTime<Utc>,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
+    enrolled_at: Option<DateTime<Utc>>,
+    created_via: String,
 }
 
 impl From<ApplicationRow> for ApplicationResponse {
@@ -110,11 +119,14 @@ impl From<ApplicationRow> for ApplicationResponse {
             api_key_rotated_at: r.api_key_rotated_at,
             created_at: r.created_at,
             updated_at: r.updated_at,
+            enrolled_at: r.enrolled_at,
+            created_via: r.created_via,
         }
     }
 }
 
 const SELECT: &str = "SELECT a.id, a.name, a.description, a.enabled, a.api_key_rotated_at, a.created_at, a.updated_at, \
+     a.enrolled_at, a.created_via, \
      ARRAY(SELECT o.origin FROM application_origins o WHERE o.application_id = a.id) AS allowed_origins \
      FROM applications a";
 
@@ -212,6 +224,9 @@ pub async fn create(state: &AppState, user: &ConsoleUser, request: ApplicationRe
     let key = issue_api_key(&state.passwords).await?;
     let origins = allowed_origins(request.origins())?;
     let at = now();
+    // An assistant's record remembers which connection made it: that, and nothing an assistant
+    // can say, is what lets the same connection later approve the service's first enrolment.
+    let via_connection = user.assistant.as_ref().map(|a| a.connection_id);
     let application = ApplicationResponse {
         id: Uuid::new_v4(),
         name,
@@ -221,11 +236,13 @@ pub async fn create(state: &AppState, user: &ConsoleUser, request: ApplicationRe
         api_key_rotated_at: at,
         created_at: at,
         updated_at: at,
+        enrolled_at: None,
+        created_via: if via_connection.is_some() { "mcp" } else { "console" }.to_string(),
     };
     let mut tx = state.db.begin().await?;
     sqlx::query(
-        "INSERT INTO applications (id, owner_id, name, description, api_key_hash, enabled, api_key_rotated_at, created_at, updated_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+        "INSERT INTO applications (id, owner_id, name, description, api_key_hash, enabled, api_key_rotated_at, created_at, updated_at, \
+         created_via, created_by_mcp_connection) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
     )
     .bind(application.id)
     .bind(owner)
@@ -236,6 +253,8 @@ pub async fn create(state: &AppState, user: &ConsoleUser, request: ApplicationRe
     .bind(at)
     .bind(at)
     .bind(at)
+    .bind(&application.created_via)
+    .bind(via_connection)
     .execute(&mut *tx)
     .await?;
     write_origins(&mut tx, application.id, &application.allowed_origins).await?;
@@ -276,21 +295,30 @@ pub async fn update(state: &AppState, user: &ConsoleUser, id: Uuid, request: App
 pub async fn rotate_key(state: &AppState, user: &ConsoleUser, id: Uuid) -> ApiResult<IssuedApplication> {
     let mut tx = state.db.begin().await?;
     require(&mut tx, id, user.owner_filter()).await?;
+    let key = reissue_key(&mut tx, state, id).await?;
+    state.audit.record_admin(Some(user), AuditAction::ApplicationKeyRotated, None, Some(&id.to_string())).await?;
+    let application = require(&mut tx, id, user.owner_filter()).await?.into();
+    tx.commit().await?;
+    forget(state, id);
+    Ok(IssuedApplication { application, api_key: key })
+}
+
+/// Replaces an application's key inside the caller's transaction and answers the new one, which
+/// exists nowhere else. Shared by rotation and by an enrolment's delivery, so a key handed to a
+/// service takes back everything the previous one had exactly as a rotation does. The caller
+/// commits, then calls [`forget`].
+pub async fn reissue_key(conn: &mut PgConnection, state: &AppState, id: Uuid) -> ApiResult<String> {
     let key = issue_api_key(&state.passwords).await?;
     sqlx::query("UPDATE applications SET api_key_hash = $2, api_key_rotated_at = $3, updated_at = $3 WHERE id = $1")
         .bind(id)
         .bind(&key.hash)
         .bind(now())
-        .execute(&mut *tx)
+        .execute(&mut *conn)
         .await?;
     // A rotation is how a leaked key is taken back, so it takes back what the old key was
     // exchanged for as well.
-    sqlx::query("DELETE FROM application_refresh_tokens WHERE application_id = $1").bind(id).execute(&mut *tx).await?;
-    state.audit.record_admin(Some(user), AuditAction::ApplicationKeyRotated, None, Some(&id.to_string())).await?;
-    let application = require(&mut tx, id, user.owner_filter()).await?.into();
-    tx.commit().await?;
-    forget(state, id);
-    Ok(IssuedApplication { application, api_key: key.value })
+    sqlx::query("DELETE FROM application_refresh_tokens WHERE application_id = $1").bind(id).execute(&mut *conn).await?;
+    Ok(key.value)
 }
 
 /// `ApplicationService.delete`.
@@ -306,7 +334,7 @@ pub async fn delete(state: &AppState, user: &ConsoleUser, id: Uuid) -> ApiResult
 
 /// Drops everything held in memory about this identity: the verified key here, and through the
 /// event the issued tokens and open streams in the modules that hold them.
-fn forget(state: &AppState, id: Uuid) {
+pub fn forget(state: &AppState, id: Uuid) {
     state.api_keys.invalidate(id);
     state.events.publish(RegistryEvent::ApplicationChanged { application_id: id });
 }

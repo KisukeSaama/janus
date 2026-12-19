@@ -224,6 +224,21 @@ mod tests {
     }
 
     #[test]
+    fn a_service_fetches_its_own_key_and_never_logs_what_redeems_it() {
+        let file = render(&placeholder("https://janus.example.com", day()));
+        let bootstrap = &file[file.find("## Bootstrap").expect("a Bootstrap section")..file.find("## Calling").unwrap()];
+        assert!(bootstrap.contains("POST $JANUS_URL/oauth/device_authorization"));
+        assert!(bootstrap.contains("grant_type=urn:ietf:params:oauth:grant-type:device_code"));
+        assert!(bootstrap.contains("Never log `device_code`"));
+        assert!(bootstrap.contains("`approve_enrollment`"));
+        for answer in ["authorization_pending", "slow_down", "access_denied", "expired_token"] {
+            assert!(bootstrap.contains(answer), "{answer}");
+        }
+        assert!(file.contains("fetched by the service itself (Bootstrap)"));
+        assert!(file.contains("`request_credential` gives"));
+    }
+
+    #[test]
     fn a_service_is_named_and_its_apis_listed() {
         let file = render(&Target {
             origin: "https://janus.example.com".into(),

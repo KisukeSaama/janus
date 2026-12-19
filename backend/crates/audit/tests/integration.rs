@@ -573,3 +573,29 @@ async fn the_feed_carries_the_stage_its_tone_and_the_unread_count() {
     assert_eq!(r.json()["items"].as_array().unwrap().len(), 0);
     h.db.drop().await;
 }
+
+#[tokio::test]
+async fn an_alert_reaches_its_owner_beside_the_expiry_announcements_and_the_sweep_leaves_it_alone() {
+    use janus_core::alerts::{Alert, AlertKind, raise};
+    let Some(h) = harness().await else { return };
+    let db = &h.db.pool;
+    let now = Utc::now();
+    secret(db, KISUKE, "payments-live", now + Duration::days(4)).await;
+    raise(db, &Alert::new(AlertKind::EnrollmentReplayed, KISUKE).detail("203.0.113.7")).await.unwrap();
+    // The expiry sweep withdraws what the dates no longer support; an alert has no date to read.
+    announce(&h, now).await;
+    announce(&h, now).await;
+
+    let body = h.get("/api/admin/notifications").await.json();
+    assert_eq!(body["unread"], 2);
+    let kinds: Vec<&str> = body["items"].as_array().unwrap().iter().map(|i| i["kind"].as_str().unwrap()).collect();
+    assert!(kinds.contains(&"CREDENTIAL_EXPIRY") && kinds.contains(&"ENROLLMENT_REPLAYED"), "{kinds:?}");
+    let alert = body["items"].as_array().unwrap().iter().find(|i| i["kind"] == "ENROLLMENT_REPLAYED").unwrap();
+    assert_eq!(alert["severity"], "CRITICAL");
+    assert_eq!(alert["detail"], "203.0.113.7");
+    assert!(alert.get("stage").is_none());
+    let id = alert["id"].as_str().unwrap().to_string();
+    let r = h.send(Method::POST, &format!("/api/admin/notifications/{id}/read"), "kisuke").await;
+    assert_eq!(r.json()["kind"], "ENROLLMENT_REPLAYED");
+    h.db.drop().await;
+}

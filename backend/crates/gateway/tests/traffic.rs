@@ -123,6 +123,23 @@ async fn a_disabled_credential_is_refused() {
 }
 
 #[tokio::test]
+async fn a_credential_not_provided_is_refused_before_the_vault_is_read() {
+    let janus = Janus::start(&[]);
+    let up = upstream(|_, _| ok_json("{}")).await;
+    let mut fixture = janus.fixture("billing", &up.url, AuthType::Bearer);
+    let mut credential = fixture.credential.clone();
+    credential.awaiting_provision = true;
+    fixture.grant.credential = std::sync::Arc::new(credential);
+    janus.register(&fixture);
+    // Were the vault consulted, this would answer 503 instead.
+    janus.secrets.unavailable.store(true, std::sync::atomic::Ordering::SeqCst);
+    let reply = janus.get("/gateway/billing/v1").await;
+    assert_eq!(reply.status, 403);
+    assert_eq!(reply.code(), "credential_not_provided");
+    assert_eq!(up.hits(), 0);
+}
+
+#[tokio::test]
 async fn a_narrowed_grant_admits_only_its_path_and_methods() {
     let janus = Janus::start(&[]);
     let up = upstream(|_, _| ok_json("{}")).await;

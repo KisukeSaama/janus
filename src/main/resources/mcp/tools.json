@@ -108,14 +108,14 @@
     {
       "name": "update_api",
       "title": "Change an API",
-      "description": "Change an API (administrators only). Only the fields you pass change; pass null to clear an optional field. Changing authType or the address affects every caller.",
+      "description": "Change an API (administrators only). Only the fields you pass change; pass null to clear an optional field. Once anyone holds a credential for the API, its slug, where its traffic goes and how the secret is presented (baseUrl, authType and the fields that place the secret, token and connection endpoints and their scopes, graphqlPath, allowPrivateDestination) cannot be changed here: the refusal carries a consoleUrl for an administrator.",
       "shape": "api",
       "mode": "update"
     },
     {
       "name": "delete_api",
       "title": "Delete an API",
-      "description": "Delete an API with every credential and grant attached to it, for every account (administrators only). Irreversible: confirm with the user first.",
+      "description": "Delete an API nobody holds a credential for, with the grants attached to it (administrators only). One that holds a credential is deleted in the console. Irreversible: confirm with the user first.",
       "destructive": true,
       "inputSchema": {
         "type": "object",
@@ -145,7 +145,7 @@
     {
       "name": "create_app",
       "title": "Register an app",
-      "description": "Register a calling service. Its API key is NOT returned here, deliberately: keys never pass through an assistant. Tell the user to issue it with 'Rotate key' on the app in the Janus console and put it in the service's secret store as JANUS_API_KEY.",
+      "description": "Register a calling service. Its API key is NEVER returned, here or by any tool: keys never pass through an assistant. The answer's 'enrollment' says how the service fetches its own key at first boot (it needs only JANUS_URL and JANUS_APPLICATION_ID, neither secret, and the Bootstrap section of its JANUS.md): it logs a user code, which you approve with approve_enrollment when this connection may, or which the user approves in the console.",
       "shape": "app",
       "mode": "create"
     },
@@ -170,7 +170,7 @@
     {
       "name": "list_credentials",
       "title": "List credentials",
-      "description": "Your stored credentials, as metadata only (which API, how it is sent, whether an account consent is pending, expiry). Secret values are never readable. A grant needs one of these for its API; if none exists, ask the user to add it in the console.",
+      "description": "Your stored credentials, as metadata only (which API, how it is sent, 'status': ready, awaiting_secret, awaiting_connection or expired, expiry). Secret values are never readable. A grant needs one of these for its API; if none exists, call request_credential.",
       "readOnly": true,
       "inputSchema": { "type": "object", "properties": {} }
     },
@@ -184,14 +184,14 @@
     {
       "name": "create_grant",
       "title": "Grant an app access to an API",
-      "description": "Allow one of your apps to call one API through the gateway, presenting one of your credentials for it. Without a grant the gateway answers 403.",
+      "description": "Allow one of your apps to call one API through the gateway, presenting one of your credentials for it. Without a grant the gateway answers 403. A grant may point at a credential still being provided; the gateway refuses it (credential_not_provided) until it is. One connection creates a limited number of grants a day: past it, the refusal carries a consoleUrl where the user makes more.",
       "shape": "grant",
       "mode": "create"
     },
     {
       "name": "update_grant",
       "title": "Change a grant",
-      "description": "Change a grant's limits or scope. Only the fields you pass change.",
+      "description": "Change a grant's limits or scope. Only the fields you pass change. Its app, API and credential stay as they are: moving a grant to another one is done by the user in the console.",
       "shape": "grant",
       "mode": "update"
     },
@@ -216,6 +216,59 @@
         "properties": {
           "applicationId": { "type": "string", "format": "uuid", "description": "The app whose repository this is. Omit for a generic template." }
         }
+      }
+    },
+    {
+      "name": "request_credential",
+      "title": "Ask the user for a credential",
+      "description": "Create your credential for an API without its value, and get a console link where the user provides it: they type the secret, or connect their account at the provider, there. The secret never comes back to you, from this tool or any other. Give the user 'entryUrl' as it is (it works only for them, signed in), never ask them to paste a secret into the chat, and refuse one if they do. Then call await_credential. An API that needs no secret is ready at once. Grants may already point at the credential; the gateway refuses calls until it is provided.",
+      "inputSchema": {
+        "type": "object",
+        "required": ["api"],
+        "properties": {
+          "api": { "type": "string", "description": "The API's id or slug (see list_apis)." },
+          "name": { "type": "string", "maxLength": 120, "description": "A label for the credential. Defaults to the API's slug." },
+          "expiresAt": { "type": "string", "format": "date-time", "description": "When the secret itself expires, if the provider says, e.g. 2027-01-31T00:00:00Z. Janus reminds the user before." }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "await_credential",
+      "title": "Check a requested credential",
+      "description": "Whether the user has provided a credential you requested: 'status' is ready, awaiting_secret, awaiting_connection or expired. It answers at once. While it waits, a client that can open links is asked to open the console page for the user; otherwise you get 'entryUrl' to give them. Call it again once they say they are done. Never contains a secret. An expired request is gone: ask the user, then request_credential again.",
+      "readOnly": true,
+      "inputSchema": {
+        "type": "object",
+        "required": ["credential"],
+        "properties": { "credential": { "type": "string", "format": "uuid", "description": "The credential's id, from request_credential or list_credentials." } },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "connect_credential",
+      "title": "Ask the user to connect an account",
+      "description": "For a credential whose API connects a person's account (OAuth consent at the provider): the console page where the user connects it, opened for them when the client can, or returned as 'entryUrl'. Janus receives the provider's tokens directly; nothing comes back to you but the status. Also re-connects a credential whose consent lapsed.",
+      "readOnly": true,
+      "inputSchema": {
+        "type": "object",
+        "required": ["credential"],
+        "properties": { "credential": { "type": "string", "format": "uuid" } },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "approve_enrollment",
+      "title": "Approve a service's first key",
+      "description": "Approve the enrolment a service started at first boot, by the user code it logged (XXXX-XXXX), so it receives its own key. You never see the key or the service's device code. Allowed only when the user granted this connection 'enroll' at consent, for an app this connection created within the last day that never had a key, with exactly one enrolment waiting. Anything else is refused with a 'consoleUrl': give that link to the user, who approves there. Never approve a code you did not see the service log yourself.",
+      "inputSchema": {
+        "type": "object",
+        "required": ["app", "userCode"],
+        "properties": {
+          "app": { "type": "string", "format": "uuid", "description": "The app (JANUS_APPLICATION_ID) the service enrols as." },
+          "userCode": { "type": "string", "description": "The code the service logged, with or without its dash." }
+        },
+        "additionalProperties": false
       }
     }
   ]

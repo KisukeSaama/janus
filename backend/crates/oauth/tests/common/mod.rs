@@ -4,6 +4,7 @@
 use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderMap, Method, Request, StatusCode};
+use base64::Engine;
 use http_body_util::BodyExt;
 use janus_core::prelude::*;
 use janus_core::scheduler::Scheduler;
@@ -11,6 +12,8 @@ use janus_core::testing::{self, TestDb};
 use serde_json::Value;
 use tower::ServiceExt;
 use uuid::Uuid;
+
+pub const PASSWORD: &str = "Sturdy-Passw0rd";
 
 pub struct Reply {
     pub status: StatusCode,
@@ -96,6 +99,48 @@ impl World {
             assistant: None,
             session_id: None,
         }
+    }
+
+    /// An account that can sign in with HTTP Basic, for the console's endpoints.
+    pub async fn console_account(&self, role: AccountRole) -> ConsoleUser {
+        let user = self.account(role).await;
+        let hash = self.state.passwords.hash(PASSWORD).await.unwrap();
+        sqlx::query("UPDATE accounts SET password_hash = $2, password_changed_at = now() - interval '1 hour' WHERE id = $1")
+            .bind(user.id)
+            .bind(hash)
+            .execute(&self.db.pool)
+            .await
+            .unwrap();
+        user
+    }
+
+    /// A console request as `user`, signed with HTTP Basic (so CSRF does not apply).
+    pub async fn console(&self, user: &ConsoleUser, method: Method, path: &str, body: Option<Value>) -> Reply {
+        let auth = base64::engine::general_purpose::STANDARD.encode(format!("{}:{PASSWORD}", user.username));
+        let mut builder = request(method, path).header("authorization", format!("Basic {auth}"));
+        let body = match body {
+            Some(v) => {
+                builder = builder.header("content-type", "application/json");
+                Body::from(v.to_string())
+            }
+            None => Body::empty(),
+        };
+        self.send(builder.body(body).unwrap()).await
+    }
+
+    /// An application owned by `owner`, holding a key nobody else knows.
+    pub async fn application_of(&self, owner: Uuid, name: &str) -> Uuid {
+        let id = Uuid::new_v4();
+        let hash = self.state.passwords.hash(&format!("jns_unknown_{id}")).await.unwrap();
+        sqlx::query("INSERT INTO applications (id, name, api_key_hash, owner_id) VALUES ($1, $2, $3, $4)")
+            .bind(id)
+            .bind(name)
+            .bind(hash)
+            .bind(owner)
+            .execute(&self.db.pool)
+            .await
+            .unwrap();
+        id
     }
 
     pub async fn count(&self, sql: &str, id: Uuid) -> i64 {

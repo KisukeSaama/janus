@@ -117,6 +117,30 @@ describe('SignIn', () => {
     expect(container.innerHTML).not.toContain('hunter2');
   });
 
+  it('never writes the password into the markup, yet leaves it to the password manager', async () => {
+    const SENTINEL = 'pw_SENTINEL_sign_in';
+    const user = userEvent.setup();
+    const { container } = renderSignIn();
+
+    const field = screen.getByLabelText(/password|mot de passe/i);
+    // A manager filling this site's own sign-in is wanted: only the attribute reflection is not.
+    expect(field).toHaveAttribute('autocomplete', 'current-password');
+    expect(field).not.toHaveAttribute('data-1p-ignore');
+    await user.type(field, SENTINEL);
+
+    expect(container.innerHTML).not.toContain(SENTINEL);
+  });
+
+  it('empties the password field once the session is open', async () => {
+    fetchMock.mockResolvedValue(answer(200, { username: 'root', role: 'SUPER_ADMIN' }));
+    renderSignIn();
+
+    await signInAs('root', 'pw_SENTINEL_accepted');
+
+    await waitFor(() => expect(screen.getByLabelText(/password|mot de passe/i)).toHaveValue(''));
+    expect(document.body.innerHTML).not.toContain('pw_SENTINEL_accepted');
+  });
+
   it('refuses to submit an empty form to the backend at all', async () => {
     renderSignIn();
 

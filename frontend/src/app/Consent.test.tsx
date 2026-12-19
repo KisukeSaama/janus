@@ -142,4 +142,94 @@ describe('ConsentPage', () => {
     expect(await screen.findByRole('alert')).toBeInTheDocument();
     expect(leaveFor).not.toHaveBeenCalled();
   });
+
+  it('offers the enroll capability unticked, and grants nothing unless it is ticked', async () => {
+    fetchMock.mockImplementation((path: string, init?: RequestInit) =>
+      Promise.resolve(
+        (init?.method ?? 'GET') === 'GET'
+          ? answer(200, { ...REQUEST, capabilities: [{ name: 'enroll' }] })
+          : answer(200, { redirectUrl: 'https://assistant.example.net/callback?code=abc' }),
+      ),
+    );
+    const user = userEvent.setup();
+    renderConsent();
+
+    const box = await screen.findByRole('checkbox', { name: /hand keys|remettre leur clé/i });
+    expect(box).not.toBeChecked();
+    // The limits are said beside the box, not left to the documentation.
+    expect(screen.getByText(/fresh service|service neuf/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /^approve$|^approuver$/i }));
+
+    await waitFor(() => expect(leaveFor).toHaveBeenCalledOnce());
+    expect(JSON.parse(String(writes()[0][1].body))).toEqual({ capabilities: [] });
+  });
+
+  it('sends the capability with the approval once it is ticked', async () => {
+    fetchMock.mockImplementation((path: string, init?: RequestInit) =>
+      Promise.resolve(
+        (init?.method ?? 'GET') === 'GET'
+          ? answer(200, { ...REQUEST, capabilities: [{ name: 'enroll' }] })
+          : answer(200, { redirectUrl: 'https://assistant.example.net/callback?code=abc' }),
+      ),
+    );
+    const user = userEvent.setup();
+    renderConsent();
+
+    await user.click(await screen.findByRole('checkbox', { name: /hand keys|remettre leur clé/i }));
+    await user.click(screen.getByRole('button', { name: /^approve$|^approuver$/i }));
+
+    await waitFor(() => expect(leaveFor).toHaveBeenCalledOnce());
+    expect(writes().map(([path]) => String(path))).toEqual(['/api/admin/mcp/authorizations/r1/approve']);
+    expect(JSON.parse(String(writes()[0][1].body))).toEqual({ capabilities: ['enroll'] });
+  });
+
+  it('never offers a capability it cannot explain, nor one the server did not offer', async () => {
+    fetchMock.mockResolvedValue(answer(200, { ...REQUEST, capabilities: [{ name: 'everything' }] }));
+    renderConsent();
+
+    expect(await screen.findByText('“Claude Code”')).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+  });
+
+  it('never sends a name it does not know, not even one every object already has', async () => {
+    fetchMock.mockImplementation((path: string, init?: RequestInit) =>
+      Promise.resolve(
+        (init?.method ?? 'GET') === 'GET'
+          ? answer(200, {
+              ...REQUEST,
+              capabilities: [{ name: 'constructor' }, { name: 'toString' }, { name: '__proto__' }, {}, { name: 'enroll' }],
+            })
+          : answer(200, { redirectUrl: 'https://assistant.example.net/callback?code=abc' }),
+      ),
+    );
+    const user = userEvent.setup();
+    renderConsent();
+
+    // Only the one this screen can explain is drawn, and only it can be granted.
+    expect(await screen.findAllByRole('checkbox')).toHaveLength(1);
+    await user.click(screen.getByRole('checkbox', { name: /hand keys|remettre leur clé/i }));
+    await user.click(screen.getByRole('button', { name: /^approve$|^approuver$/i }));
+
+    await waitFor(() => expect(leaveFor).toHaveBeenCalledOnce());
+    expect(JSON.parse(String(writes()[0][1].body))).toEqual({ capabilities: ['enroll'] });
+  });
+
+  it('sends no capabilities with a refusal, whatever was ticked', async () => {
+    fetchMock.mockImplementation((path: string, init?: RequestInit) =>
+      Promise.resolve(
+        (init?.method ?? 'GET') === 'GET'
+          ? answer(200, { ...REQUEST, capabilities: [{ name: 'enroll' }] })
+          : answer(200, { redirectUrl: 'https://assistant.example.net/callback?error=access_denied' }),
+      ),
+    );
+    const user = userEvent.setup();
+    renderConsent();
+
+    await user.click(await screen.findByRole('checkbox', { name: /hand keys|remettre leur clé/i }));
+    await user.click(screen.getByRole('button', { name: /^deny$|^refuser$/i }));
+
+    await waitFor(() => expect(leaveFor).toHaveBeenCalledOnce());
+    expect(writes()[0][1].body).toBeUndefined();
+  });
 });

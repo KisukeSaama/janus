@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-import type { PingReason, ProviderPing } from '../api';
+import type { CredentialStatus, PingReason, ProviderPing } from '../api';
 import { useI18n, type MessageKey } from '../i18n';
 import { daysRemaining, stageOf, STAGE_TONE } from '../lib/expiry';
 
@@ -26,6 +26,28 @@ export function LiveState({ live, paused }: { live: boolean; paused: boolean }) 
     : paused
       ? ['border border-text-3', 'text-text-2', t('state.paused')]
       : ['bg-warn', 'text-warn', t('state.stalled')];
+  return (
+    <span className={`inline-flex items-center gap-2 whitespace-nowrap text-xs ${tone}`}>
+      <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 ${mark}`} />
+      {label}
+    </span>
+  );
+}
+
+/**
+ * A credential an assistant asked for and nobody has provided yet. Waiting for a person is a state,
+ * not a fault, so it is drawn in the warning tone's marker with ordinary text; only a request that
+ * lapsed is drawn as one, because nothing will come of it now. A ready credential prints nothing
+ * here: the activation column already says it is on.
+ */
+export function RequestState({ status }: { status: Exclude<CredentialStatus, 'ready'> }) {
+  const { t } = useI18n();
+  const [mark, tone, label] =
+    status === 'expired'
+      ? ['bg-bad', 'text-bad', t('state.requestExpired')]
+      : status === 'awaiting_connection'
+        ? ['bg-warn', 'text-text-2', t('state.awaitingConnection')]
+        : ['bg-warn', 'text-text-2', t('state.awaitingSecret')];
   return (
     <span className={`inline-flex items-center gap-2 whitespace-nowrap text-xs ${tone}`}>
       <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 ${mark}`} />

@@ -1,4 +1,4 @@
-import { useId, useState, type ComponentPropsWithoutRef, type ReactNode } from 'react';
+import { useId, useState, type ComponentPropsWithRef, type ComponentPropsWithoutRef, type ReactNode } from 'react';
 import { Search } from 'lucide-react';
 
 import { useI18n } from '../i18n';
@@ -60,6 +60,64 @@ export function Field({
       </label>
       <input id={id} className={`field ${data ? 'data' : ''}`} {...rest} />
       {hint && <p className="mt-1.5 text-xs text-text-2">{hint}</p>}
+    </div>
+  );
+}
+
+/**
+ * Every field a secret is typed into: a key for an upstream API, an OAuth client, a password.
+ *
+ * It takes no `value` and no `defaultValue`, so it cannot be made controlled by accident: React
+ * reflects a controlled value into the element's `value` attribute, which would put what is typed in
+ * the page's markup. Callers read it from the form on submit, or hold it with `useSecretInput`.
+ *
+ * Two kinds, because password managers are welcome at one and a hazard at the other:
+ * - `upstream` (the default) is a value that belongs to another company's API. Autofill is refused —
+ *   a manager offering the console's own sign-in here is an invitation to store the wrong secret —
+ *   including through the attributes the managers that ignore `autocomplete` read instead.
+ * - `password` is this console's own, at sign-in and on an account. The caller states
+ *   `current-password` or `new-password`, which is what lets a manager fill and save it.
+ */
+export function SecretField({
+  label,
+  hint,
+  data,
+  kind = 'upstream',
+  ...rest
+}: Omit<ComponentPropsWithRef<'input'>, 'type' | 'value' | 'defaultValue'> & {
+  label: string;
+  hint?: string;
+  data?: boolean;
+  kind?: 'upstream' | 'password';
+}) {
+  const id = useId();
+  const hintId = useId();
+  const ignored =
+    kind === 'upstream'
+      ? { autoComplete: 'off', 'data-1p-ignore': '', 'data-lpignore': 'true', 'data-bwignore': '' }
+      : {};
+  return (
+    <div>
+      <label htmlFor={id} className="stamp mb-2 block text-text-2">
+        {label}
+      </label>
+      <input
+        id={id}
+        className={`field ${data ? 'data' : ''}`}
+        type="password"
+        autoCorrect="off"
+        autoCapitalize="none"
+        spellCheck={false}
+        aria-describedby={hint ? hintId : undefined}
+        {...rest}
+        // Last, so no caller can switch autofill back on for a value that is not this site's.
+        {...ignored}
+      />
+      {hint && (
+        <p id={hintId} className="mt-1.5 text-xs text-text-2">
+          {hint}
+        </p>
+      )}
     </div>
   );
 }

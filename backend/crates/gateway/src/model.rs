@@ -238,6 +238,8 @@ pub struct Credential {
     pub authorized_at: Option<DateTime<Utc>>,
     pub secret_path: String,
     pub enabled: bool,
+    /// Requested over MCP and not provided yet: nothing is stored behind it.
+    pub awaiting_provision: bool,
 }
 
 impl Credential {
@@ -264,6 +266,7 @@ impl Credential {
             authorized_at: None,
             secret_path: format!("janus/{}/{}", provider.slug, id),
             enabled: true,
+            awaiting_provision: false,
         }
     }
 

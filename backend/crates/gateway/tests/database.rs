@@ -169,3 +169,19 @@ async fn an_administrator_reads_the_traffic_and_purges_the_store() {
     assert_eq!(metric.json()["measurements"][0]["value"], 1.0);
     h.db.drop().await;
 }
+
+#[tokio::test]
+async fn a_requested_credential_is_read_as_not_provided_from_the_registry() {
+    let up = upstream(|_, _| answer(200, &[], "{}")).await;
+    let Some(h) = harness(&up.url).await else { return };
+    sqlx::query("UPDATE credentials SET awaiting_provision = TRUE, requested_at = now(), request_expires_at = now() + interval '7 days' WHERE id = $1")
+        .bind(h.credential)
+        .execute(&h.state.db)
+        .await
+        .unwrap();
+    let reply = h.call(h.keyed(Method::GET, "/gateway/billing/v1/invoices", KEY)).await;
+    assert_eq!(reply.status, 403, "{}", reply.text());
+    assert_eq!(reply.code(), "credential_not_provided");
+    assert_eq!(up.hits(), 0);
+    h.db.drop().await;
+}

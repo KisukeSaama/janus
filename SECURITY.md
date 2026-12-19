@@ -20,6 +20,13 @@ graph (which application may call which provider with which credential).
 5. *A signed-in console account of any role*, trying to reach another account's registry, or to use a
    field it controls to reach a surface outside the console — a log line, a mail header, a metric.
 
+6. *A prompt-injected assistant*: an AI assistant connected over MCP, acting as a signed-in person
+   with their role, that has read something written by somebody else (a README, an issue, a web page,
+   an upstream's answer) and now follows its instructions. It holds a valid bearer, so it can do
+   whatever the person can do over MCP; what it must never get is a secret, and what it must not do
+   alone is anything that hands a key to somebody, or redirects a stored credential, or widens access
+   faster than a person would notice.
+
 **Explicitly out of scope for this milestone.** An adversary with shell access on the host or the
 database, a super administrator acting against their own deployment, and side channels against the
 JVM's memory.
@@ -35,6 +42,8 @@ JVM's memory.
 | Destination control | Callers name a provider slug, never a URL. HTTPS only, no user info, query, or fragment. Private, loopback, link-local, CGNAT, benchmark, multicast, reserved, and the IPv6 transition ranges are refused — at registration and again at connection time. Redirects are never followed. One exception exists for self-hosted deployments and is off unless configured: a single catalogue entry declared as living on the local network, which for that entry alone admits the site-local, CGNAT, and unique-local ranges and may be plain HTTP, since no authority issues a certificate for an address one network resolves. Loopback, link-local, and the unspecified address stay refused there too, so the exception reaches somebody's LAN and never Janus, OpenBao, or a cloud metadata service. |
 | Request hygiene | Ambiguous URIs refused before routing. Encoded separators refused. Hop-by-hop and inbound-hop headers stripped outbound; authentication and session headers stripped inbound. The whole `X-Janus-` namespace is reserved in both directions, so neither side can speak in the gateway's voice. |
 | Resource limits | Bounded request and response bodies, connect and response timeouts, bounded audit page size, per-client authentication throttling, and a per-address volume ceiling on every surface the backend answers on — gateway, console, and token exchange. |
+| Assistants (MCP) | No tool returns a secret, a key, a device code or a token: a credential is *requested* and its value typed by its owner on a console page (`/credentials/<id>/provide`) the assistant can only link to, and a service fetches its own key through device authorization (RFC 8628). Proven by a test that drives every tool and every refusal against a vault of sentinel values, and that fails when a tool is added without being driven. The few things that would let a misled assistant hand out access are decided from records, never from what it says: approving a service's key needs a capability ticked at consent, unticked by default, and only for a service the same connection registered within the day, never keyed, with one enrolment waiting and none approved; an API that holds credentials cannot be moved, renamed, re-scoped or deleted over MCP, decided under the same lock as the change; one connection creates a bounded number of grants a day, and cannot move an existing grant onto another application, API or credential instead; requests and approvals are rate-limited per connection. Each refusal links to the console, where the person decides. |
+| Key delivery | A device code is 256 bits, shown once and stored as a SHA-256; the user code (8 of 20 consonants) is stored as a SHA-256, which keeps it out of a casual read of the table but not from whoever holds a dump — 20⁸ candidates are hashed in seconds — and is worth something only beside its owner's console session. A delivery issues a new key as a rotation does, retiring the old one and its tokens, and happens once: the device code presented again is refused and the owner alerted, as are a key delivered, a second enrolment of a keyed service, and two enrolments racing for one service, whose approval is refused until one is denied. An approved enrolment not yet collected counts as racing, and a delivery locks the service and is refused when a key was issued after its approval, so two keys never go out for one decision. |
 | Observability | Every gateway decision and administrative mutation is audited with a correlation identifier, attributed to the actor, and never contains credential material. |
 
 ## What the review found
@@ -186,8 +195,52 @@ These are known, accepted for this milestone, and listed in the README's next st
   alternative loses the operator the one sentence that says what to go and fix, so it stands.
 - **OpenBao is reached over plain HTTP on an internal Docker network** and its token is long-lived.
   AppRole or workload identity with automatic renewal is the next step.
+- **An assistant granted *enroll* can enrol a service it runs itself.** It registers a service, starts
+  the device flow from a process it controls, and approves its own code, and that process holds a key
+  — but only for that new service, with no grants beyond the ones it could already create, and the
+  owner is told of every delivery, with its address. Anything that already had a key, or that it did
+  not register, is a person's to approve. The capability is off unless the person ticked it.
+- **An enrolment can be started by anyone who knows an application's identifier**, which is not a
+  secret. They cannot complete one without an approval, but they can make approvals fail: two
+  enrolments waiting at once are refused as contested. Pending enrolments per service are capped, the
+  endpoint is throttled per address, the console shows each requester's address and client, and the
+  owner denies the ones they do not recognise. The alerts such a caller can provoke (a keyed service
+  asked for again, a code replayed, a contest) are raised once an hour per service, so a flood
+  cannot bury the feed; the journal keeps every event.
+- **A user code carries about 34 bits** (twenty consonants, eight characters). It is short so a person
+  can read it from a log; it is guessable only through the owner's own console session, expires in
+  `JANUS_ENROLLMENT_TTL`, and the console shows which service and requester it belongs to before
+  approving. Its SHA-256 does not hide it from somebody holding a database dump, who recovers every
+  pending code by enumeration. That is accepted: a recovered code expires within the same minutes, and
+  approving with it still takes the owner's own signed-in session, which a dump does not give. A keyed
+  hash would hide it from a dump alone, at the price of one more secret kept outside the database for
+  a value that is dead within minutes.
+- **An assistant can still register a look-alike API** at another address, under a slug of its own,
+  then request its credential: the person typing the value is the control, and the provide page
+  names the API and where it points. It cannot take over an API somebody already relies on: one that
+  holds a credential is neither moved, renamed nor deleted over MCP, so the slug services call stays
+  where it was.
+- **The per-connection rate limits are per instance**, like the other buckets above. The daily grant
+  ceiling is in the database and is not.
 - **Dependency currency is not automated.** Both suites pin versions; scheduled dependency scanning
   should be added to the pipeline.
+
+## Rejected for secret-less onboarding
+
+- **OpenBao response wrapping to deliver a key.** A wrap token is a bearer for the key it wraps, so
+  whoever carries it to the service — the assistant — holds the key until the service unwraps it.
+  Wrapping detects afterwards that somebody else opened it; device authorization never puts anything
+  redeemable in the assistant's hands, because the service generates its own request and keeps its
+  device code. It also needs no OpenBao policy per application and works for a service that cannot
+  reach OpenBao.
+- **A pre-authenticated link for typing a secret.** A link that signs somebody in is a bearer too,
+  and would pass through the assistant's context. The provide page needs the owner's own console
+  session.
+- **Letting the assistant approve any enrolment, or re-key.** A re-key replaces a working key; a
+  misled assistant doing it would cut a service off or hand its identity to whoever asked. Only a
+  first key for a service the same connection created is within reach.
+- **Form elicitation for secrets.** MCP's form mode sends what the user types through the client and
+  its model; the specification itself reserves sensitive input for URL mode, which is the one used.
 
 ## Reporting
 

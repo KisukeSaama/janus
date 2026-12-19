@@ -21,10 +21,16 @@ pub const PROTOCOL_VERSIONS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-2
 const INSTRUCTIONS: &str = "Janus is a gateway that holds third-party API secrets and proxies calls to those APIs for \
 registered apps. You act as the signed-in Janus account that authorised you, with its role. \
 APIs (the catalogue) are shared and only administrators change them; apps, credentials and \
-grants belong to the account. A working setup is: an API, a credential for it (created by the \
-user in the Janus console — you never handle secrets), an app, and a grant linking the three. \
-To wire a code repository to Janus, call get_janus_md for its app and write the result to \
-JANUS.md. Ask before deleting anything.";
+grants belong to the account. A working setup is: an API, a credential for it, an app, and a grant \
+linking the three. You never handle a secret, and no tool ever returns one: request_credential \
+creates the credential and gives you a console link where the user types the value or connects \
+their account (never ask them to paste a secret to you, and refuse it if they do); the app's own \
+service fetches its key at first boot and logs a user code, which approve_enrollment may approve \
+or the user approves in the console. To wire a code repository to Janus, call get_janus_md for \
+its app and write the result to JANUS.md. Ask before deleting anything.";
+
+/// MCP 2025-11-25's URLElicitationRequiredError.
+pub const URL_ELICITATION_REQUIRED: i64 = -32042;
 
 pub type ToolFuture<'a> = Pin<Box<dyn Future<Output = Result<Vec<String>, ToolFailure>> + Send + 'a>>;
 
@@ -112,13 +118,37 @@ pub async fn dispatch(
         _ => &empty,
     };
     let answer = match name.as_str() {
-        "initialize" => result(id, initialize(params)),
+        "initialize" => {
+            remember_client(state, user, params).await;
+            result(id, initialize(params))
+        }
         "ping" => result(id, json!({})),
         "tools/list" => result(id, json!({ "tools": tools.definitions() })),
         "tools/call" => call(state, user, tools, id, params).await,
         other => error(id, -32601, &format!("Method not found: {other}")),
     };
     axum::Json(answer).into_response()
+}
+
+/// Whether the client can open a link for its user (`capabilities.elicitation.url`, MCP
+/// 2025-11-25). A client that declares `elicitation: {}` supports forms only.
+pub fn declares_url_elicitation(params: &Map<String, Value>) -> bool {
+    params
+        .get("capabilities")
+        .and_then(|c| c.get("elicitation"))
+        .and_then(|e| e.get("url"))
+        .is_some_and(Value::is_object)
+}
+
+/// Stores what the client declared on its connection: this server keeps no session, so the next
+/// request (which may reach another instance) reads it from there. A failure costs the link its
+/// nicer form, never the request.
+async fn remember_client(state: &AppState, user: &ConsoleUser, params: &Map<String, Value>) {
+    let Some(assistant) = &user.assistant else { return };
+    let url = declares_url_elicitation(params);
+    if let Err(err) = super::oauth::record_client_capabilities(state, assistant.connection_id, url).await {
+        tracing::warn!("Could not record what MCP connection {} declares: {err}", assistant.connection_id);
+    }
 }
 
 fn initialize(params: &Map<String, Value>) -> Value {
@@ -156,6 +186,19 @@ async fn call(state: &AppState, user: &ConsoleUser, tools: &dyn ToolBox, id: Val
     match tools.call(state, user, &tool, arguments).await {
         Ok(text) => result(id, content(text, false)),
         Err(ToolFailure::Message(message)) => result(id, content(vec![message], true)),
+        Err(ToolFailure::Refused { code, message, console_url }) => {
+            let refusal = json!({ "code": code, "message": message, "consoleUrl": console_url });
+            result(id, content(vec![refusal.to_string()], true))
+        }
+        Err(ToolFailure::Elicit { elicitation_id, url, message }) => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": {
+                "code": URL_ELICITATION_REQUIRED,
+                "message": "This request needs the user to open a page first",
+                "data": { "elicitations": [{ "mode": "url", "elicitationId": elicitation_id, "url": url, "message": message }] },
+            },
+        }),
         Err(ToolFailure::Internal(err)) => {
             let correlation = janus_core::context::correlation_id();
             tracing::error!("MCP tool {tool} failed [correlationId={correlation}]: {err:#}");
@@ -192,27 +235,41 @@ mod tests {
             vec![json!({ "name": "whoami" })]
         }
         fn exists(&self, name: &str) -> bool {
-            matches!(name, "whoami" | "delete_api" | "explode")
+            matches!(name, "whoami" | "delete_api" | "explode" | "guarded" | "elicit")
         }
         fn call<'a>(&'a self, _: &'a AppState, _: &'a ConsoleUser, name: &'a str, _: &'a Map<String, Value>) -> ToolFuture<'a> {
             Box::pin(async move {
                 match name {
                     "whoami" => Ok(vec![r#"{"role":"ADMIN"}"#.to_string()]),
                     "delete_api" => Err(ToolFailure::Message("Not permitted for this account: Only administrators manage APIs".into())),
+                    "guarded" => Err(ToolFailure::Refused {
+                        code: "grant_ceiling",
+                        message: "Enough for today".into(),
+                        console_url: "https://console.example.com/registry/applications".into(),
+                    }),
+                    "elicit" => Err(ToolFailure::Elicit {
+                        elicitation_id: "c1".into(),
+                        url: "https://console.example.com/credentials/c1/provide".into(),
+                        message: "Enter it".into(),
+                    }),
                     _ => Err(ToolFailure::Internal(anyhow::anyhow!("connection pool secret detail"))),
                 }
             })
         }
     }
 
+    /// Without a connection behind it, so `initialize` has nothing to record and these tests never
+    /// reach for the database.
     fn user() -> ConsoleUser {
-        ConsoleUser::for_assistant(
+        let mut user = ConsoleUser::for_assistant(
             Uuid::nil(),
             "ana".into(),
             "Ana".into(),
             AccountRole::Admin,
             ActingAssistant { connection_id: Uuid::nil(), client_name: "test".into() },
-        )
+        );
+        user.assistant = None;
+        user
     }
 
     async fn rpc_with(version: Option<&str>, body: &str) -> (StatusCode, HeaderMap, String) {
@@ -244,6 +301,33 @@ mod tests {
         assert!(body["result"]["capabilities"]["tools"].is_object());
         assert_eq!(body["result"]["serverInfo"]["name"], "janus");
         assert!(!headers.contains_key("mcp-session-id"));
+    }
+
+    #[tokio::test]
+    async fn a_guardrail_is_a_tool_error_and_a_link_to_open_is_the_protocols_own_error() {
+        let (_, body) = rpc(r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"guarded"}}"#).await;
+        assert_eq!(body["result"]["isError"], true);
+        let refusal: Value = serde_json::from_str(body["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            refusal,
+            json!({"code": "grant_ceiling", "message": "Enough for today", "consoleUrl": "https://console.example.com/registry/applications"})
+        );
+        let (_, body) = rpc(r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"elicit"}}"#).await;
+        assert_eq!(body["id"], 4);
+        assert_eq!(body["error"]["code"], -32042);
+        assert_eq!(
+            body["error"]["data"]["elicitations"],
+            json!([{"mode": "url", "elicitationId": "c1", "url": "https://console.example.com/credentials/c1/provide", "message": "Enter it"}])
+        );
+    }
+
+    #[test]
+    fn url_elicitation_is_what_the_client_declares_and_nothing_less() {
+        let declared = |v: Value| declares_url_elicitation(v.as_object().unwrap());
+        assert!(declared(json!({"capabilities": {"elicitation": {"form": {}, "url": {}}}})));
+        assert!(!declared(json!({"capabilities": {"elicitation": {}}})));
+        assert!(!declared(json!({"capabilities": {"elicitation": {"url": true}}})));
+        assert!(!declared(json!({})));
     }
 
     #[tokio::test]

@@ -114,6 +114,10 @@ Everything below has a working default for development; the ones without a safe 
 | `JANUS_EXPIRY_EMAIL_ENABLED` / `_RECIPIENTS` / `_FROM` / `_SUBJECT_PREFIX` | `false` / empty / `janus@localhost` / `[Janus]` | outbound notice. Needs `SPRING_MAIL_HOST`; without a relay no sender is built and nothing is sent. |
 | `JANUS_AUDIT_TRAFFIC_RETENTION_DAYS` | 30 | how long a call, or a refusal to admit one, is kept. The volume setting: written per request, by whoever is knocking. `0` keeps them forever. |
 | `JANUS_AUDIT_RETENTION_DAYS` | 365 | how long everything else in the journal is kept — credentials, grants, consents, successful sign-ins. Rare, and what somebody comes back to months later. `0` keeps them forever. |
+| `JANUS_CREDENTIAL_REQUEST_TTL` | `7d` | how long a credential requested by an assistant waits for its owner to type it or connect the account. Past it the request is removed with any grant pointing at it, and the owner is told. |
+| `JANUS_ENROLLMENT_TTL` | `15m` | how long a service's enrolment (its user code) can be approved and redeemed. Short, because the user code is short. |
+| `JANUS_MCP_ENROLLMENT_WINDOW` | `24h` | how long after an assistant registers a service it may still approve that service's first key itself. After that, or for any later key, a person approves in the console. |
+| `JANUS_MCP_MAX_GRANTS_PER_DAY` | 10 | grants one MCP connection may create in any 24 hours. A breadth ceiling for an assistant that has been misled, not a quota: past it the console still creates them. |
 | `JANUS_AUDIT_SWEEP_CRON` / `JANUS_AUDIT_SWEEP_ZONE` / `JANUS_AUDIT_SWEEP_BATCH_SIZE` | `0 45 3 * * *` / `UTC` / 5000 | when the trim runs, and how many rows one statement removes |
 
 ## Key expiry
@@ -325,8 +329,43 @@ can in the console — and its changes are journalled under their name, marked `
 Tokens are opaque, stored hashed, bound to the `/mcp` resource, and stop working when the account
 is disabled or its password changes. **Reference → AI coding** lists and revokes them.
 
-Two things never pass through an assistant: secrets (a credential's value is stored in the console)
-and API keys (`create_app` returns the app without its key; issue it with *Rotate key*).
+Two things never pass through an assistant: secrets and API keys. No tool returns either, and a test
+drives every tool and every refusal against a vault full of sentinel values to prove it
+(`backend/crates/oauth/tests/sentinel.rs`). The assistant can still onboard a service end to end,
+because it only ever handles references:
+
+1. **A credential is requested, not created.** `request_credential` makes the record without its
+   value (`status: awaiting_secret`, or `awaiting_connection` for an API that connects a person's
+   account) and answers a console link, `/credentials/<id>/provide`. The link is not a token: it works
+   only for the owner, signed in. `await_credential` says where it stands; a client that declared URL
+   elicitation at `initialize` is asked to open the page itself (JSON-RPC error `-32042`), others get
+   the link to relay. Grants may point at it meanwhile, and the gateway refuses them with
+   `credential_not_provided` until it is answered. A request nobody answers within
+   `JANUS_CREDENTIAL_REQUEST_TTL` is removed, with its grants, and its owner told.
+2. **A service fetches its own key** (OAuth 2.0 device authorization, RFC 8628). `create_app`
+   returns no key and says so; the service is configured with `JANUS_URL` and
+   `JANUS_APPLICATION_ID`, neither secret, and at first boot follows the *Bootstrap* section of its
+   `JANUS.md`: it asks `/oauth/device_authorization`, logs a user code, and polls `/oauth/token`.
+   Somebody approves the code at `/enroll` in the console, which shows the service, the address and
+   the client that asked; the service then receives a freshly issued key exactly once, as a rotation
+   would issue it. The same device code presented again is refused and the owner alerted.
+3. **An assistant may approve only a first key, for a service it just registered.**
+   `approve_enrollment` needs the *enroll* capability, which the person ticks on the consent screen
+   (unticked by default), and a service created by this same connection within
+   `JANUS_MCP_ENROLLMENT_WINDOW`, never enrolled, with exactly one enrolment waiting and none
+   approved. Everything else is refused with the console link where a person approves it. An
+   approved enrolment that its service has not collected yet still counts as waiting, for a person
+   too: two keys going out for one service would cut off whichever collected first.
+
+The other guardrails assume the assistant may be talked into anything by what it reads. Over MCP,
+an API that holds credentials cannot be pointed elsewhere (address, slug, authentication strategy and
+where the secret goes, token and connection endpoints and their scopes, GraphQL path), nor deleted;
+only a URL's scheme and host are compared case-blind, since `/V1` and `/v1` are two resources. One
+connection creates at most `JANUS_MCP_MAX_GRANTS_PER_DAY` grants a day, its owner told when it reaches that, and cannot move an
+existing grant to another app, API or credential instead (`update_grant` changes what a grant allows,
+never what it binds); and asking for
+credentials and approving enrolments are rate-limited per connection. Every refusal is a tool error
+carrying `{"code", "message", "consoleUrl"}`: what an assistant may not do alone, a person still can.
 
 Behind a reverse proxy, `/mcp` (exact) and `/.well-known/` must reach the backend, as the bundled
 nginx configurations do; `/mcp/authorize` is the console's consent screen. `JANUS_PUBLIC_URL` is the
@@ -425,6 +464,7 @@ Everything Janus refuses is `application/problem+json`, in one shape, whichever 
 | `provider_unavailable` | 404 | No enabled provider under that slug — unknown and disabled are deliberately the same answer |
 | `grant_missing` | 403 | This application has no active grant for that provider |
 | `credential_disabled` | 403 | The grant exists; the credential behind it was switched off |
+| `credential_not_provided` | 403 | The credential was requested (by an assistant, over MCP) and its owner has not typed its value or connected their account yet. Decided before OpenBao is read; nothing is sent upstream |
 | `path_not_granted` / `method_not_granted` | 403 | The grant admits only part of this API, and this path or method is outside it |
 | `identity_not_granted` | 403 | The call asked to speak for the connected account, and the grant does not admit that identity |
 | `graphql_invalid` | 400 | A GraphQL endpoint received a document Janus cannot read: a syntax error, several operations and no `operationName`, or a mutation sent as `GET` (answered `405`) |

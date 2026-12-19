@@ -23,6 +23,7 @@ import {
   Pager,
   RecordCell,
   SearchField,
+  SecretField,
   SelectField,
   SidePanel,
   SkeletonRows,
@@ -267,18 +268,19 @@ export function AccountsPage({ identity }: { identity: Identity }) {
               hint={superAdmin ? t('accounts.roleHint') : t('accounts.roleHintAdmin')}
             />
             {editing?.id === identity.id && (
-              <Field
+              <SecretField
                 label={t('accounts.currentPassword')}
                 name="currentPassword"
-                type="password"
+                kind="password"
                 autoComplete="current-password"
                 hint={t('accounts.currentPasswordHint')}
               />
             )}
-            <Field
+            {/* Read from the form on submit, never held in state: see `SecretField`. */}
+            <SecretField
               label={editing ? t('accounts.replacementPassword') : t('accounts.fieldPassword')}
               name="password"
-              type="password"
+              kind="password"
               required={!editing}
               autoComplete="new-password"
               placeholder={editing ? t('accounts.replacementPlaceholder') : undefined}

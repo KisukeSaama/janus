@@ -2,6 +2,7 @@
 //! MCP tools, on nothing else in the workspace; see `backend/ARCHITECTURE.md`.
 
 pub mod agent_file;
+pub mod alerts;
 pub mod application_tokens;
 pub mod audit;
 pub mod auth;

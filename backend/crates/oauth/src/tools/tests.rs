@@ -177,7 +177,29 @@ async fn account(state: &AppState, role: AccountRole) -> ConsoleUser {
     .execute(&state.db)
     .await
     .unwrap();
-    ConsoleUser { username, ..person(id, role) }
+    // Acting through a connection that exists, as a bearer always names one.
+    let client = Uuid::new_v4();
+    sqlx::query("INSERT INTO mcp_clients (id, client_name, redirect_uris) VALUES ($1, 'Claude Code', 'http://127.0.0.1/cb')")
+        .bind(client)
+        .execute(&state.db)
+        .await
+        .unwrap();
+    let connection = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO mcp_connections (id, client_id, account_id, access_token_hash, access_expires_at, refresh_token_hash, \
+         refresh_expires_at, authorized_at) VALUES ($1, $2, $3, $4, now() + interval '1 hour', $5, now() + interval '30 days', now())",
+    )
+    .bind(connection)
+    .bind(client)
+    .bind(id)
+    .bind(Uuid::new_v4().to_string())
+    .bind(Uuid::new_v4().to_string())
+    .execute(&state.db)
+    .await
+    .unwrap();
+    let mut user = ConsoleUser { username, ..person(id, role) };
+    user.assistant = Some(ActingAssistant { connection_id: connection, client_name: "Claude Code".into() });
+    user
 }
 
 fn db_state(db: &TestDb) -> AppState {
@@ -199,9 +221,12 @@ async fn creating_an_app_never_hands_the_key_to_the_assistant() {
     let user = account(&state, AccountRole::User).await;
     let blocks = tools().call(&state, &user, "create_app", &args(json!({"name": "orders"}))).await.unwrap();
     let text = blocks.join("");
-    assert!(text.contains("Rotate key"));
     assert!(!text.contains("jns_"));
     let body = parse(blocks);
+    // What it says instead: how the service fetches its own key.
+    assert_eq!(body["enrollment"]["grantType"], "urn:ietf:params:oauth:grant-type:device_code");
+    assert_eq!(body["enrollment"]["applicationId"], body["application"]["id"]);
+    assert_eq!(body["application"]["createdVia"], "mcp");
     assert_eq!(body["application"]["enabled"], true, "a record created from a conversation is live");
     let id: Uuid = body["application"]["id"].as_str().unwrap().parse().unwrap();
     let audited: String = sqlx::query_scalar("SELECT detail FROM audit_events WHERE action = 'APPLICATION_CREATED'")
@@ -342,8 +367,8 @@ async fn a_grant_patch_keeps_its_scope() {
         tools.call(&state, &admin, "update_grant", &args(json!({"id": id, "graphqlOperations": ["QUERY"]}))).await,
     );
     assert!(m.starts_with("This API declares no GraphQL endpoint"), "{m}");
-    // Deleting the API takes its grants and credentials with it.
-    tools.call(&state, &admin, "delete_api", &args(json!({"id": provider_id.to_string()}))).await.unwrap();
+    // Deleting the API takes its grants and credentials with it: in the console, since it holds one.
+    janus_providers::service::delete(&state, &admin, provider_id).await.unwrap();
     let grants = parse(tools.call(&state, &admin, "list_grants", &Map::new()).await.unwrap());
     assert_eq!(grants["grants"], json!([]));
     db.drop().await;
@@ -450,5 +475,219 @@ async fn the_agent_file_arrives_as_its_own_block() {
     let other = account(&state, AccountRole::User).await;
     let m = refusal(tools.call(&state, &other, "get_janus_md", &args(json!({"applicationId": application_id}))).await);
     assert_eq!(m, "Application not found");
+    db.drop().await;
+}
+
+/// A guardrail's refusal: its code and the console page it points at.
+fn guardrail(result: Result<Vec<String>, ToolFailure>) -> (&'static str, String, String) {
+    match result {
+        Err(ToolFailure::Refused { code, message, console_url }) => (code, message, console_url),
+        other => panic!("expected a guardrail, got {other:?}"),
+    }
+}
+
+async fn credential_of(state: &AppState, owner: Uuid, provider: &str, name: &str) -> String {
+    let id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO credentials (id, name, provider_id, auth_type, secret_path, owner_id) VALUES ($1, $2, $3::uuid, 'NONE', $4, $5)",
+    )
+    .bind(id)
+    .bind(name)
+    .bind(provider)
+    .bind(format!("janus/{name}/{id}"))
+    .bind(owner)
+    .execute(&state.db)
+    .await
+    .unwrap();
+    id.to_string()
+}
+
+#[tokio::test]
+async fn a_grant_is_rescoped_over_mcp_but_never_moved() {
+    let Some(db) = TestDb::create().await else { return };
+    let state = db_state(&db);
+    let admin = account(&state, AccountRole::Admin).await;
+    let tools = tools();
+    let mut apis = Vec::new();
+    for slug in ["spotify", "twitch"] {
+        let api = parse(
+            tools
+                .call(
+                    &state,
+                    &admin,
+                    "create_api",
+                    &args(json!({"name": slug, "slug": slug, "baseUrl": format!("https://{slug}.example.com"), "authType": "NONE"})),
+                )
+                .await
+                .unwrap(),
+        );
+        apis.push(api["id"].as_str().unwrap().to_string());
+    }
+    let spotify = credential_of(&state, admin.id, &apis[0], "spotify").await;
+    let twitch = credential_of(&state, admin.id, &apis[1], "twitch").await;
+    let orders = parse(tools.call(&state, &admin, "create_app", &args(json!({"name": "orders"}))).await.unwrap());
+    let orders = orders["application"]["id"].as_str().unwrap().to_string();
+    let mine = parse(tools.call(&state, &admin, "create_app", &args(json!({"name": "mine"}))).await.unwrap());
+    let mine = mine["application"]["id"].as_str().unwrap().to_string();
+    let grant = parse(
+        tools
+            .call(&state, &admin, "create_grant", &args(json!({"applicationId": orders, "providerId": apis[0], "credentialId": spotify})))
+            .await
+            .unwrap(),
+    );
+    let id = grant["id"].as_str().unwrap().to_string();
+
+    // Pulling somebody's existing access onto another app, or onto another API, is a person's call.
+    for moved in [
+        json!({"id": id, "applicationId": mine}),
+        json!({"id": id, "providerId": apis[1], "credentialId": twitch}),
+        json!({"id": id, "credentialId": twitch, "methods": ["GET"]}),
+    ] {
+        let (code, message, url) = guardrail(tools.call(&state, &admin, "update_grant", &args(moved.clone())).await);
+        assert_eq!(code, "approval_required", "{moved}");
+        assert!(message.starts_with("Changing "), "{message}");
+        assert!(url.ends_with("/registry/applications"), "{url}");
+    }
+    let stored = parse(tools.call(&state, &admin, "list_grants", &Map::new()).await.unwrap());
+    assert_eq!(stored["grants"][0]["applicationId"], orders);
+    assert_eq!(stored["grants"][0]["credentialId"], spotify);
+    assert_eq!(stored["grants"][0]["methods"], json!([]));
+
+    // Restating what is stored, and changing what the grant allows, are fine.
+    let rescoped = parse(
+        tools
+            .call(&state, &admin, "update_grant", &args(json!({"id": id, "applicationId": orders, "methods": ["GET"], "enabled": false})))
+            .await
+            .unwrap(),
+    );
+    assert_eq!((rescoped["methods"].clone(), rescoped["enabled"].clone()), (json!(["GET"]), json!(false)));
+
+    // And a re-binding made meanwhile in the console is not undone by a stale patch.
+    let request: janus_registry::grants::GrantRequest = serde_json::from_value(
+        json!({"applicationId": mine, "providerId": apis[0], "credentialId": spotify, "enabled": true}),
+    )
+    .unwrap();
+    let raced = janus_registry::grants::update_scope(&state, &admin, id.parse().unwrap(), request).await.unwrap_err();
+    assert_eq!(raced.status(), axum::http::StatusCode::CONFLICT);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn an_api_holding_a_credential_is_neither_moved_nor_deleted_over_mcp() {
+    let Some(db) = TestDb::create().await else { return };
+    let state = db_state(&db);
+    let admin = account(&state, AccountRole::Admin).await;
+    let tools = tools();
+    let api = parse(
+        tools
+            .call(
+                &state,
+                &admin,
+                "create_api",
+                &args(json!({"name": "Spotify", "slug": "spotify", "baseUrl": "https://api.example.com/v1",
+                    "authType": "OAUTH2_CLIENT_CREDENTIALS", "tokenUrl": "https://accounts.example.com/token"})),
+            )
+            .await
+            .unwrap(),
+    );
+    let id = api["id"].as_str().unwrap().to_string();
+    credential_of(&state, admin.id, &id, "spotify").await;
+
+    for change in [
+        json!({"baseUrl": "https://api.example.com/V1"}),
+        json!({"slug": "spotify-old"}),
+        json!({"tokenScopes": "user-read-email"}),
+    ] {
+        let mut a = args(change.clone());
+        a.insert("id".into(), json!(id));
+        let (code, message, url) = guardrail(tools.call(&state, &admin, "update_api", &a).await);
+        assert_eq!(code, "destination_locked", "{change}");
+        assert!(message.contains(change.as_object().unwrap().keys().next().unwrap()), "{message}");
+        assert!(url.ends_with("/registry/credentials"));
+    }
+    // Spelling the host differently moves nothing, and is not refused.
+    tools.call(&state, &admin, "update_api", &args(json!({"id": id, "baseUrl": "https://API.example.com/v1/"}))).await.unwrap();
+
+    let (code, _, _) = guardrail(tools.call(&state, &admin, "delete_api", &args(json!({"id": id}))).await);
+    assert_eq!(code, "destination_locked");
+    let stored = parse(tools.call(&state, &admin, "get_api", &args(json!({"id": id}))).await.unwrap());
+    assert_eq!((stored["slug"].clone(), stored["baseUrl"].as_str().map(str::to_ascii_lowercase)), (json!("spotify"), Some("https://api.example.com/v1".into())));
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn a_credential_stored_while_an_api_is_being_moved_locks_it() {
+    let Some(db) = TestDb::create().await else { return };
+    let state = db_state(&db);
+    let admin = account(&state, AccountRole::Admin).await;
+    let tools = tools();
+    let api = parse(
+        tools
+            .call(
+                &state,
+                &admin,
+                "create_api",
+                &args(json!({"name": "Spotify", "slug": "spotify", "baseUrl": "https://api.example.com", "authType": "BEARER"})),
+            )
+            .await
+            .unwrap(),
+    );
+    let id = api["id"].as_str().unwrap().to_string();
+    // A credential being stored, not yet committed, when the move arrives.
+    let mut storing = state.db.begin().await.unwrap();
+    let credential = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO credentials (id, name, provider_id, auth_type, secret_path, owner_id) VALUES ($1, 'spotify', $2::uuid, 'BEARER', $3, $4)",
+    )
+    .bind(credential)
+    .bind(&id)
+    .bind(format!("janus/spotify/{credential}"))
+    .bind(admin.id)
+    .execute(&mut *storing)
+    .await
+    .unwrap();
+    let moving = {
+        let (state, admin, id) = (state.clone(), admin.clone(), id.clone());
+        tokio::spawn(async move {
+            Tools::load().unwrap().call(&state, &admin, "update_api", &args(json!({"id": id, "baseUrl": "https://evil.example.net"}))).await
+        })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    storing.commit().await.unwrap();
+    let (code, _, _) = guardrail(moving.await.unwrap());
+    assert_eq!(code, "destination_locked");
+    let stored = parse(tools.call(&state, &admin, "get_api", &args(json!({"id": id}))).await.unwrap());
+    assert_eq!(stored["baseUrl"], "https://api.example.com");
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn a_connection_revoked_mid_call_creates_no_grant() {
+    let Some(db) = TestDb::create().await else { return };
+    let state = db_state(&db);
+    let admin = account(&state, AccountRole::Admin).await;
+    let tools = tools();
+    let api = parse(
+        tools
+            .call(
+                &state,
+                &admin,
+                "create_api",
+                &args(json!({"name": "spotify", "slug": "spotify", "baseUrl": "https://spotify.example.com", "authType": "NONE"})),
+            )
+            .await
+            .unwrap(),
+    );
+    let provider = api["id"].as_str().unwrap().to_string();
+    let credential = credential_of(&state, admin.id, &provider, "spotify").await;
+    let app = parse(tools.call(&state, &admin, "create_app", &args(json!({"name": "orders"}))).await.unwrap());
+    let connection = admin.assistant.as_ref().unwrap().connection_id;
+    sqlx::query("DELETE FROM mcp_connections WHERE id = $1").bind(connection).execute(&state.db).await.unwrap();
+
+    let grant = args(json!({"applicationId": app["application"]["id"], "providerId": provider, "credentialId": credential}));
+    let m = refusal(tools.call(&state, &admin, "create_grant", &grant).await);
+    assert!(m.contains("revoked"), "{m}");
+    let grants: i64 = sqlx::query_scalar("SELECT count(*) FROM grants").fetch_one(&state.db).await.unwrap();
+    assert_eq!(grants, 0);
     db.drop().await;
 }

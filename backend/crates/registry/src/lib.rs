@@ -25,7 +25,8 @@ pub fn routes() -> Router<AppState> {
     Router::new().merge(applications::routes()).merge(grants::routes()).merge(credentials::routes())
 }
 
-/// Registers the sweep of abandoned authorisations (`janus.authorization-sweep-millis`).
+/// Registers the sweeps of abandoned authorisations and of unanswered credential requests
+/// (`janus.authorization-sweep-millis`).
 pub fn init(ctx: &mut ModuleContext) -> anyhow::Result<()> {
     credentials::authorization::warn_if_unconfigured(&ctx.state);
     let state = ctx.state.clone();
@@ -37,6 +38,20 @@ pub fn init(ctx: &mut ModuleContext) -> anyhow::Result<()> {
             let state = state.clone();
             async move {
                 credentials::authorization::sweep_expired(&state).await?;
+                Ok(())
+            }
+        },
+    );
+    // Requests last days, not minutes; the same cadence is ample and keeps one more knob away.
+    let state = ctx.state.clone();
+    ctx.scheduler.fixed_delay(
+        "credential-request-sweep",
+        std::time::Duration::ZERO,
+        ctx.state.config.oauth.authorization_sweep,
+        move || {
+            let state = state.clone();
+            async move {
+                credentials::provision::sweep_expired(&state).await?;
                 Ok(())
             }
         },

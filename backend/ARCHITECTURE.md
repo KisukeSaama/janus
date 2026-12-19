@@ -281,7 +281,7 @@ Outermost first (`http::app`):
 
 ## Database and migrations
 
-The SQL files are not copied. `crates/core` embeds `src/main/resources/db/migration` (`V1__...` to `V28__...`) at compile time, and the Java tree stays the single source.
+The SQL files are not copied. `crates/core` embeds `src/main/resources/db/migration` (`V1__...` to `V29__...`) at compile time, and the Java tree stays the single source.
 
 `db::migrate::run` behaves as Flyway did:
 
@@ -344,6 +344,17 @@ Where Java's behaviour was accidental, or could not be carried over, these choic
 16. **`init(ctx)` replaces a separate `jobs()` function**, because a module often needs state, subscriptions and jobs together.
 17. **`/actuator/metrics` is a stub (`{"names": []}`) until the gateway metrics are ported.** `/actuator/prometheus` is not served.
 18. **When `frontend/dist` is missing at build time, the console is a placeholder page**, so `cargo check` and CI never depend on the frontend build.
+
+### Secret-less onboarding (V29)
+
+These have no Java counterpart; they let an assistant onboard a service over MCP without a secret reaching it.
+
+19. **A credential can exist before its value** (`credentials.awaiting_provision`). Requested over MCP, typed by its owner at `POST /api/admin/credentials/{id}/secret`, or answered by the account-connection callback. The gateway reads the flag with the grant and refuses `credential_not_provided` before OpenBao, so a request costs no vault round trip. A lapsed request is deleted with its grants by a job (`credential-request-sweep`), not left as a record that looks usable.
+20. **An application's key reaches its service by device authorization (RFC 8628)**, in `oauth::enrollment`, rather than OpenBao response wrapping. Delivery reuses `registry::applications::reissue_key`, the same code as a rotation, so a delivered key retires the old one and its refresh tokens in the same transaction. The enrolment row is locked for each poll, which is what makes "delivered once" hold with several pollers.
+21. **Alerts share the expiry notifications table** (`notifications.kind`), through `core::alerts`. The feed, the unread count and mark-as-read needed nothing new; the expiry sweep only touches `CREDENTIAL_EXPIRY` rows.
+22. **What an MCP client declares at `initialize` is stored on its connection** (`mcp_connections.url_elicitation`). The server keeps no session, and the next request may reach another instance; the bearer names the connection, so the connection carries it.
+23. **Guardrails live in `oauth::tools::onboarding`, not in the registry.** The console's services stay what a person may do; MCP adds only what an assistant may not do alone. Each refusal is `ToolFailure::Refused { code, message, console_url }`, answered as a tool error, and a link to open is `ToolFailure::Elicit`, answered as JSON-RPC `-32042`. The daily grant ceiling is counted in `mcp_actions` under a lock on the connection row, so it holds across instances; the per-connection rate limits are an in-memory `RateLimiter` of the module's own.
+24. **A guardrail that depends on what is stored is decided under the lock the change itself takes.** The console's services offer a checked variant for that (`providers::service::update_checked` / `delete_checked`, which show the caller the API as stored and as it would be stored and whether it holds credentials; `grants::update_scope`, which refuses a different binding), so a check made before the transaction cannot be overtaken by a write in between. Enrolments lock the enrolment and then its application, in that order everywhere, which is what makes "one key per decision" hold with several pollers and approvers.
 
 ## Fast iteration (read this before building)
 

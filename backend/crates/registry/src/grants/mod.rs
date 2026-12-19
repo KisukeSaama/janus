@@ -330,9 +330,40 @@ pub async fn create(state: &AppState, user: &ConsoleUser, request: GrantRequest)
 
 /// `GrantService.update`.
 pub async fn update(state: &AppState, user: &ConsoleUser, id: Uuid, request: GrantRequest) -> ApiResult<GrantResponse> {
+    update_grant(state, user, id, request, false).await
+}
+
+/// [`update`] for a caller who may change what a grant allows but not what it binds: the
+/// application, API and credential must be the ones stored, read under the row's lock, so a
+/// re-binding made meanwhile in the console is not quietly undone either.
+pub async fn update_scope(state: &AppState, user: &ConsoleUser, id: Uuid, request: GrantRequest) -> ApiResult<GrantResponse> {
+    update_grant(state, user, id, request, true).await
+}
+
+async fn update_grant(
+    state: &AppState,
+    user: &ConsoleUser,
+    id: Uuid,
+    request: GrantRequest,
+    keep_binding: bool,
+) -> ApiResult<GrantResponse> {
     request.validate()?;
     let mut tx = state.db.begin().await?;
     let before = require(&mut tx, id, user.owner_filter()).await?;
+    if keep_binding {
+        let bound: (Uuid, Uuid, Uuid) =
+            sqlx::query_as("SELECT application_id, provider_id, credential_id FROM grants WHERE id = $1 FOR UPDATE")
+                .bind(id)
+                .fetch_one(&mut *tx)
+                .await?;
+        if (request.application_id, request.provider_id, request.credential_id) != (Some(bound.0), Some(bound.1), Some(bound.2)) {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                ErrorCode::Conflict,
+                "A grant's application, API and credential are changed only in the console",
+            ));
+        }
+    }
     let r = resolve(&mut tx, user.owner_filter(), &request).await?;
     sqlx::query(
         "UPDATE grants SET application_id = $2, provider_id = $3, credential_id = $4, enabled = $5, rate_limit_per_minute = $6, \
