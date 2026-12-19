@@ -1,13 +1,11 @@
-# Everything here logs to stdout, and Docker's default json-file driver keeps every line ever
-# written. On a host that stays up for months that file is what fills the disk first — ahead of the
-# database, because it grows with traffic rather than with what anybody configures, and nothing ever
-# reads most of it. Ten megabytes across three files caps each service at 30 MB and still leaves
-# several days of history for the one thing container logs are for: reading them after an incident.
+# Logs go to the host's journal, as on every stack of this server: they outlive the container a
+# redeployment recreates (a json-file log dies with it, which is exactly when it is needed), and
+# journald caps them for the whole host (1 GB / 7 days) rather than per service. Read them with
+# `journalctl CONTAINER_NAME=janus-<env>-<service>-1 --since -1d`; `docker logs` still works.
 x-logging: &logging
-  driver: json-file
+  driver: journald
   options:
-    max-size: "10m"
-    max-file: "3"
+    tag: "{{.Name}}"
 
 services:
   # The whole application in one container: administration API, gateway, OAuth/MCP and the console,
