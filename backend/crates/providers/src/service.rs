@@ -217,7 +217,60 @@ pub async fn create(state: &AppState, user: &ConsoleUser, request: ProviderReque
     Ok(ProviderResponse::of(&row, false))
 }
 
+/// Why a checked change was not made.
+#[derive(Debug)]
+pub enum Checked<E> {
+    /// The caller's check refused it; nothing was written.
+    Refused(E),
+    Failed(ApiError),
+}
+
+impl<E> From<ApiError> for Checked<E> {
+    fn from(err: ApiError) -> Self {
+        Self::Failed(err)
+    }
+}
+
 pub async fn update(state: &AppState, user: &ConsoleUser, id: Uuid, request: ProviderRequest) -> ApiResult<ProviderResponse> {
+    update_inner(state, user, id, request, |_, _, _| true).await
+}
+
+/// [`update`], for a caller allowed less than the console: `check` is shown the API as stored and
+/// as it would be stored, and whether any credential is held for it, all read under the locks the
+/// update itself takes. A change it refuses is not written, so nothing can slip in between the
+/// check and the write (a credential stored meanwhile waits on the same lock).
+pub async fn update_checked<E>(
+    state: &AppState,
+    user: &ConsoleUser,
+    id: Uuid,
+    request: ProviderRequest,
+    check: impl FnOnce(&ProviderResponse, &ProviderResponse, bool) -> Result<(), E> + Send,
+) -> Result<ProviderResponse, Checked<E>>
+where
+    E: Send,
+{
+    let mut refused = None;
+    let result = update_inner(state, user, id, request, |before, after, held| match check(before, after, held) {
+        Ok(()) => true,
+        Err(e) => {
+            refused = Some(e);
+            false
+        }
+    })
+    .await;
+    match (result, refused) {
+        (_, Some(e)) => Err(Checked::Refused(e)),
+        (result, None) => result.map_err(Checked::Failed),
+    }
+}
+
+async fn update_inner(
+    state: &AppState,
+    user: &ConsoleUser,
+    id: Uuid,
+    request: ProviderRequest,
+    check: impl FnOnce(&ProviderResponse, &ProviderResponse, bool) -> bool + Send,
+) -> ApiResult<ProviderResponse> {
     let request = request.normalised();
     request.validate()?;
     require_administrator(user)?;
@@ -248,12 +301,15 @@ pub async fn update(state: &AppState, user: &ConsoleUser, id: Uuid, request: Pro
     provider.apply_graphql(graphql_path, request.graphql_max_depth.unwrap_or(0), request.graphql_max_aliases.unwrap_or(0));
     provider.apply_auth(&auth);
     provider.apply_connection(&connection);
+    let held = credentials::for_provider(&mut tx, id).await?;
+    if !check(&ProviderResponse::of(&previous, false), &ProviderResponse::of(&provider, false), !held.is_empty()) {
+        return Err(ApiError::forbidden());
+    }
     if provider != previous {
         provider.updated_at = now();
         save(&mut tx, &provider).await?;
     }
 
-    let held = credentials::for_provider(&mut tx, id).await?;
     let mut orphaned = Vec::new();
     // An anonymous destination that still offers a connection keeps its stored value: that is the
     // very path the connection's OAuth client uses.
@@ -292,11 +348,50 @@ pub async fn update(state: &AppState, user: &ConsoleUser, id: Uuid, request: Pro
 /// Removes the aggregate an operator sees as one API: its grants, its credentials (queuing every
 /// stored value for destruction in the same transaction), then the provider.
 pub async fn delete(state: &AppState, user: &ConsoleUser, id: Uuid) -> ApiResult<()> {
+    delete_inner(state, user, id, |_| true).await
+}
+
+/// [`delete`], for a caller allowed less than the console: `check` is told, under the provider's
+/// lock, whether any credential is held for it, and what it refuses is not deleted.
+pub async fn delete_checked<E>(
+    state: &AppState,
+    user: &ConsoleUser,
+    id: Uuid,
+    check: impl FnOnce(bool) -> Result<(), E> + Send,
+) -> Result<(), Checked<E>>
+where
+    E: Send,
+{
+    let mut refused = None;
+    let result = delete_inner(state, user, id, |held| match check(held) {
+        Ok(()) => true,
+        Err(e) => {
+            refused = Some(e);
+            false
+        }
+    })
+    .await;
+    match (result, refused) {
+        (_, Some(e)) => Err(Checked::Refused(e)),
+        (result, None) => result.map_err(Checked::Failed),
+    }
+}
+
+async fn delete_inner(state: &AppState, user: &ConsoleUser, id: Uuid, check: impl FnOnce(bool) -> bool + Send) -> ApiResult<()> {
     require_administrator(user)?;
     let mut tx = state.db.begin().await?;
     let Some(provider) = find(&mut *tx, id, true).await? else {
         return Err(ApiError::not_found(NOT_FOUND));
     };
+    // The provider's lock holds back a credential being stored for it, so this answer stands
+    // until the deletion commits.
+    let held: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM credentials WHERE provider_id = $1)")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+    if !check(held) {
+        return Err(ApiError::forbidden());
+    }
     let grants: Vec<(Uuid, Uuid)> =
         sqlx::query_as("DELETE FROM grants WHERE provider_id = $1 RETURNING id, application_id")
             .bind(id)

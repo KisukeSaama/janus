@@ -358,9 +358,10 @@ because it only ever handles references:
    too: two keys going out for one service would cut off whichever collected first.
 
 The other guardrails assume the assistant may be talked into anything by what it reads. Over MCP,
-an API that holds credentials cannot be pointed elsewhere (address, authentication strategy and
-where the secret goes, token and connection endpoints, GraphQL path); one connection creates at most
-`JANUS_MCP_MAX_GRANTS_PER_DAY` grants a day, its owner told when it reaches that, and cannot move an
+an API that holds credentials cannot be pointed elsewhere (address, slug, authentication strategy and
+where the secret goes, token and connection endpoints and their scopes, GraphQL path), nor deleted;
+only a URL's scheme and host are compared case-blind, since `/V1` and `/v1` are two resources. One
+connection creates at most `JANUS_MCP_MAX_GRANTS_PER_DAY` grants a day, its owner told when it reaches that, and cannot move an
 existing grant to another app, API or credential instead (`update_grant` changes what a grant allows,
 never what it binds); and asking for
 credentials and approving enrolments are rate-limited per connection. Every refusal is a tool error

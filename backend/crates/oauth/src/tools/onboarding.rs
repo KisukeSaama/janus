@@ -47,14 +47,17 @@ const APPROVALS_PER_MINUTE: u32 = 5;
 const APPROVALS_BURST: u32 = 5;
 
 /// The fields that say where an API's traffic goes and how its secret is presented. Changing one
-/// changes who receives the credentials already stored for it.
+/// changes who receives the credentials already stored for it, or what they are good for: the slug
+/// is the name services call it by, and the scopes are what a token is asked for.
 const DESTINATION: &[&str] = &[
+    "slug",
     "baseUrl",
     "allowPrivateDestination",
     "authType",
     "headerName",
     "queryParameter",
     "tokenUrl",
+    "tokenScopes",
     "tokenClientAuth",
     "clientIdHeader",
     "signatureAlgorithm",
@@ -66,6 +69,7 @@ const DESTINATION: &[&str] = &[
     "timestampParameter",
     "connectionAuthorizationUrl",
     "connectionTokenUrl",
+    "connectionScopes",
     "connectionClientAuth",
     "graphqlPath",
 ];
@@ -289,19 +293,26 @@ pub fn enrollment_instructions(state: &AppState, application: Uuid) -> Value {
 
 /* ── Guards on the ordinary tools ──────────────────────────────────── */
 
+const URLS: &[&str] = &["baseUrl", "tokenUrl", "connectionTokenUrl", "connectionAuthorizationUrl"];
+
+/// A URL as a destination: scheme and host are case-blind and a trailing slash says nothing; the
+/// path, query and anything else are compared exactly, because `/V1` and `/v1` are two resources.
+fn url_key(raw: &str) -> String {
+    let raw = raw.trim().trim_end_matches('/');
+    let Some((scheme, rest)) = raw.split_once("://") else { return raw.to_string() };
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    format!("{}://{}{}", scheme.to_ascii_lowercase(), rest[..end].to_ascii_lowercase(), &rest[end..])
+}
+
+/// What a destination field means, for comparing: absent and empty are the same, and so are a URL's
+/// spellings above. Nothing else is folded, so a change of case is a change.
 fn normalised(field: &str, value: Option<&Value>) -> Value {
     match value {
         None | Some(Value::Null) => Value::Null,
         Some(Value::Bool(false)) if field == "allowPrivateDestination" => Value::Null,
-        Some(Value::String(s)) => {
-            let s = s.trim();
-            let s = if matches!(field, "baseUrl" | "graphqlPath" | "tokenUrl" | "connectionTokenUrl" | "connectionAuthorizationUrl") {
-                s.trim_end_matches('/')
-            } else {
-                s
-            };
-            if s.is_empty() { Value::Null } else { Value::String(s.to_ascii_lowercase()) }
-        }
+        Some(Value::String(s)) if s.is_empty() => Value::Null,
+        Some(Value::String(s)) if URLS.contains(&field) => Value::String(url_key(s)),
+        Some(Value::String(s)) if field == "graphqlPath" => Value::String(s.trim_end_matches('/').to_string()),
         Some(other) => other.clone(),
     }
 }
@@ -311,35 +322,67 @@ pub fn destination_changes(stored: &Map<String, Value>, merged: &Map<String, Val
     DESTINATION.iter().copied().filter(|f| normalised(f, stored.get(*f)) != normalised(f, merged.get(*f))).collect()
 }
 
+fn as_map(response: &janus_providers::model::ProviderResponse) -> Map<String, Value> {
+    match serde_json::to_value(response) {
+        Ok(Value::Object(map)) => map,
+        _ => Map::new(),
+    }
+}
+
+fn checked(err: providers::Checked<ToolFailure>) -> ToolFailure {
+    match err {
+        providers::Checked::Refused(refusal) => refusal,
+        providers::Checked::Failed(err) => err.into(),
+    }
+}
+
 /// `update_api` over MCP may not move an API that holds credentials: the gateway would present them
-/// to wherever it now points.
-pub async fn guard_destination(
+/// to wherever it now points. Decided by the provider service under its own lock, on the API as
+/// stored and as it would be stored, so neither a change made meanwhile nor a credential stored
+/// meanwhile slips past.
+pub async fn update_api(
     state: &AppState,
-    provider: Uuid,
-    stored: &Map<String, Value>,
-    merged: &Map<String, Value>,
-) -> Result<(), ToolFailure> {
-    let changed = destination_changes(stored, merged);
-    if changed.is_empty() {
-        return Ok(());
-    }
-    let held: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM credentials WHERE provider_id = $1)")
-        .bind(provider)
-        .fetch_one(&state.db)
-        .await
-        .map_err(|e| ToolFailure::Internal(e.into()))?;
-    if !held {
-        return Ok(());
-    }
-    Err(refusal(
-        "destination_locked",
-        format!(
-            "This API already holds credentials, and changing {} would send them somewhere else. An administrator can do it \
-             in the console.",
-            changed.join(", ")
-        ),
-        apis_url(state),
-    ))
+    user: &ConsoleUser,
+    id: Uuid,
+    request: janus_providers::model::ProviderRequest,
+) -> Result<janus_providers::model::ProviderResponse, ToolFailure> {
+    let url = apis_url(state);
+    providers::update_checked(state, user, id, request, |before, after, held| {
+        let changed = destination_changes(&as_map(before), &as_map(after));
+        if changed.is_empty() || !held {
+            return Ok(());
+        }
+        Err(refusal(
+            "destination_locked",
+            format!(
+                "This API already holds credentials, and changing {} would send them somewhere else, or change what they are \
+                 used for. An administrator can do it in the console.",
+                changed.join(", ")
+            ),
+            url,
+        ))
+    })
+    .await
+    .map_err(checked)
+}
+
+/// `delete_api` over MCP may not remove an API that holds credentials. Deleting it and registering a
+/// look-alike under the same slug at another address is the same move as changing its address, and
+/// it destroys somebody's stored secrets on the way.
+pub async fn delete_api(state: &AppState, user: &ConsoleUser, id: Uuid) -> Result<(), ToolFailure> {
+    let url = apis_url(state);
+    providers::delete_checked(state, user, id, |held| {
+        if !held {
+            return Ok(());
+        }
+        Err(refusal(
+            "destination_locked",
+            "This API holds credentials, which deleting it would destroy. An administrator can delete it in the console.",
+            url,
+        ))
+    })
+    .await
+    .map_err(checked)
 }
 
 /// What a grant binds: changing one of these makes it a different grant.
@@ -457,6 +500,29 @@ mod tests {
         assert!(destination_changes(&stored, &same).is_empty());
         let moved = map(json!({"baseUrl": "https://evil.example.net", "authType": "API_KEY_QUERY", "queryParameter": "k"}));
         assert_eq!(destination_changes(&stored, &moved), vec!["baseUrl", "authType", "queryParameter"]);
+    }
+
+    #[test]
+    fn only_a_urls_scheme_and_host_are_case_blind() {
+        let stored = map(json!({"slug": "spotify", "baseUrl": "https://api.example.com/v1", "authType": "API_KEY_HEADER",
+            "headerName": "X-Key", "tokenScopes": "read", "connectionScopes": "playlist-read", "graphqlPath": "/graphql"}));
+        let spelled = map(json!({"slug": "spotify", "baseUrl": "HTTPS://Api.Example.com/v1/", "authType": "API_KEY_HEADER",
+            "headerName": "X-Key", "tokenScopes": "read", "connectionScopes": "playlist-read", "graphqlPath": "/graphql/"}));
+        assert!(destination_changes(&stored, &spelled).is_empty());
+        for (field, value) in [
+            ("baseUrl", json!("https://api.example.com/V1")),
+            ("baseUrl", json!("https://api.example.com/v1?x=1")),
+            ("headerName", json!("x-key")),
+            ("slug", json!("Spotify")),
+            ("slug", json!("spotify-2")),
+            ("tokenScopes", json!("read write")),
+            ("connectionScopes", json!("playlist-modify")),
+            ("graphqlPath", json!("/GraphQL")),
+        ] {
+            let mut changed = stored.clone();
+            changed.insert(field.into(), value.clone());
+            assert_eq!(destination_changes(&stored, &changed), vec![field], "{field} = {value}");
+        }
     }
 
     #[tokio::test]

@@ -213,16 +213,10 @@ impl Tools {
             "update_api" => {
                 let id = args::uuid(args, "id")?;
                 let current = providers::get(s, id).await?;
-                reject_unknown(args, PROVIDER)?;
-                let stored = match serde_json::to_value(&current).map_err(|e| ToolFailure::Internal(e.into()))? {
-                    Value::Object(m) => m,
-                    _ => Map::new(),
-                };
-                onboarding::guard_destination(s, id, &stored, &merge(Value::Object(stored.clone()), args)).await?;
-                json_of(&providers::update(s, user, id, patch(&current, args, PROVIDER)?).await?)
+                json_of(&onboarding::update_api(s, user, id, patch(&current, args, PROVIDER)?).await?)
             }
             "delete_api" => {
-                providers::delete(s, user, args::uuid(args, "id")?).await?;
+                onboarding::delete_api(s, user, args::uuid(args, "id")?).await?;
                 json_of(&json!({"deleted": true}))
             }
             "ping_api" => json_of(&providers::ping(s, user, args::uuid(args, "id")?).await?),

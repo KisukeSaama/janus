@@ -345,8 +345,8 @@ async fn a_grant_patch_keeps_its_scope() {
         tools.call(&state, &admin, "update_grant", &args(json!({"id": id, "graphqlOperations": ["QUERY"]}))).await,
     );
     assert!(m.starts_with("This API declares no GraphQL endpoint"), "{m}");
-    // Deleting the API takes its grants and credentials with it.
-    tools.call(&state, &admin, "delete_api", &args(json!({"id": provider_id.to_string()}))).await.unwrap();
+    // Deleting the API takes its grants and credentials with it: in the console, since it holds one.
+    janus_providers::service::delete(&state, &admin, provider_id).await.unwrap();
     let grants = parse(tools.call(&state, &admin, "list_grants", &Map::new()).await.unwrap());
     assert_eq!(grants["grants"], json!([]));
     db.drop().await;
@@ -547,5 +547,94 @@ async fn a_grant_is_rescoped_over_mcp_but_never_moved() {
     .unwrap();
     let raced = janus_registry::grants::update_scope(&state, &admin, id.parse().unwrap(), request).await.unwrap_err();
     assert_eq!(raced.status(), axum::http::StatusCode::CONFLICT);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn an_api_holding_a_credential_is_neither_moved_nor_deleted_over_mcp() {
+    let Some(db) = TestDb::create().await else { return };
+    let state = db_state(&db);
+    let admin = account(&state, AccountRole::Admin).await;
+    let tools = tools();
+    let api = parse(
+        tools
+            .call(
+                &state,
+                &admin,
+                "create_api",
+                &args(json!({"name": "Spotify", "slug": "spotify", "baseUrl": "https://api.example.com/v1",
+                    "authType": "OAUTH2_CLIENT_CREDENTIALS", "tokenUrl": "https://accounts.example.com/token"})),
+            )
+            .await
+            .unwrap(),
+    );
+    let id = api["id"].as_str().unwrap().to_string();
+    credential_of(&state, admin.id, &id, "spotify").await;
+
+    for change in [
+        json!({"baseUrl": "https://api.example.com/V1"}),
+        json!({"slug": "spotify-old"}),
+        json!({"tokenScopes": "user-read-email"}),
+    ] {
+        let mut a = args(change.clone());
+        a.insert("id".into(), json!(id));
+        let (code, message, url) = guardrail(tools.call(&state, &admin, "update_api", &a).await);
+        assert_eq!(code, "destination_locked", "{change}");
+        assert!(message.contains(change.as_object().unwrap().keys().next().unwrap()), "{message}");
+        assert!(url.ends_with("/registry/credentials"));
+    }
+    // Spelling the host differently moves nothing, and is not refused.
+    tools.call(&state, &admin, "update_api", &args(json!({"id": id, "baseUrl": "https://API.example.com/v1/"}))).await.unwrap();
+
+    let (code, _, _) = guardrail(tools.call(&state, &admin, "delete_api", &args(json!({"id": id}))).await);
+    assert_eq!(code, "destination_locked");
+    let stored = parse(tools.call(&state, &admin, "get_api", &args(json!({"id": id}))).await.unwrap());
+    assert_eq!((stored["slug"].clone(), stored["baseUrl"].as_str().map(str::to_ascii_lowercase)), (json!("spotify"), Some("https://api.example.com/v1".into())));
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn a_credential_stored_while_an_api_is_being_moved_locks_it() {
+    let Some(db) = TestDb::create().await else { return };
+    let state = db_state(&db);
+    let admin = account(&state, AccountRole::Admin).await;
+    let tools = tools();
+    let api = parse(
+        tools
+            .call(
+                &state,
+                &admin,
+                "create_api",
+                &args(json!({"name": "Spotify", "slug": "spotify", "baseUrl": "https://api.example.com", "authType": "BEARER"})),
+            )
+            .await
+            .unwrap(),
+    );
+    let id = api["id"].as_str().unwrap().to_string();
+    // A credential being stored, not yet committed, when the move arrives.
+    let mut storing = state.db.begin().await.unwrap();
+    let credential = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO credentials (id, name, provider_id, auth_type, secret_path, owner_id) VALUES ($1, 'spotify', $2::uuid, 'BEARER', $3, $4)",
+    )
+    .bind(credential)
+    .bind(&id)
+    .bind(format!("janus/spotify/{credential}"))
+    .bind(admin.id)
+    .execute(&mut *storing)
+    .await
+    .unwrap();
+    let moving = {
+        let (state, admin, id) = (state.clone(), admin.clone(), id.clone());
+        tokio::spawn(async move {
+            Tools::load().unwrap().call(&state, &admin, "update_api", &args(json!({"id": id, "baseUrl": "https://evil.example.net"}))).await
+        })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    storing.commit().await.unwrap();
+    let (code, _, _) = guardrail(moving.await.unwrap());
+    assert_eq!(code, "destination_locked");
+    let stored = parse(tools.call(&state, &admin, "get_api", &args(json!({"id": id}))).await.unwrap());
+    assert_eq!(stored["baseUrl"], "https://api.example.com");
     db.drop().await;
 }

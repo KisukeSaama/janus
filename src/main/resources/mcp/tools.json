@@ -108,14 +108,14 @@
     {
       "name": "update_api",
       "title": "Change an API",
-      "description": "Change an API (administrators only). Only the fields you pass change; pass null to clear an optional field. Once anyone holds a credential for the API, where its traffic goes and how the secret is presented (baseUrl, authType and the fields that place the secret, token and connection endpoints, graphqlPath, allowPrivateDestination) cannot be changed here: the refusal carries a consoleUrl for an administrator.",
+      "description": "Change an API (administrators only). Only the fields you pass change; pass null to clear an optional field. Once anyone holds a credential for the API, its slug, where its traffic goes and how the secret is presented (baseUrl, authType and the fields that place the secret, token and connection endpoints and their scopes, graphqlPath, allowPrivateDestination) cannot be changed here: the refusal carries a consoleUrl for an administrator.",
       "shape": "api",
       "mode": "update"
     },
     {
       "name": "delete_api",
       "title": "Delete an API",
-      "description": "Delete an API with every credential and grant attached to it, for every account (administrators only). Irreversible: confirm with the user first.",
+      "description": "Delete an API nobody holds a credential for, with the grants attached to it (administrators only). One that holds a credential is deleted in the console. Irreversible: confirm with the user first.",
       "destructive": true,
       "inputSchema": {
         "type": "object",
