@@ -255,7 +255,7 @@ const WRITABLE: &str = "owner_id, name, provider_id, auth_type, header_name, que
      connection_client_auth, connection_provisioned, signature_algorithm, signature_template, signature_encoding, \
      signature_header, signature_parameter, timestamp_header, timestamp_parameter, authorized_at, authorized_subject, \
      secret_path, enabled, requires_reprovision, expires_at, expiry_stage_notified, created_at, updated_at, \
-     awaiting_provision, requested_at, request_expires_at";
+     awaiting_provision, requested_at, request_expires_at, requested_by";
 
 type PgQuery<'q> = sqlx::query::Query<'q, sqlx::Postgres, sqlx::postgres::PgArguments>;
 
@@ -296,6 +296,7 @@ fn bind_all<'q>(query: PgQuery<'q>, c: &'q Credential) -> PgQuery<'q> {
         .bind(c.awaiting_provision)
         .bind(c.requested_at)
         .bind(c.request_expires_at)
+        .bind(&c.requested_by)
 }
 
 pub(crate) async fn insert(conn: &mut PgConnection, credential: &Credential) -> Result<(), sqlx::Error> {

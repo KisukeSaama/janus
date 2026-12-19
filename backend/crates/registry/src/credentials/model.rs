@@ -197,6 +197,7 @@ pub struct Credential {
     pub awaiting_provision: bool,
     pub requested_at: Option<DateTime<Utc>>,
     pub request_expires_at: Option<DateTime<Utc>>,
+    pub requested_by: Option<String>,
 }
 
 /// Whether a credential can be used, in the words an assistant and the console both read.
@@ -231,7 +232,7 @@ pub const CREDENTIAL_COLUMNS: &str = "c.id, c.owner_id, c.name, c.provider_id, p
      c.connection_provisioned, c.signature_algorithm, c.signature_template, c.signature_encoding, c.signature_header, \
      c.signature_parameter, c.timestamp_header, c.timestamp_parameter, c.authorized_at, c.authorized_subject, \
      c.secret_path, c.enabled, c.requires_reprovision, c.expires_at, c.expiry_stage_notified, c.created_at, c.updated_at, \
-     c.awaiting_provision, c.requested_at, c.request_expires_at";
+     c.awaiting_provision, c.requested_at, c.request_expires_at, c.requested_by";
 
 impl Credential {
     pub fn new(
@@ -283,6 +284,7 @@ impl Credential {
             awaiting_provision: false,
             requested_at: None,
             request_expires_at: None,
+            requested_by: None,
         };
         credential.describe(name, strategy, expires_at, enabled);
         credential
@@ -513,6 +515,7 @@ impl Credential {
             status: self.status(),
             requested_at: self.requested_at,
             request_expires_at: if self.awaiting_provision { self.request_expires_at } else { None },
+            requested_by: self.requested_by.clone(),
         }
     }
 }
@@ -584,6 +587,9 @@ pub struct CredentialResponse {
     /// Until when a request waits for its value; null once answered, or when not a request.
     #[serde(with = "janus_core::json::instant_opt")]
     pub request_expires_at: Option<DateTime<Utc>>,
+    /// The MCP client that asked for it, by the name it registered under; absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub requested_by: Option<String>,
 }
 
 #[cfg(test)]

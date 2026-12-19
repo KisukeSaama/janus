@@ -20,6 +20,9 @@ ALTER TABLE credentials
   ADD COLUMN awaiting_provision BOOLEAN NOT NULL DEFAULT FALSE,
   -- When an assistant asked for it; kept afterwards, because how a record came to be is history.
   ADD COLUMN requested_at TIMESTAMPTZ,
+  -- Which assistant asked, by the name its client gave itself: what the owner reads on the entry page
+  -- to recognise the request as one they expected.
+  ADD COLUMN requested_by VARCHAR(120),
   -- Until when the request stands. Cleared once it is answered: a provided credential no longer
   -- expires as a request (its own expires_at is the secret's deadline, a different promise).
   ADD COLUMN request_expires_at TIMESTAMPTZ,

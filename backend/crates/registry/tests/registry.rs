@@ -914,6 +914,7 @@ async fn a_requested_credential_waits_for_its_owner_and_is_answered_in_the_conso
     let r = e.get("ana", &format!("/api/admin/credentials/{id}")).await;
     assert_eq!(r.body["status"], "awaiting_secret", "{}", r.text);
     assert!(r.body["requestedAt"].is_string());
+    assert!(r.body.get("requestedBy").is_none(), "asked by a person, not by an assistant");
     assert_problem(&e.get("bob", &format!("/api/admin/credentials/{id}")).await, 404, "not_found");
     let listed = e.get("ana", "/api/admin/credentials").await;
     assert_eq!(listed.body[0]["status"], "awaiting_secret");

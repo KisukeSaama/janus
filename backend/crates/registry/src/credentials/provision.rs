@@ -64,6 +64,7 @@ pub async fn request(state: &AppState, user: &ConsoleUser, ask: CredentialAsk) -
     credential.apply_connection(&provider.connection());
     let at = now();
     credential.requested_at = Some(at);
+    credential.requested_by = user.assistant.as_ref().map(|a| a.client_name.clone());
     if credential.needs_provision() {
         credential.awaiting_provision = true;
         credential.request_expires_at =
