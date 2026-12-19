@@ -18,3 +18,12 @@ uuid.workspace = true
 chrono.workspace = true
 thiserror.workspace = true
 anyhow.workspace = true
+chrono-tz = "0.10"
+# SMTP for the expiry mail (Spring's JavaMailSender). No connection pool: JavaMail opened one
+# connection per message too, and a daily sweep has nothing to keep warm.
+lettre = { version = "0.11", default-features = false, features = ["builder", "hostname", "smtp-transport", "tokio1", "tokio1-rustls", "ring", "webpki-roots"] }
+
+[dev-dependencies]
+tower.workspace = true
+http-body-util.workspace = true
+base64.workspace = true
