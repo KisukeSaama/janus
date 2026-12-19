@@ -213,35 +213,40 @@ variables:
 test_backend:
   stage: test
   tags: [devops]
-  image: maven:3.9.16-eclipse-temurin-25
+  image: rust:1.99-bookworm
+  services:
+    - name: postgres:17-alpine
+      alias: postgres
   variables:
-    MAVEN_OPTS: "-Dmaven.repo.local=$CI_PROJECT_DIR/.m2/repository"
+    POSTGRES_DB: janus
+    POSTGRES_USER: janus
+    POSTGRES_PASSWORD: janus
+    JANUS_TEST_DATABASE_URL: postgres://janus:janus@postgres:5432/janus
+    CARGO_HOME: $CI_PROJECT_DIR/.cargo
+    CARGO_TARGET_DIR: $CI_PROJECT_DIR/backend/target
+    # The runner shares its host with GitLab, and RAM is what runs out first.
+    CARGO_BUILD_JOBS: "4"
+  # The registry and the installed tools only. target/ is several gigabytes in debug and
+  # rebuilds faster than the cache would upload and download it.
   cache:
-    key: janus-maven
+    key: janus-cargo
     paths:
-      - .m2/repository
+      - .cargo/registry/index
+      - .cargo/registry/cache
+      - .cargo/git/db
+      - .cargo/bin
   script:
-    - mvn -B -ntp verify
-    - >-
-      awk -F, 'NR>1 {m+=$4; c+=$5} END {printf "Coverage: %.1f%%\n", 100*c/(m+c)}'
-      target/site/jacoco/jacoco.csv
-    # The resolved dependency tree, written here because this is the one job whose local
-    # repository is already warm. scan_dependencies reads it instead of pom.xml: reading a pom
-    # means resolving the Spring parent and its BOM imports over the network, and Maven Central
-    # answers a shared CI address with 429 and a half-hour block on the whole runner.
-    - >-
-      mvn -B -ntp org.cyclonedx:cyclonedx-maven-plugin:2.9.1:makeBom
-      -DoutputFormat=json -DoutputName=sbom -DincludeTestScope=false
-  coverage: '/Coverage: (\d+\.\d+)%/'
+    - rustup component add clippy
+    - command -v cargo-nextest >/dev/null || cargo install --locked cargo-nextest
+    - cd backend
+    - cargo clippy --locked --workspace --all-targets -- -D warnings
+    # nextest writes the JUnit report GitLab shows on the pipeline, as Surefire did.
+    - cargo nextest run --locked --workspace --profile ci
   artifacts:
     when: always
     reports:
       junit:
-        - target/surefire-reports/TEST-*.xml
-        - target/failsafe-reports/TEST-*.xml
-    paths:
-      - target/site/jacoco
-      - target/sbom.json
+        - backend/target/nextest/ci/junit.xml
     expire_in: 1 week
   rules:
     - if: '$CI_COMMIT_BRANCH == "develop"'
@@ -275,11 +280,8 @@ test_frontend:
 # reaches the network for anything but the vulnerability database, so this answers in a minute
 # and needs no NVD key.
 #
-# The backend side reads the SBOM test_backend wrote, not pom.xml. Trivy can only read a pom by
-# resolving the Spring parent and its BOM imports from Maven Central, which rate limits shared CI
-# addresses: one 429 blocks every request from the runner for the next half hour. The SBOM already
-# names every resolved coordinate, so there is nothing left to look up. npm lockfiles are
-# self-contained and stay a plain filesystem scan.
+# Both lockfiles are self-contained, Cargo.lock as much as package-lock.json, so both are plain
+# filesystem scans with nothing to resolve.
 #
 # Two passes on purpose. The first reports everything at HIGH and above and never fails: a
 # pipeline that goes red on somebody else's disclosure, on a morning nobody changed anything,
@@ -291,15 +293,10 @@ scan_dependencies:
   image:
     name: aquasec/trivy:0.74.0
     entrypoint: [""]
-  needs:
-    - job: test_backend
-      artifacts: true
+  needs: []
   variables:
     TRIVY_CACHE_DIR: .trivycache
     TRIVY_NO_PROGRESS: "true"
-    # Belt and braces against the 429 above: no scanner here has a reason to call a package
-    # registry, so a pass that suddenly wants to is a bug, not a slow job.
-    TRIVY_OFFLINE_SCAN: "true"
   cache:
     key: janus-trivy
     paths:
@@ -308,11 +305,11 @@ scan_dependencies:
     # Created up front so a failure in the CRITICAL passes reports itself, instead of being
     # buried under an artifact collector complaining it has no files to upload.
     - touch critical-backend.txt critical-frontend.txt
-    - trivy sbom --scanners vuln --severity HIGH,CRITICAL --exit-code 0 target/sbom.json
+    - trivy fs --scanners vuln --severity HIGH,CRITICAL --exit-code 0 backend/Cargo.lock
     - trivy fs --scanners vuln --severity HIGH,CRITICAL --exit-code 0 frontend/package-lock.json
     - >-
-      trivy sbom --scanners vuln --severity CRITICAL --exit-code 1
-      --format table --output critical-backend.txt target/sbom.json
+      trivy fs --scanners vuln --severity CRITICAL --exit-code 1
+      --format table --output critical-backend.txt backend/Cargo.lock
     - >-
       trivy fs --scanners vuln --severity CRITICAL --exit-code 1
       --format table --output critical-frontend.txt frontend/package-lock.json
@@ -337,10 +334,10 @@ build:
     - job: test_frontend
       artifacts: false
   script:
-    - docker build --pull -t "${CI_REGISTRY_IMAGE}/backend:${IMAGE_TAG}" -f Dockerfile .
-    - docker build --pull -t "${CI_REGISTRY_IMAGE}/web:${IMAGE_TAG}" -f frontend/Dockerfile frontend
+    # One image: the binary serves the API, the gateway and the console it embeds.
+    - docker build --pull -t "${CI_REGISTRY_IMAGE}/janus:${IMAGE_TAG}" -f backend/Dockerfile .
     # Scanned before it is pushed, so a base image with a critical advisory never becomes a tag
-    # anybody can deploy. The bill of materials is written for both, which is what makes the next
+    # anybody can deploy. The bill of materials is written for it, which is what makes the next
     # disclosure answerable without rebuilding anything: it says what was actually shipped.
     - |
       # Nothing is bind-mounted out of these: this job runs in a container of its own, and its
@@ -356,15 +353,12 @@ build:
         trivy image --quiet --no-progress --format cyclonedx "$1" > "sbom-$2.json"
         trivy image --no-progress --scanners vuln --severity CRITICAL --exit-code 1 "$1"
       }
-    - scan "${CI_REGISTRY_IMAGE}/backend:${IMAGE_TAG}" backend
-    - scan "${CI_REGISTRY_IMAGE}/web:${IMAGE_TAG}" web
-    - docker push "${CI_REGISTRY_IMAGE}/backend:${IMAGE_TAG}"
-    - docker push "${CI_REGISTRY_IMAGE}/web:${IMAGE_TAG}"
+    - scan "${CI_REGISTRY_IMAGE}/janus:${IMAGE_TAG}" janus
+    - docker push "${CI_REGISTRY_IMAGE}/janus:${IMAGE_TAG}"
   artifacts:
     when: always
     paths:
-      - sbom-backend.json
-      - sbom-web.json
+      - sbom-janus.json
     expire_in: 1 month
   rules:
     - if: '$CI_COMMIT_BRANCH == "develop"'
