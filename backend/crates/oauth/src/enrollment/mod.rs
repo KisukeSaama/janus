@@ -49,7 +49,8 @@ const USER_CODE_LENGTH: usize = 8;
 const INTERVAL_SECONDS: i32 = 5;
 /// A client that waits its interval can arrive a little early through a slower request before it.
 const POLL_TOLERANCE_MILLIS: i64 = 1000;
-/// More than this many waiting for one service is somebody flooding its identifier.
+/// More than this many waiting (or approved and uncollected) for one service is somebody flooding
+/// its identifier.
 const MAX_PENDING: i64 = 5;
 /// Kept after the request, so a late replay is still recognised as one.
 const RETENTION_DAYS: i64 = 7;
@@ -259,23 +260,25 @@ pub async fn authorize_device(
     agent: Option<&str>,
 ) -> Result<DeviceAuthorization, Failure> {
     let application_id = parse_client_id(client_id)?;
+    // The service's row is held until the new enrolment is in, so requests arriving together are
+    // counted one after the other and the ceiling holds.
+    let mut tx = state.db.begin().await?;
     let application = sqlx::query_as::<_, ApplicationFacts>(
-        "SELECT id, name, owner_id, enabled, enrolled_at FROM applications WHERE id = $1",
+        "SELECT id, name, owner_id, enabled, enrolled_at FROM applications WHERE id = $1 FOR UPDATE",
     )
     .bind(application_id)
-    .fetch_optional(&state.db)
+    .fetch_optional(&mut *tx)
     .await?
     .filter(|a| a.enabled)
     .ok_or_else(OAuthError::invalid_client)?;
 
     let at = now();
-    let waiting: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM application_enrollments WHERE application_id = $1 AND status = 'PENDING' AND expires_at > $2",
-    )
-    .bind(application.id)
-    .bind(at)
-    .fetch_one(&state.db)
-    .await?;
+    let waiting: i64 = sqlx::query_scalar(CONTENDING)
+        .bind(application.id)
+        .bind(Uuid::nil())
+        .bind(at)
+        .fetch_one(&mut *tx)
+        .await?;
     if waiting >= MAX_PENDING {
         return Err(OAuthError::invalid_request(
             "Too many enrolments are already waiting for this service; approve or deny them in the console",
@@ -292,6 +295,8 @@ pub async fn authorize_device(
     // possible; the unique index decides, and a fresh code is drawn.
     let mut user_code = new_user_code();
     for attempt in 0..5 {
+        // A savepoint per attempt: a collision aborts only the attempt, not the transaction.
+        let mut attempt_tx = sqlx::Connection::begin(&mut *tx).await?;
         let inserted = sqlx::query(
             "INSERT INTO application_enrollments (id, application_id, device_code_hash, user_code_hash, status, \
              requester_address, requester_agent, requested_at, expires_at, poll_interval_seconds) \
@@ -306,20 +311,25 @@ pub async fn authorize_device(
         .bind(at)
         .bind(expires_at)
         .bind(INTERVAL_SECONDS)
-        .execute(&state.db)
+        .execute(&mut *attempt_tx)
         .await;
         match inserted {
-            Ok(_) => break,
+            Ok(_) => {
+                attempt_tx.commit().await?;
+                break;
+            }
             Err(err)
                 if attempt < 4
                     && janus_core::error::constraint_violation(&err).and_then(|(_, c)| c).as_deref()
                         == Some("uq_enrollment_user_code") =>
             {
+                attempt_tx.rollback().await?;
                 user_code = new_user_code();
             }
             Err(err) => return Err(err.into()),
         }
     }
+    tx.commit().await?;
 
     let from = describe_requester(address.as_deref(), agent.as_deref());
     journal(state, AuditAction::EnrollmentRequested, AuditOutcome::Success, (application.id, application.owner_id), AUTHORIZATION_PATH, 200, from.clone())

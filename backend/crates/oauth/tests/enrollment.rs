@@ -359,3 +359,25 @@ async fn somebody_hammering_a_service_identifier_raises_one_alert_an_hour() {
     assert_eq!(notifications(&w, ana.id, "ENROLLMENT_REQUESTED_AGAIN").await.len(), 3);
     w.done().await;
 }
+
+#[tokio::test]
+async fn the_ceiling_on_waiting_enrolments_holds_when_they_arrive_at_once() {
+    let Some(w) = world(VARS).await else { return };
+    let ana = w.console_account(AccountRole::User).await;
+    let app = w.application_of(ana.id, "orders").await;
+    let asking: Vec<_> = (0..20)
+        .map(|_| {
+            let state = w.state.clone();
+            tokio::spawn(async move {
+                janus_oauth::enrollment::authorize_device(&state, Some(&app.to_string()), "203.0.113.9", None).await.is_ok()
+            })
+        })
+        .collect();
+    let mut opened = 0;
+    for task in asking {
+        opened += usize::from(task.await.unwrap());
+    }
+    assert_eq!(opened, 5);
+    assert_eq!(w.count("SELECT count(*) FROM application_enrollments WHERE application_id = $1", app).await, 5);
+    w.done().await;
+}
