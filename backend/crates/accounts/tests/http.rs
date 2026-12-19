@@ -927,6 +927,34 @@ async fn records_are_handed_over_by_a_super_administrator_only() {
     w.finish().await;
 }
 
+#[tokio::test]
+async fn a_service_handed_over_answers_as_its_new_owner_at_once() {
+    let Some(w) = world().await else { return };
+    let caller = w.account("caller", AccountRole::SuperAdmin).await;
+    let bo = w.account("bobby6", AccountRole::User).await;
+    let app = application(&w, bo, "orders").await;
+    let key = "jns_transfer-test-key";
+    sqlx::query("UPDATE applications SET api_key_hash = $2 WHERE id = $1")
+        .bind(app)
+        .bind(w.state.passwords.hash(key).await.unwrap())
+        .execute(&w.db.pool)
+        .await
+        .unwrap();
+    let auth = || async {
+        janus_core::auth::applications::authenticate_application(&w.state.db, &w.state.passwords, &w.state.api_keys, app, key)
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    assert_eq!((auth().await.owner_id, auth().await.owner_username), (bo, "bobby6".to_string()));
+    let r = w
+        .send("caller", Method::POST, &format!("/api/admin/accounts/{bo}/transfer?to={caller}"), None)
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    assert_eq!((auth().await.owner_id, auth().await.owner_username), (caller, "caller".to_string()));
+    w.finish().await;
+}
+
 // --- settings -----------------------------------------------------------------------------------
 
 #[tokio::test]

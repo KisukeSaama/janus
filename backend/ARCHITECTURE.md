@@ -145,7 +145,7 @@ Hooks that other modules need:
 - **`state.passwords.hash(raw).await`** and **`verify(raw, hash).await`**: BCrypt cost 12, written as `$2a$`. A `{bcrypt}` prefix is tolerated on read.
 - **`janus_core::auth::policy::require_acceptable(username, password)?`**: the `PasswordPolicy` check.
 - **`state.api_keys.invalidate(application_id)`** and **`clear()`**: these are also reached through `RegistryEvent`.
-- **`janus_core::auth::applications::authenticate_application(db, passwords, cache, application_id, presented_key) -> Result<Option<GatewayPrincipal>, sqlx::Error>`**: the gateway's API-key check, with a decoy hash for unknown or disabled applications.
+- **`janus_core::auth::applications::authenticate_application(db, passwords, cache, application_id, presented_key) -> Result<Option<GatewayPrincipal>, sqlx::Error>`**: the gateway's API-key check, with a decoy hash for unknown or disabled applications. A key verified in the last five minutes is answered from `ApiKeyCache` without reading the application row, so any change to an application's name, enabled flag, key, owner or origins must call `state.api_keys.invalidate(id)` and publish `ApplicationChanged` (account and transfer events clear the cache).
 - **`issue_api_key(&passwords) -> IssuedKey { value, hash }`**: issues a new key.
 - **MCP bearer**: the oauth crate implements this trait and installs it in `init` with `state.set_bearer_authenticator(Arc::new(...))`. The `/mcp` chain then calls it; a `ConsoleUser` with `assistant` set becomes the request principal.
 
