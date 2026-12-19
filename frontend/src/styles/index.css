@@ -9,9 +9,6 @@
 @import 'tailwindcss/preflight.css' layer(base);
 @import 'tailwindcss/utilities.css' layer(utilities);
 
-/* Reference reading for the redesign; never part of the build. */
-@source not "../../legacy-reference";
-
 @import './tokens.css';
 @import './base.css' layer(base);
 @import './kit.css' layer(components);

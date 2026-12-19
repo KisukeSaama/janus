@@ -15,7 +15,8 @@ export default defineConfig(({ mode }) => {
       host: '0.0.0.0',
       port: 5173,
       proxy: {
-        '/api': { target, changeOrigin: true },
+        // Anchored and with its slash: a bare `/api` prefix also captured the console's own `/apis`.
+        '^/api/': { target, changeOrigin: true },
         '^/(?:[^/]+/)?gateway': { target, changeOrigin: true },
         '/oauth': { target, changeOrigin: true },
       },
@@ -27,7 +28,6 @@ export default defineConfig(({ mode }) => {
       globals: true,
       setupFiles: './src/test/setup.ts',
       css: false,
-      // `legacy-reference/` is the previous console, kept to be read and never run.
       include: ['src/**/*.test.{ts,tsx}'],
       coverage: {
         provider: 'v8',
