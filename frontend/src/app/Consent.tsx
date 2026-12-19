@@ -1,7 +1,15 @@
 import { useState } from 'react';
 import { AlertTriangle, Laptop } from 'lucide-react';
 
-import { ApiError, useDecideMcpAuthorization, useMcpAuthorization, type Identity, type McpAuthorization } from '../api';
+import {
+  ApiError,
+  useDecideMcpAuthorization,
+  useMcpAuthorization,
+  type Identity,
+  type McpAuthorization,
+  type McpCapability,
+} from '../api';
+import { CheckField } from '../components';
 import { useI18n, type MessageKey } from '../i18n';
 import { useErrorMessage } from '../lib/errors';
 
@@ -30,6 +38,15 @@ const REFUSAL: Record<string, MessageKey> = {
   invalid_client: 'consent.error.invalid_client',
   invalid_redirect_uri: 'consent.error.invalid_redirect_uri',
   invalid_request: 'consent.error.invalid_request',
+};
+
+/**
+ * What each optional capability is called on this screen, and the sentence that says what ticking it
+ * allows and where that stops. Typed against the capability names, so a new one cannot be offered
+ * without somebody writing down what it means.
+ */
+const CAPABILITY: Record<McpCapability, { label: MessageKey; hint: MessageKey }> = {
+  enroll: { label: 'consent.capability.enroll', hint: 'consent.capability.enrollHint' },
 };
 
 /**
@@ -107,11 +124,23 @@ function Decision({ id, identity, request }: { id: string; identity: Identity; r
   const administrator = identity.role !== 'USER';
   const busy = answering !== null;
 
+  /**
+   * The powers on offer beyond the delegation itself, and the ones ticked. Only those this screen
+   * can explain are drawn: a capability granted from a box whose consequence nobody read is not
+   * consent, so an unknown name from a newer server is simply never offered.
+   */
+  const offered = (request.capabilities ?? []).map((c) => c.name).filter((name) => name in CAPABILITY);
+  const [granted, setGranted] = useState<McpCapability[]>([]);
+
   async function answer(approve: boolean) {
     setError('');
     setAnswering(approve ? 'approve' : 'deny');
     try {
-      const { redirectUrl } = await decide.mutateAsync({ request: id, approve });
+      const { redirectUrl } = await decide.mutateAsync({
+        request: id,
+        approve,
+        capabilities: approve ? granted.filter((name) => offered.includes(name)) : [],
+      });
       if (UNSAFE_SCHEME.test(redirectUrl)) {
         setError(t('consent.badRedirect'));
         return;
@@ -185,6 +214,7 @@ function Decision({ id, identity, request }: { id: string; identity: Identity; r
           <Item>{administrator ? t('consent.can.apisAdmin') : t('consent.can.apisUser')}</Item>
           <Item>{t('consent.can.services')}</Item>
           <Item>{t('consent.can.credentials')}</Item>
+          <Item>{t('consent.can.requests')}</Item>
           <Item>{t('consent.can.file')}</Item>
         </ul>
       </section>
@@ -198,6 +228,32 @@ function Decision({ id, identity, request }: { id: string; identity: Identity; r
           <Item>{t('consent.never.keys')}</Item>
         </ul>
       </section>
+
+      {offered.length > 0 && (
+        <section className="mt-5 border-t border-line pt-5" aria-labelledby="consent-optional">
+          <h2 id="consent-optional" className="text-base font-semibold">
+            {t('consent.optionalTitle')}
+          </h2>
+          <p className="mt-1 text-sm text-text-2">{t('consent.optionalLead')}</p>
+          <div className="mt-3 space-y-3">
+            {offered.map((name) => (
+              <CheckField
+                key={name}
+                name={`capability-${name}`}
+                label={t(CAPABILITY[name].label)}
+                hint={t(CAPABILITY[name].hint)}
+                checked={granted.includes(name)}
+                disabled={busy}
+                onChange={(e) =>
+                  setGranted((current) =>
+                    e.target.checked ? [...current, name] : current.filter((held) => held !== name),
+                  )
+                }
+              />
+            ))}
+          </div>
+        </section>
+      )}
 
       <p className="mt-5 text-xs text-text-2">
         {t('consent.revoke')} {t('consent.expires', { time: formatTime(request.expiresAt) })}

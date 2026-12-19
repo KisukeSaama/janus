@@ -15,6 +15,7 @@ import type {
   Identity,
   IssuedApplication,
   McpAuthorization,
+  McpCapability,
   McpConnection,
   McpDecision,
   McpServer,
@@ -526,12 +527,25 @@ export function useMcpAuthorization(request: string) {
 /**
  * Approving or refusing a request. Both answer with the address the browser must go to next, because
  * the client is owed an answer either way; following it is the screen's job, not the cache's.
+ *
+ * An approval states the capabilities it grants in full, an empty list included: what the person
+ * left unticked is part of the answer, not something for the server to assume.
  */
 export function useDecideMcpAuthorization() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ request, approve }: { request: string; approve: boolean }) =>
-      post<McpDecision>(`/mcp/authorizations/${encodeURIComponent(request)}/${approve ? 'approve' : 'deny'}`),
+    mutationFn: ({
+      request,
+      approve,
+      capabilities = [],
+    }: {
+      request: string;
+      approve: boolean;
+      capabilities?: McpCapability[];
+    }) =>
+      approve
+        ? post<McpDecision>(`/mcp/authorizations/${encodeURIComponent(request)}/approve`, { capabilities })
+        : post<McpDecision>(`/mcp/authorizations/${encodeURIComponent(request)}/deny`),
     onSuccess: (_, { approve }) => {
       if (approve) void client.invalidateQueries({ queryKey: keys.mcpConnections });
     },

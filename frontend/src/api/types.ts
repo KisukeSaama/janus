@@ -441,7 +441,18 @@ export type McpAuthorization = {
   /** Whether the code goes back to a program on this machine rather than to a site somewhere else. */
   loopback: boolean;
   expiresAt: string;
+  /**
+   * What may be granted beyond the ordinary delegation, each one off unless the person ticks it.
+   * Absent from a server that offers none, which reads the same as an empty list.
+   */
+  capabilities?: { name: McpCapability }[];
 };
+
+/**
+ * A power an assistant holds only if the person said so at consent. `enroll` lets it approve a
+ * service it registered itself receiving its key, within the limits the server enforces.
+ */
+export type McpCapability = 'enroll';
 
 /** Where the browser goes next, approved or not: the client is owed an answer either way. */
 export type McpDecision = { redirectUrl: string };
