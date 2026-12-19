@@ -320,7 +320,9 @@ fn unescape(raw: &str, attribute: bool) -> Result<String, String> {
             _ if entity.starts_with("#x") => {
                 u32::from_str_radix(&entity[2..], 16).ok().and_then(char::from_u32).ok_or(PARSE_FAILED)?
             }
-            _ if entity.starts_with('#') => entity[1..].parse::<u32>().ok().and_then(char::from_u32).ok_or(PARSE_FAILED)?,
+            _ if entity.starts_with('#') => {
+                entity[1..].parse::<u32>().ok().and_then(char::from_u32).ok_or(PARSE_FAILED)?
+            }
             _ => return Err(PARSE_FAILED.into()),
         };
         out.push(expanded);

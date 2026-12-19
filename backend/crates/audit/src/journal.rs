@@ -154,7 +154,13 @@ pub async fn page(db: &PgPool, w: &Window, page: i64, size: i64) -> Result<Event
     let rows = search(db, w, size, page.saturating_mul(size)).await?;
     let total = count(db, w).await?;
     let total_pages = if size == 0 { 1 } else { (total + size - 1) / size };
-    Ok(EventPage { content: rows.into_iter().map(Event::from).collect(), page, size, total_elements: total, total_pages })
+    Ok(EventPage {
+        content: rows.into_iter().map(Event::from).collect(),
+        page,
+        size,
+        total_elements: total,
+        total_pages,
+    })
 }
 
 type Params = HashMap<String, String>;
@@ -294,7 +300,10 @@ mod tests {
         assert_eq!(err.code(), Some(ErrorCode::BadRequest));
         assert_eq!(err.detail(), Some("The range must start before it ends"));
         // An empty range is refused too: it can only be a mistake.
-        assert!(window(Uuid::new_v4(), &params(&[("from", "2026-08-01T00:00:00Z"), ("to", "2026-08-01T00:00:00Z")])).is_err());
+        assert!(
+            window(Uuid::new_v4(), &params(&[("from", "2026-08-01T00:00:00Z"), ("to", "2026-08-01T00:00:00Z")]))
+                .is_err()
+        );
     }
 
     #[test]

@@ -141,7 +141,12 @@ impl Outbound {
     }
 }
 
-pub fn validate_shape(value: &str, private_destination: bool, allow_private: bool, private_offered: bool) -> Result<Url, String> {
+pub fn validate_shape(
+    value: &str,
+    private_destination: bool,
+    allow_private: bool,
+    private_offered: bool,
+) -> Result<Url, String> {
     if private_destination && !private_offered {
         return Err("This deployment does not allow destinations on a local network".into());
     }
@@ -210,7 +215,11 @@ pub fn classify(err: &reqwest::Error) -> Failure {
 }
 
 /// Reads a whole response body, refusing one past `limit` bytes and one that stalls past `timeout`.
-pub async fn read_body(response: reqwest::Response, limit: u64, deadline: tokio::time::Instant) -> Result<Bytes, Failure> {
+pub async fn read_body(
+    response: reqwest::Response,
+    limit: u64,
+    deadline: tokio::time::Instant,
+) -> Result<Bytes, Failure> {
     if response.content_length().is_some_and(|l| l > limit) {
         return Err(Failure::ResponseTooLarge);
     }

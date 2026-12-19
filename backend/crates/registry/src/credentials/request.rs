@@ -7,8 +7,8 @@ use uuid::Uuid;
 
 use super::model::Strategy;
 use super::types::{
-    is_header_name, is_parameter_name, template, AuthType, SignatureAlgorithm, SignatureEncoding, SignatureSettings,
-    TokenClientAuth,
+    AuthType, SignatureAlgorithm, SignatureEncoding, SignatureSettings, TokenClientAuth, is_header_name,
+    is_parameter_name, template,
 };
 use crate::support::{is_blank, no_control};
 
@@ -143,7 +143,10 @@ impl CredentialRequest {
                 self.require_pair("Signing credentials must be supplied as key:secret")?;
                 let settings = self.signature()?;
                 let Some(settings) = settings.filter(|s| s.template.is_some()) else {
-                    return Err(format!("A signing recipe is required, such as {}", template::TIMESTAMP_METHOD_PATH_BODY));
+                    return Err(format!(
+                        "A signing recipe is required, such as {}",
+                        template::TIMESTAMP_METHOD_PATH_BODY
+                    ));
                 };
                 settings.validate()?;
                 if self.header_name.as_deref().is_some_and(|h| !is_header_name(h)) {
@@ -177,7 +180,13 @@ mod tests {
     //! `CredentialRequestTest.java`.
     use super::*;
 
-    fn request(auth_type: AuthType, header: Option<&str>, parameter: Option<&str>, token_url: Option<&str>, secret: Option<&str>) -> CredentialRequest {
+    fn request(
+        auth_type: AuthType,
+        header: Option<&str>,
+        parameter: Option<&str>,
+        token_url: Option<&str>,
+        secret: Option<&str>,
+    ) -> CredentialRequest {
         CredentialRequest {
             name: Some("key".into()),
             provider_id: Some(Uuid::new_v4()),
@@ -209,15 +218,20 @@ mod tests {
 
     #[test]
     fn an_exchange_needs_a_token_endpoint() {
-        let err = request(AuthType::Oauth2ClientCredentials, None, None, None, Some("id:secret")).validate().unwrap_err();
+        let err =
+            request(AuthType::Oauth2ClientCredentials, None, None, None, Some("id:secret")).validate().unwrap_err();
         assert!(err.contains("token endpoint"), "{err}");
     }
 
     #[test]
     fn an_exchange_needs_its_secret_as_client_id_and_client_secret() {
-        let err = request(AuthType::Oauth2ClientCredentials, None, None, TOKEN, Some("just-one-value")).validate().unwrap_err();
+        let err = request(AuthType::Oauth2ClientCredentials, None, None, TOKEN, Some("just-one-value"))
+            .validate()
+            .unwrap_err();
         assert!(err.contains("client_id:client_secret"), "{err}");
-        assert!(request(AuthType::Oauth2ClientCredentials, None, None, TOKEN, Some("abc123:s3cret")).validate().is_ok());
+        assert!(
+            request(AuthType::Oauth2ClientCredentials, None, None, TOKEN, Some("abc123:s3cret")).validate().is_ok()
+        );
     }
 
     #[test]

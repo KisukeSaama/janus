@@ -104,7 +104,12 @@ pub fn filter_response(upstream: &HeaderMap) -> HeaderMap {
 
 /// Every value of `name`, joined with commas (`String.join(",", headers.getOrEmpty(name))`).
 pub fn joined(headers: &HeaderMap, name: &str) -> String {
-    headers.get_all(name).iter().map(|v| String::from_utf8_lossy(v.as_bytes()).into_owned()).collect::<Vec<_>>().join(",")
+    headers
+        .get_all(name)
+        .iter()
+        .map(|v| String::from_utf8_lossy(v.as_bytes()).into_owned())
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 /// The first value of `name` as text.

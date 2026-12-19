@@ -14,7 +14,8 @@ pub const REQUEST_HEADER: &str = "x-correlation-id";
 pub const RESPONSE_HEADER: &str = "x-janus-correlation-id";
 
 pub fn is_safe(value: &str) -> bool {
-    (1..=80).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    (1..=80).contains(&value.len())
+        && value.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
 pub async fn correlation(req: Request, next: Next) -> Response {

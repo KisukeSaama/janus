@@ -71,7 +71,9 @@ pub fn rule(method: &Method, path: &str) -> Rule {
     if under(path, "/api/admin/accounts") {
         return Rule::Roles(ADMINS);
     }
-    if under(path, "/api/admin/providers") && (method == Method::POST || method == Method::PUT || method == Method::DELETE) {
+    if under(path, "/api/admin/providers")
+        && (method == Method::POST || method == Method::PUT || method == Method::DELETE)
+    {
         return Rule::Roles(ADMINS);
     }
     if method == Method::PUT && path == "/api/admin/settings" {

@@ -44,7 +44,11 @@ fn post(path: &str, body: Value) -> axum::http::Request<Body> {
 async fn relays_a_query_and_counts_the_errors_it_carried() {
     let janus = Janus::start(&[]);
     let up = upstream(|_, _| {
-        answer(200, &[("content-type", "application/json"), ("cache-control", "max-age=60")], r#"{"data":null,"errors":[{"message":"boom"}]}"#)
+        answer(
+            200,
+            &[("content-type", "application/json"), ("cache-control", "max-age=60")],
+            r#"{"data":null,"errors":[{"message":"boom"}]}"#,
+        )
     })
     .await;
     graphql_fixture(&janus, &up.url, GrantScope::everything());
@@ -60,11 +64,20 @@ async fn relays_a_query_and_counts_the_errors_it_carried() {
 #[tokio::test]
 async fn stores_a_query_by_its_document() {
     let janus = Janus::start(&[]);
-    let up = upstream(|_, _| answer(200, &[("content-type", "application/json"), ("cache-control", "max-age=60")], r#"{"data":{}}"#)).await;
+    let up = upstream(|_, _| {
+        answer(200, &[("content-type", "application/json"), ("cache-control", "max-age=60")], r#"{"data":{}}"#)
+    })
+    .await;
     graphql_fixture(&janus, &up.url, GrantScope::everything());
     janus.call(post("/gateway/api/graphql", json!({"query": "{ invoices { id } }"}))).await;
-    assert_eq!(janus.call(post("/gateway/api/graphql", json!({"query": "{ invoices { id } }"}))).await.cache(), Some("HIT"));
-    assert_eq!(janus.call(post("/gateway/api/graphql", json!({"query": "{ customers { id } }"}))).await.cache(), Some("MISS"));
+    assert_eq!(
+        janus.call(post("/gateway/api/graphql", json!({"query": "{ invoices { id } }"}))).await.cache(),
+        Some("HIT")
+    );
+    assert_eq!(
+        janus.call(post("/gateway/api/graphql", json!({"query": "{ customers { id } }"}))).await.cache(),
+        Some("MISS")
+    );
     let write = janus.call(post("/gateway/api/graphql", json!({"query": "mutation { pay { id } }"}))).await;
     assert_eq!(write.cache(), Some("BYPASS"));
 }
@@ -296,7 +309,8 @@ async fn relays_a_subscription_over_a_websocket_and_scrubs_what_comes_back() {
     let mut client = open(address, "/gateway/api/graphql").await.expect("handshake admitted");
     send(&mut client, json!({"type": "connection_init"})).await;
     assert_eq!(receive_json(&mut client).await["type"], "connection_ack");
-    send(&mut client, json!({"id": "1", "type": "subscribe", "payload": {"query": "subscription { paid { id } }"}})).await;
+    send(&mut client, json!({"id": "1", "type": "subscribe", "payload": {"query": "subscription { paid { id } }"}}))
+        .await;
     let next = receive_json(&mut client).await;
     assert_eq!(next["type"], "next");
     assert_eq!(next["payload"]["data"]["secret"], "[REDACTED]");
@@ -323,7 +337,8 @@ async fn refuses_an_operation_on_the_socket_without_closing_it() {
     assert_eq!(error["type"], "error");
     assert_eq!(error["payload"][0]["extensions"]["code"], "graphql_operation_not_granted");
     assert!(heard.frames.lock().unwrap().iter().all(|f| !f.contains("mutation")));
-    send(&mut client, json!({"id": "8", "type": "subscribe", "payload": {"query": "subscription { paid { id } }"}})).await;
+    send(&mut client, json!({"id": "8", "type": "subscribe", "payload": {"query": "subscription { paid { id } }"}}))
+        .await;
     assert_eq!(receive_json(&mut client).await["type"], "next");
 }
 

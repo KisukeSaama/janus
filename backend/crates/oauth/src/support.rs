@@ -65,7 +65,11 @@ impl OAuthError {
     pub fn throttled(seconds: u64) -> Self {
         Self {
             retry_after: seconds,
-            ..Self::new("invalid_request", StatusCode::TOO_MANY_REQUESTS, "Too many failed attempts. Wait and try again.")
+            ..Self::new(
+                "invalid_request",
+                StatusCode::TOO_MANY_REQUESTS,
+                "Too many failed attempts. Wait and try again.",
+            )
         }
     }
 

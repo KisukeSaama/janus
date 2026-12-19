@@ -12,7 +12,8 @@ use serde_json::Value;
 use uuid::Uuid;
 
 async fn sign_in(w: &World, id: Uuid, key: &str) -> Value {
-    let reply = w.form("/oauth/token", &format!("grant_type=client_credentials&client_id={id}&client_secret={key}")).await;
+    let reply =
+        w.form("/oauth/token", &format!("grant_type=client_credentials&client_id={id}&client_secret={key}")).await;
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
     reply.body
 }
@@ -84,7 +85,8 @@ async fn basic_credentials_win_over_the_body() {
 async fn refused_credentials_are_invalid_client_and_nothing_more() {
     let Some(w) = world(&[]).await else { return };
     let (id, _) = w.application().await;
-    let reply = w.form("/oauth/token", &format!("grant_type=client_credentials&client_id={id}&client_secret=jns_wrong")).await;
+    let reply =
+        w.form("/oauth/token", &format!("grant_type=client_credentials&client_id={id}&client_secret=jns_wrong")).await;
     assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
     assert_eq!(reply.headers["www-authenticate"], "Basic realm=\"janus\"");
     assert_eq!(reply.headers["content-type"], "application/json");
@@ -118,13 +120,13 @@ async fn malformed_requests_are_problem_documents_or_oauth_errors_as_in_java() {
     assert_eq!(reply.body["detail"], "Parameter 'grant_type' is required");
     let reply = w.form("/oauth/token", "grant_type=password").await;
     assert_eq!(reply.body["error"], "unsupported_grant_type");
-    assert_eq!(reply.body["error_description"], "Supported grant types are client_credentials, refresh_token and urn:ietf:params:oauth:grant-type:device_code, not password");
+    assert_eq!(
+        reply.body["error_description"],
+        "Supported grant types are client_credentials, refresh_token and urn:ietf:params:oauth:grant-type:device_code, not password"
+    );
     let reply = w
         .send(
-            request(Method::POST, "/oauth/token")
-                .header("content-type", "application/json")
-                .body("{}".into())
-                .unwrap(),
+            request(Method::POST, "/oauth/token").header("content-type", "application/json").body("{}".into()).unwrap(),
         )
         .await;
     assert_eq!(reply.status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
@@ -144,7 +146,8 @@ async fn refused_attempts_are_throttled_with_retry_after() {
         let reply = w.form("/oauth/token", "grant_type=refresh_token&refresh_token=jnr_never").await;
         assert_eq!(reply.body["error"], "invalid_grant");
     }
-    let reply = w.form("/oauth/token", &format!("grant_type=client_credentials&client_id={id}&client_secret={key}")).await;
+    let reply =
+        w.form("/oauth/token", &format!("grant_type=client_credentials&client_id={id}&client_secret={key}")).await;
     assert_eq!(reply.status, StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(reply.body["error"], "invalid_request");
     assert!(reply.headers["retry-after"].to_str().unwrap().parse::<u64>().unwrap() > 0);
@@ -162,7 +165,8 @@ async fn refreshing_issues_a_new_pair_within_the_same_family() {
     assert_eq!(second.status, StatusCode::OK, "{}", second.text);
     assert_ne!(second.body["access_token"], first["access_token"]);
     assert_ne!(second.body["refresh_token"], first["refresh_token"]);
-    let families = w.count("SELECT count(DISTINCT family_id) FROM application_refresh_tokens WHERE application_id = $1", id).await;
+    let families =
+        w.count("SELECT count(DISTINCT family_id) FROM application_refresh_tokens WHERE application_id = $1", id).await;
     assert_eq!(families, 1);
     assert!(application_tokens::resolve(&w.state, second.body["access_token"].as_str().unwrap()).is_some());
     w.done().await;
@@ -185,10 +189,11 @@ async fn a_replayed_refresh_token_loses_its_whole_family_for_good() {
     assert!(!held(&w, &second_refresh).await, "no token of the family survives a detected replay");
     assert!(application_tokens::resolve(&w.state, first["access_token"].as_str().unwrap()).is_none());
     assert!(application_tokens::resolve(&w.state, second.body["access_token"].as_str().unwrap()).is_none());
-    let journalled = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM audit_events WHERE action = 'OAUTH_TOKEN_REPLAYED'")
-        .fetch_one(&w.db.pool)
-        .await
-        .unwrap();
+    let journalled =
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM audit_events WHERE action = 'OAUTH_TOKEN_REPLAYED'")
+            .fetch_one(&w.db.pool)
+            .await
+            .unwrap();
     assert_eq!(journalled, 1);
     w.done().await;
 }
@@ -199,11 +204,13 @@ async fn an_expired_token_and_a_disabled_service_both_lose_their_rows_for_good()
     let Some(w) = world(&[]).await else { return };
     let (id, key) = w.application().await;
     let issued = sign_in(&w, id, &key).await;
-    sqlx::query("UPDATE application_refresh_tokens SET expires_at = now() - interval '1 hour' WHERE application_id = $1")
-        .bind(id)
-        .execute(&w.db.pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "UPDATE application_refresh_tokens SET expires_at = now() - interval '1 hour' WHERE application_id = $1",
+    )
+    .bind(id)
+    .execute(&w.db.pool)
+    .await
+    .unwrap();
     let reply = refresh(&w, issued["refresh_token"].as_str().unwrap()).await;
     assert_eq!(reply.body["error_description"], "The refresh token has expired");
     assert!(!held(&w, issued["refresh_token"].as_str().unwrap()).await);
@@ -288,14 +295,19 @@ async fn a_disabled_accounts_services_lose_their_tokens_and_cannot_sign_in() {
     let Some(w) = world(&[]).await else { return };
     let (id, key) = w.application().await;
     let issued = sign_in(&w, id, &key).await;
-    let owner: Uuid = sqlx::query_scalar("SELECT owner_id FROM applications WHERE id = $1").bind(id).fetch_one(&w.db.pool).await.unwrap();
+    let owner: Uuid = sqlx::query_scalar("SELECT owner_id FROM applications WHERE id = $1")
+        .bind(id)
+        .fetch_one(&w.db.pool)
+        .await
+        .unwrap();
     sqlx::query("UPDATE accounts SET enabled = false WHERE id = $1").bind(owner).execute(&w.db.pool).await.unwrap();
     w.state.events.publish(RegistryEvent::AccountChanged { account_id: owner });
     assert!(application_tokens::resolve(&w.state, issued["access_token"].as_str().unwrap()).is_none());
     let reply = refresh(&w, issued["refresh_token"].as_str().unwrap()).await;
     assert_eq!(reply.body["error"], "invalid_grant", "{}", reply.text);
     assert!(!held(&w, issued["refresh_token"].as_str().unwrap()).await);
-    let reply = w.form("/oauth/token", &format!("grant_type=client_credentials&client_id={id}&client_secret={key}")).await;
+    let reply =
+        w.form("/oauth/token", &format!("grant_type=client_credentials&client_id={id}&client_secret={key}")).await;
     assert_eq!(reply.body["error"], "invalid_client", "{}", reply.text);
     w.done().await;
 }

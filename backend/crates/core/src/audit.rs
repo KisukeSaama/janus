@@ -341,7 +341,10 @@ async fn write_batch(db: &PgPool, batch: &[AuditRecord]) {
         [one] => write_logged(db, one).await,
         _ => {
             if let Err(err) = insert_many(db, batch).await {
-                tracing::warn!("Failed to record {} gateway audit events at once, writing them one by one: {err}", batch.len());
+                tracing::warn!(
+                    "Failed to record {} gateway audit events at once, writing them one by one: {err}",
+                    batch.len()
+                );
                 for record in batch {
                     write_logged(db, record).await;
                 }

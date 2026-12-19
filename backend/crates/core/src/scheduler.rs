@@ -52,7 +52,8 @@ impl CronSchedule {
             f[5] = spring_weekdays(&f[5]);
             f.join(" ")
         };
-        let schedule = cron::Schedule::from_str(&translated).with_context(|| format!("unusable cron {expression:?}"))?;
+        let schedule =
+            cron::Schedule::from_str(&translated).with_context(|| format!("unusable cron {expression:?}"))?;
         Ok(Self { expression: expression.trim().to_string(), zone, schedule: Arc::new(schedule) })
     }
 

@@ -39,7 +39,11 @@ async fn database_up(state: &AppState) -> bool {
 }
 
 async fn health(State(state): State<AppState>) -> Response {
-    if database_up(&state).await { status(StatusCode::OK, true) } else { status(StatusCode::SERVICE_UNAVAILABLE, false) }
+    if database_up(&state).await {
+        status(StatusCode::OK, true)
+    } else {
+        status(StatusCode::SERVICE_UNAVAILABLE, false)
+    }
 }
 
 async fn up() -> Response {
@@ -47,7 +51,11 @@ async fn up() -> Response {
 }
 
 async fn readiness(State(state): State<AppState>) -> Response {
-    if state.shutdown.is_cancelled() { status(StatusCode::SERVICE_UNAVAILABLE, false) } else { status(StatusCode::OK, true) }
+    if state.shutdown.is_cancelled() {
+        status(StatusCode::SERVICE_UNAVAILABLE, false)
+    } else {
+        status(StatusCode::OK, true)
+    }
 }
 
 async fn metrics() -> Response {

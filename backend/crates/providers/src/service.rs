@@ -56,7 +56,13 @@ async fn slug_exists(db: impl sqlx::PgExecutor<'_>, slug: &str) -> Result<bool, 
     sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM providers WHERE slug = $1)").bind(slug).fetch_one(db).await
 }
 
-pub async fn catalog(state: &AppState, user: &ConsoleUser, query: &str, page: i32, size: i32) -> ApiResult<ProviderPage> {
+pub async fn catalog(
+    state: &AppState,
+    user: &ConsoleUser,
+    query: &str,
+    page: i32,
+    size: i32,
+) -> ApiResult<ProviderPage> {
     let size = size.clamp(1, 100);
     let page = page.max(0);
     let query = java_trim(query);
@@ -137,13 +143,8 @@ async fn checked_auth(v: &DestinationValidator, request: &ProviderRequest) -> Ap
                 return Err(ApiError::bad_request("A valid header name is required for the client id"));
             }
             let token_url = v.validate(auth.token_url.as_deref().unwrap_or_default(), false).await?.text;
-            auth = Auth {
-                header_name: None,
-                query_parameter: None,
-                token_url: Some(token_url),
-                signature: None,
-                ..auth
-            };
+            auth =
+                Auth { header_name: None, query_parameter: None, token_url: Some(token_url), signature: None, ..auth };
         }
         AuthType::HmacSignature => {
             if auth.header_name.as_deref().is_some_and(|h| !HEADER_NAME.is_match(h)) {
@@ -176,7 +177,9 @@ async fn checked_connection(v: &DestinationValidator, request: &ProviderRequest)
         return Err(ApiError::bad_request("A token endpoint is required for an account connection"));
     }
     Ok(Connection {
-        authorization_url: Some(v.validate(connection.authorization_url.as_deref().unwrap_or_default(), false).await?.text),
+        authorization_url: Some(
+            v.validate(connection.authorization_url.as_deref().unwrap_or_default(), false).await?.text,
+        ),
         token_url: Some(v.validate(connection.token_url.as_deref().unwrap_or_default(), false).await?.text),
         scopes: connection.scopes,
         client_auth: connection.client_auth,
@@ -203,7 +206,13 @@ pub async fn create(state: &AppState, user: &ConsoleUser, request: ProviderReque
     let auth = checked_auth(v, &request).await?;
     let connection = checked_connection(v, &request).await?;
     let mut row = ProviderRow::blank(now());
-    row.describe(request.name.as_deref().unwrap_or_default(), &slug, base_url, request.enabled, request.private_destination());
+    row.describe(
+        request.name.as_deref().unwrap_or_default(),
+        &slug,
+        base_url,
+        request.enabled,
+        request.private_destination(),
+    );
     row.apply_traffic_policy(traffic);
     row.apply_auth(&auth);
     row.apply_connection(&connection);
@@ -231,7 +240,12 @@ impl<E> From<ApiError> for Checked<E> {
     }
 }
 
-pub async fn update(state: &AppState, user: &ConsoleUser, id: Uuid, request: ProviderRequest) -> ApiResult<ProviderResponse> {
+pub async fn update(
+    state: &AppState,
+    user: &ConsoleUser,
+    id: Uuid,
+    request: ProviderRequest,
+) -> ApiResult<ProviderResponse> {
     update_inner(state, user, id, request, |_, _, _| true).await
 }
 
@@ -295,10 +309,20 @@ async fn update_inner(
     let previous_auth = previous.auth_type;
     let previous_connection = previous.connection();
     let mut provider = previous.clone();
-    provider.describe(request.name.as_deref().unwrap_or_default(), &slug, base_url, request.enabled, request.private_destination());
+    provider.describe(
+        request.name.as_deref().unwrap_or_default(),
+        &slug,
+        base_url,
+        request.enabled,
+        request.private_destination(),
+    );
     provider.apply_traffic_policy(traffic);
     provider.apply_normalization(request.normalize_json.unwrap_or(false), request.json_array_paths.as_deref());
-    provider.apply_graphql(graphql_path, request.graphql_max_depth.unwrap_or(0), request.graphql_max_aliases.unwrap_or(0));
+    provider.apply_graphql(
+        graphql_path,
+        request.graphql_max_depth.unwrap_or(0),
+        request.graphql_max_aliases.unwrap_or(0),
+    );
     provider.apply_auth(&auth);
     provider.apply_connection(&connection);
     let held = credentials::for_provider(&mut tx, id).await?;
@@ -377,7 +401,12 @@ where
     }
 }
 
-async fn delete_inner(state: &AppState, user: &ConsoleUser, id: Uuid, check: impl FnOnce(bool) -> bool + Send) -> ApiResult<()> {
+async fn delete_inner(
+    state: &AppState,
+    user: &ConsoleUser,
+    id: Uuid,
+    check: impl FnOnce(bool) -> bool + Send,
+) -> ApiResult<()> {
     require_administrator(user)?;
     let mut tx = state.db.begin().await?;
     let Some(provider) = find(&mut *tx, id, true).await? else {

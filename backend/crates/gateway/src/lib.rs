@@ -101,4 +101,3 @@ fn on_event(gateway: &Gateway, event: &RegistryEvent) {
         _ => {}
     }
 }
-

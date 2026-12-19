@@ -66,13 +66,18 @@ pub fn init(ctx: &mut ModuleContext) -> anyhow::Result<()> {
     state.extensions.insert(mcp::server::McpTools(Arc::new(tools)));
 
     let db = state.db.clone();
-    ctx.scheduler.fixed_delay("oauth-refresh-token-sweep", Duration::ZERO, state.config.oauth.refresh_sweep, move || {
-        let db = db.clone();
-        async move {
-            token::service::sweep_expired(&db).await?;
-            Ok(())
-        }
-    });
+    ctx.scheduler.fixed_delay(
+        "oauth-refresh-token-sweep",
+        Duration::ZERO,
+        state.config.oauth.refresh_sweep,
+        move || {
+            let db = db.clone();
+            async move {
+                token::service::sweep_expired(&db).await?;
+                Ok(())
+            }
+        },
+    );
     let db = state.db.clone();
     ctx.scheduler.fixed_delay("mcp-authorization-sweep", Duration::ZERO, state.config.mcp.sweep, move || {
         let db = db.clone();

@@ -10,11 +10,11 @@
 //! cookie, so it is trusted on the state it quotes and nothing else: random, single-use, fifteen
 //! minutes.
 
+use axum::Router;
 use axum::extract::State;
-use axum::http::{header, StatusCode};
+use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use axum::Router;
 use base64::Engine;
 use chrono::{DateTime, Duration, Utc};
 use janus_core::prelude::*;
@@ -104,7 +104,11 @@ async fn start_handler(
     start(&state, &user, id).await.map(ApiJson)
 }
 
-async fn revoke_handler(State(state): State<AppState>, user: ConsoleUser, ApiPath(id): ApiPath<Uuid>) -> ApiResult<StatusCode> {
+async fn revoke_handler(
+    State(state): State<AppState>,
+    user: ConsoleUser,
+    ApiPath(id): ApiPath<Uuid>,
+) -> ApiResult<StatusCode> {
     revoke(&state, &user, id).await?;
     Ok(StatusCode::OK)
 }
@@ -176,7 +180,9 @@ pub async fn start(state: &AppState, user: &ConsoleUser, credential_id: Uuid) ->
         return Err(ApiError::bad_request("This request has expired. Ask for the credential again."));
     }
     if !credential.connection_usable() {
-        return Err(ApiError::bad_request("This connection has no OAuth client yet. Supply its client id and secret first."));
+        return Err(ApiError::bad_request(
+            "This connection has no OAuth client yet. Supply its client id and secret first.",
+        ));
     }
     let stored = state
         .openbao
@@ -220,7 +226,12 @@ pub async fn start(state: &AppState, user: &ConsoleUser, credential_id: Uuid) ->
 
     state
         .audit
-        .record_admin(Some(user), AuditAction::CredentialAuthorizationStarted, Some(credential.provider_id), Some(&credential.name))
+        .record_admin(
+            Some(user),
+            AuditAction::CredentialAuthorizationStarted,
+            Some(credential.provider_id),
+            Some(&credential.name),
+        )
         .await?;
     Ok(Started { authorization_url: url, provider_name: credential.provider_name })
 }
@@ -292,7 +303,10 @@ pub async fn complete(state: &AppState, pending_state: &str, code: &str) -> ApiR
         None => credential.name.clone(),
         Some(s) => format!("{} ({s})", credential.name),
     };
-    state.audit.record_admin(None, AuditAction::CredentialAuthorized, Some(credential.provider_id), Some(&detail)).await?;
+    state
+        .audit
+        .record_admin(None, AuditAction::CredentialAuthorized, Some(credential.provider_id), Some(&detail))
+        .await?;
     Ok(Completed { credential_id: credential.id, provider_name: credential.provider_name, subject })
 }
 
@@ -314,7 +328,12 @@ pub async fn revoke(state: &AppState, user: &ConsoleUser, credential_id: Uuid) -
     }
     state
         .audit
-        .record_admin(Some(user), AuditAction::CredentialAuthorizationRevoked, Some(credential.provider_id), Some(&credential.name))
+        .record_admin(
+            Some(user),
+            AuditAction::CredentialAuthorizationRevoked,
+            Some(credential.provider_id),
+            Some(&credential.name),
+        )
         .await?;
     Ok(())
 }
@@ -379,7 +398,8 @@ async fn redeem(state: &AppState, credential: &Credential, code: &str, pending: 
     if body.is_empty() {
         return Err(ApiError::bad_request("The provider returned nothing in exchange for the authorisation"));
     }
-    serde_json::from_slice(&body).map_err(|_| ApiError::bad_request("The provider's answer was not the one RFC 6749 describes"))
+    serde_json::from_slice(&body)
+        .map_err(|_| ApiError::bad_request("The provider's answer was not the one RFC 6749 describes"))
 }
 
 fn text(value: &Value, field: &str) -> Option<String> {
@@ -398,7 +418,8 @@ pub fn subject_of(response: &Value) -> Option<String> {
     let payload = id_token.split('.').nth(1)?;
     let engine = base64::engine::GeneralPurpose::new(
         &base64::alphabet::URL_SAFE,
-        base64::engine::GeneralPurposeConfig::new().with_decode_padding_mode(base64::engine::DecodePaddingMode::Indifferent),
+        base64::engine::GeneralPurposeConfig::new()
+            .with_decode_padding_mode(base64::engine::DecodePaddingMode::Indifferent),
     );
     let claims: Value = serde_json::from_slice(&engine.decode(payload).ok()?).ok()?;
     text(&claims, "email").or_else(|| text(&claims, "sub"))
@@ -474,7 +495,8 @@ mod tests {
 
     #[test]
     fn carries_a_refusal_back_as_something_the_reader_can_act_on() {
-        let location = callback_location("https://console.example.com", None, Some("This authorisation is no longer valid."));
+        let location =
+            callback_location("https://console.example.com", None, Some("This authorisation is no longer valid."));
         assert!(location.starts_with("https://console.example.com/connections?authorizationFailed="));
         assert!(location.contains("no%20longer%20valid"));
     }
@@ -482,7 +504,10 @@ mod tests {
     #[test]
     fn the_challenge_is_the_hash_of_the_verifier() {
         // RFC 7636 appendix B.
-        assert_eq!(challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"), "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
+        assert_eq!(
+            challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
+            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+        );
         assert_eq!(random_token(32).len(), 43);
         assert_eq!(random_token(64).len(), 86);
     }
@@ -503,7 +528,10 @@ mod tests {
             "https://accounts.spotify.com/authorize",
             &[("redirect_uri", "https://janus.example.com/oauth/callback".into()), ("scope", "a b&c".into())],
         );
-        assert_eq!(url, "https://accounts.spotify.com/authorize?redirect_uri=https://janus.example.com/oauth/callback&scope=a%20b%26c");
+        assert_eq!(
+            url,
+            "https://accounts.spotify.com/authorize?redirect_uri=https://janus.example.com/oauth/callback&scope=a%20b%26c"
+        );
         assert_eq!(with_query("https://x/a?p=1", &[("q", "2".into())]), "https://x/a?p=1&q=2");
     }
 }

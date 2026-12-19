@@ -50,9 +50,7 @@ where
 impl<T: Serialize> IntoResponse for ApiJson<T> {
     fn into_response(self) -> Response {
         match serde_json::to_vec(&self.0) {
-            Ok(body) => {
-                ([(header::CONTENT_TYPE, HeaderValue::from_static("application/json"))], body).into_response()
-            }
+            Ok(body) => ([(header::CONTENT_TYPE, HeaderValue::from_static("application/json"))], body).into_response(),
             Err(err) => ApiError::internal(err).into_response(),
         }
     }
@@ -138,7 +136,8 @@ fn media_type(headers: &HeaderMap) -> Option<String> {
 
 /// `application/json` or `application/*+json`.
 pub fn is_json(headers: &HeaderMap) -> bool {
-    media_type(headers).is_some_and(|m| m == "application/json" || (m.starts_with("application/") && m.ends_with("+json")))
+    media_type(headers)
+        .is_some_and(|m| m == "application/json" || (m.starts_with("application/") && m.ends_with("+json")))
 }
 
 pub fn is_form(headers: &HeaderMap) -> bool {
@@ -147,11 +146,7 @@ pub fn is_form(headers: &HeaderMap) -> bool {
 
 async fn read_body<S: Send + Sync>(req: Request, state: &S) -> Result<Bytes, ApiError> {
     Bytes::from_request(req, state).await.map_err(|rejection| {
-        if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE {
-            ApiError::payload_too_large()
-        } else {
-            malformed()
-        }
+        if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE { ApiError::payload_too_large() } else { malformed() }
     })
 }
 

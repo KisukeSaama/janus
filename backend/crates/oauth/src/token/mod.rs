@@ -36,7 +36,9 @@ async fn device_authorization(State(state): State<AppState>, ClientIp(ip): Clien
     }
     match crate::enrollment::authorize_device(&state, params.get("client_id"), &ip, agent.as_deref()).await {
         // The device code is the service's bearer for its key: nothing in between may keep it.
-        Ok(answer) => ([(header::CACHE_CONTROL, "no-store"), (header::PRAGMA, "no-cache")], axum::Json(answer)).into_response(),
+        Ok(answer) => {
+            ([(header::CACHE_CONTROL, "no-store"), (header::PRAGMA, "no-cache")], axum::Json(answer)).into_response()
+        }
         Err(Failure::OAuth(refusal)) => {
             if refusal.status == StatusCode::UNAUTHORIZED {
                 state.throttle.record_failure(&client);
@@ -72,15 +74,20 @@ async fn token(State(state): State<AppState>, ClientIp(ip): ClientIp, req: Reque
     };
 
     let outcome = match grant_type.as_str() {
-        "client_credentials" => {
-            service::client_credentials(&state, client_id.as_deref(), client_secret.as_deref()).await.map(|t| axum::Json(t).into_response())
+        "client_credentials" => service::client_credentials(&state, client_id.as_deref(), client_secret.as_deref())
+            .await
+            .map(|t| axum::Json(t).into_response()),
+        "refresh_token" => {
+            service::refresh(&state, params.get("refresh_token")).await.map(|t| axum::Json(t).into_response())
         }
-        "refresh_token" => service::refresh(&state, params.get("refresh_token")).await.map(|t| axum::Json(t).into_response()),
         crate::enrollment::DEVICE_GRANT => {
-            crate::enrollment::redeem(&state, params.get("device_code"), client_id.as_deref(), &ip).await.map(|delivered| {
-                // This response carries the key itself: RFC 6749 §5.1's no-store is not optional here.
-                ([(header::CACHE_CONTROL, "no-store"), (header::PRAGMA, "no-cache")], axum::Json(delivered)).into_response()
-            })
+            crate::enrollment::redeem(&state, params.get("device_code"), client_id.as_deref(), &ip).await.map(
+                |delivered| {
+                    // This response carries the key itself: RFC 6749 §5.1's no-store is not optional here.
+                    ([(header::CACHE_CONTROL, "no-store"), (header::PRAGMA, "no-cache")], axum::Json(delivered))
+                        .into_response()
+                },
+            )
         }
         other => Err(Failure::OAuth(OAuthError::new(
             "unsupported_grant_type",

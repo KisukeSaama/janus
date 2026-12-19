@@ -24,7 +24,8 @@ pub enum CacheStatus {
 }
 
 impl CacheStatus {
-    pub const ALL: [CacheStatus; 6] = [Self::Hit, Self::Miss, Self::Revalidated, Self::Stale, Self::Coalesced, Self::Bypass];
+    pub const ALL: [CacheStatus; 6] =
+        [Self::Hit, Self::Miss, Self::Revalidated, Self::Stale, Self::Coalesced, Self::Bypass];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -230,7 +231,8 @@ impl ResponseCache {
     }
 
     pub fn stats(&self) -> Stats {
-        let outcomes = CacheStatus::ALL.iter().map(|s| (s.name(), self.outcomes[s.index()].load(Ordering::Relaxed))).collect();
+        let outcomes =
+            CacheStatus::ALL.iter().map(|s| (s.name(), self.outcomes[s.index()].load(Ordering::Relaxed))).collect();
         let inner = self.inner.lock().unwrap();
         Stats {
             enabled: self.is_enabled(),

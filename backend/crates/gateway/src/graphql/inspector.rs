@@ -128,8 +128,8 @@ impl Inspector {
         if reads {
             return Err(Failure::graphql_invalid("A GET request carries its operation in the query string"));
         }
-        let content_type =
-            media::content_type(headers).map_err(|_| Failure::graphql_invalid("The Content-Type header could not be read"))?;
+        let content_type = media::content_type(headers)
+            .map_err(|_| Failure::graphql_invalid("The Content-Type header could not be read"))?;
         if let Some(t) = &content_type {
             if t.compatible_with(&graphql_type()) {
                 let mut entry = Map::new();
@@ -151,7 +151,12 @@ impl Inspector {
     }
 
     /// One operation carried by a WebSocket `subscribe` or `start` message.
-    pub fn inspect_payload(&self, provider: &Provider, payload: &Value, enforcing: bool) -> Result<Inspection, Failure> {
+    pub fn inspect_payload(
+        &self,
+        provider: &Provider,
+        payload: &Value,
+        enforcing: bool,
+    ) -> Result<Inspection, Failure> {
         self.single(provider, payload, false, enforcing)
     }
 
@@ -208,7 +213,13 @@ impl Inspector {
         Ok(Inspection::Read(if unread { GraphQlCall::unread() } else { GraphQlCall { operations, batch: true } }))
     }
 
-    fn single(&self, provider: &Provider, entry: &Value, via_get: bool, enforcing: bool) -> Result<Inspection, Failure> {
+    fn single(
+        &self,
+        provider: &Provider,
+        entry: &Value,
+        via_get: bool,
+        enforcing: bool,
+    ) -> Result<Inspection, Failure> {
         let Value::Object(map) = entry else {
             return Err(Failure::graphql_invalid("A GraphQL request is a JSON object"));
         };
@@ -268,9 +279,7 @@ fn parses_as_operation(query: &str) -> bool {
     if query.trim().is_empty() {
         return false;
     }
-    parser::parse(query)
-        .map(|d| d.iter().any(|d| matches!(d, parser::Definition::Operation { .. })))
-        .unwrap_or(false)
+    parser::parse(query).map(|d| d.iter().any(|d| matches!(d, parser::Definition::Operation { .. }))).unwrap_or(false)
 }
 
 /// A string member, or `None` when absent or null; anything else there is a malformed request.
@@ -401,7 +410,9 @@ mod tests {
     #[test]
     fn chooses_the_operation_that_runs_or_refuses() {
         let f = fixture();
-        assert!(f.read("{\"query\":\"query A { viewer { login } } mutation B { wipe }\",\"operationName\":\"B\"}").writes());
+        assert!(
+            f.read("{\"query\":\"query A { viewer { login } } mutation B { wipe }\",\"operationName\":\"B\"}").writes()
+        );
         for body in [
             request("query A { viewer } mutation B { wipe }"),
             "{\"query\":\"query A { viewer }\",\"operationName\":\"B\"}".to_string(),
@@ -424,7 +435,10 @@ mod tests {
         let strict = graphql(0, 5);
         let doc = "{ a: viewer { ...F } b: viewer { ...F } } fragment F on User { x: login y: login }";
         assert_eq!(f.post_to(&strict, &request(doc), true).unwrap_err().code(), ErrorCode::GraphqlTooComplex);
-        assert!(matches!(f.post_to(&graphql(3, 2), &request("{ a: viewer { b: login } }"), true), Ok(Inspection::Read(_))));
+        assert!(matches!(
+            f.post_to(&graphql(3, 2), &request("{ a: viewer { b: login } }"), true),
+            Ok(Inspection::Read(_))
+        ));
     }
 
     #[test]
@@ -434,8 +448,18 @@ mod tests {
         let refusal = f.get(Some("query=mutation%20%7B%20wipe%20%7D"), false).unwrap_err();
         assert_eq!(refusal.status(), StatusCode::METHOD_NOT_ALLOWED);
         assert_eq!(f.get(None, true).unwrap(), Inspection::NotAnOperation);
-        assert_eq!(f.get(Some("query=%7Ba%7D&query=mutation%7Bb%7D"), false).unwrap_err().code(), ErrorCode::GraphqlInvalid);
-        let old = f.inspector.inspect(&f.provider, &Method::POST, &typed("application/graphql"), b"mutation { wipe }", None, true);
+        assert_eq!(
+            f.get(Some("query=%7Ba%7D&query=mutation%7Bb%7D"), false).unwrap_err().code(),
+            ErrorCode::GraphqlInvalid
+        );
+        let old = f.inspector.inspect(
+            &f.provider,
+            &Method::POST,
+            &typed("application/graphql"),
+            b"mutation { wipe }",
+            None,
+            true,
+        );
         assert!(call(old.unwrap()).writes());
         let text = f.inspector.inspect(&f.provider, &Method::POST, &typed("text/plain"), b"{ viewer }", None, false);
         assert_eq!(text.unwrap_err().code(), ErrorCode::GraphqlInvalid);
@@ -456,13 +480,17 @@ mod tests {
     }
 
     fn persisted_with(hash: &str, query: &str) -> String {
-        serde_json::json!({"query": query, "extensions": {"persistedQuery": {"version": 1, "sha256Hash": hash}}}).to_string()
+        serde_json::json!({"query": query, "extensions": {"persistedQuery": {"version": 1, "sha256Hash": hash}}})
+            .to_string()
     }
 
     #[test]
     fn handles_persisted_queries() {
         let f = fixture();
-        assert!(matches!(f.post(&persisted(&sha256("{ a }")), true).unwrap(), Inspection::UnknownPersistedQuery { .. }));
+        assert!(matches!(
+            f.post(&persisted(&sha256("{ a }")), true).unwrap(),
+            Inspection::UnknownPersistedQuery { .. }
+        ));
         let unread = call(f.post(&persisted(&sha256("{ a }")), false).unwrap());
         assert!(unread.unreadable() && unread.writes());
 
@@ -472,12 +500,18 @@ mod tests {
         let learned = call(f.post(&persisted(&hash), true).unwrap());
         assert!(learned.writes() && !learned.unreadable());
 
-        assert_eq!(f.post(&persisted_with(&sha256("{ a }"), "mutation { b }"), true).unwrap_err().code(), ErrorCode::GraphqlInvalid);
+        assert_eq!(
+            f.post(&persisted_with(&sha256("{ a }"), "mutation { b }"), true).unwrap_err().code(),
+            ErrorCode::GraphqlInvalid
+        );
 
         let other = graphql(0, 0);
         let q = "{ a }";
         f.post(&persisted_with(&sha256(q), q), true).unwrap();
-        assert!(matches!(f.post_to(&other, &persisted(&sha256(q)), true).unwrap(), Inspection::UnknownPersistedQuery { .. }));
+        assert!(matches!(
+            f.post_to(&other, &persisted(&sha256(q)), true).unwrap(),
+            Inspection::UnknownPersistedQuery { .. }
+        ));
     }
 
     #[test]
@@ -531,7 +565,9 @@ mod tests {
         );
         assert!(call(named.unwrap()).writes());
         assert!(f.inspector.inspect(&f.provider, &Method::POST, &typed("not a type"), b"{}", None, false).is_err());
-        assert!(f.inspector.inspect(&f.provider, &Method::GET, &json(), b"{\"query\":\"{ a }\"}", None, false).is_err());
+        assert!(
+            f.inspector.inspect(&f.provider, &Method::GET, &json(), b"{\"query\":\"{ a }\"}", None, false).is_err()
+        );
         let payload = serde_json::json!({"query": "subscription { issues { id } }"});
         let sub = call(f.inspector.inspect_payload(&f.provider, &payload, true).unwrap());
         assert!(sub.subscribes());

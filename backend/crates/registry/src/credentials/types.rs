@@ -136,7 +136,12 @@ impl ExpiryStage {
 
     /// The stage reached at `now`, or `None` while the deadline is further off than the notice
     /// window. A deadline exactly on a threshold counts as reached.
-    pub fn reached(expires_at: Option<DateTime<Utc>>, now: DateTime<Utc>, notice_days: i64, warning_days: i64) -> Option<Self> {
+    pub fn reached(
+        expires_at: Option<DateTime<Utc>>,
+        now: DateTime<Utc>,
+        notice_days: i64,
+        warning_days: i64,
+    ) -> Option<Self> {
         let expires_at = expires_at?;
         if now >= expires_at {
             return Some(Self::Expired);
@@ -308,7 +313,8 @@ pub fn is_header_name(value: &str) -> bool {
 
 /// `[A-Za-z0-9._~-]{1,100}`: a name that survives a URL without encoding.
 pub fn is_parameter_name(value: &str) -> bool {
-    (1..=100).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'~' | b'-'))
+    (1..=100).contains(&value.len())
+        && value.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'~' | b'-'))
 }
 
 #[cfg(test)]
@@ -418,7 +424,10 @@ mod tests {
 
     #[test]
     fn templates_know_their_vocabulary() {
-        assert_eq!(template::parse(Some(" {timestamp}{method}{path}{body} ")).unwrap(), "{timestamp}{method}{path}{body}");
+        assert_eq!(
+            template::parse(Some(" {timestamp}{method}{path}{body} ")).unwrap(),
+            "{timestamp}{method}{path}{body}"
+        );
         assert!(template::parse(Some("{secret}")).unwrap_err().contains("{secret}"));
         assert!(template::parse(Some("  ")).is_err());
         assert!(template::parse(Some(&"x".repeat(501))).is_err());

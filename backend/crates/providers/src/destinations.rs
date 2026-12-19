@@ -326,7 +326,9 @@ fn parse_server(authority: &str) -> Result<Authority, SyntaxError> {
         None if port.is_empty() => None,
         None => return Err(SyntaxError),
         Some("") => None,
-        Some(digits) if digits.chars().all(|c| c.is_ascii_digit()) => Some(digits.parse::<u16>().map_err(|_| SyntaxError)?),
+        Some(digits) if digits.chars().all(|c| c.is_ascii_digit()) => {
+            Some(digits.parse::<u16>().map_err(|_| SyntaxError)?)
+        }
         Some(_) => return Err(SyntaxError),
     };
     Ok(Authority { userinfo: userinfo.map(str::to_string), host: Some(host), port })

@@ -10,14 +10,19 @@ fn app() -> axum::Router {
     let state = janus_core::testing::state(janus_core::testing::lazy_pool());
     // As `run` does: the modules' own state has to exist before their handlers are reached.
     let mut scheduler = janus_core::scheduler::Scheduler::new(state.shutdown.clone());
-    janus_server::init_modules(&mut janus_core::module::ModuleContext { state: state.clone(), scheduler: &mut scheduler })
-        .expect("modules initialise");
+    janus_server::init_modules(&mut janus_core::module::ModuleContext {
+        state: state.clone(),
+        scheduler: &mut scheduler,
+    })
+    .expect("modules initialise");
     janus_server::app(state)
 }
 
 async fn get(path: &str) -> (StatusCode, axum::http::HeaderMap, String) {
     let response = app()
-        .oneshot(Request::builder().method(Method::GET).uri(path).header("host", "localhost").body(Body::empty()).unwrap())
+        .oneshot(
+            Request::builder().method(Method::GET).uri(path).header("host", "localhost").body(Body::empty()).unwrap(),
+        )
         .await
         .unwrap();
     let status = response.status();

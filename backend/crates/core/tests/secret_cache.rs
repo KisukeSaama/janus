@@ -38,7 +38,11 @@ async fn serve(vault: Arc<Vault>) -> String {
             None => (StatusCode::NOT_FOUND, axum::Json(json!({}))),
         }
     }
-    async fn write(State(v): State<Arc<Vault>>, Path(path): Path<String>, axum::Json(body): axum::Json<Value>) -> StatusCode {
+    async fn write(
+        State(v): State<Arc<Vault>>,
+        Path(path): Path<String>,
+        axum::Json(body): axum::Json<Value>,
+    ) -> StatusCode {
         v.set(&path, body["data"]["value"].as_str().unwrap());
         StatusCode::OK
     }

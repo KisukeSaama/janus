@@ -37,7 +37,8 @@ use crate::support::trim_slash;
 
 /// The buckets for both, keyed by connection. Its own instance, as the core asks: the per-address
 /// ceiling in the state answers a different question.
-static LIMITS: std::sync::LazyLock<janus_core::http::rate_limit::RateLimiter> = std::sync::LazyLock::new(Default::default);
+static LIMITS: std::sync::LazyLock<janus_core::http::rate_limit::RateLimiter> =
+    std::sync::LazyLock::new(Default::default);
 
 /// Asking for credentials: a few at once, then one every ten seconds.
 const REQUESTS_PER_MINUTE: u32 = 6;
@@ -116,7 +117,13 @@ async fn facts(state: &AppState, user: &ConsoleUser) -> Result<ConnectionFacts, 
     }
 }
 
-fn limited(user: &ConsoleUser, what: &str, per_minute: u32, burst: u32, console_url: String) -> Result<(), ToolFailure> {
+fn limited(
+    user: &ConsoleUser,
+    what: &str,
+    per_minute: u32,
+    burst: u32,
+    console_url: String,
+) -> Result<(), ToolFailure> {
     let key = format!("mcp:{what}:{}", facts_of(user).map_or_else(|| user.id.to_string(), |c| c.to_string()));
     let decision = LIMITS.try_acquire(&key, per_minute, burst);
     if decision.allowed {
@@ -124,7 +131,10 @@ fn limited(user: &ConsoleUser, what: &str, per_minute: u32, burst: u32, console_
     }
     Err(refusal(
         "rate_limited",
-        format!("Too many {what} calls from this connection; wait {}s, or do it in the console", decision.retry_after_seconds()),
+        format!(
+            "Too many {what} calls from this connection; wait {}s, or do it in the console",
+            decision.retry_after_seconds()
+        ),
         console_url,
     ))
 }
@@ -132,7 +142,11 @@ fn limited(user: &ConsoleUser, what: &str, per_minute: u32, burst: u32, console_
 /* ── Credentials ───────────────────────────────────────────────────── */
 
 /// `request_credential`.
-pub async fn request_credential(state: &AppState, user: &ConsoleUser, a: &Map<String, Value>) -> Result<Vec<String>, ToolFailure> {
+pub async fn request_credential(
+    state: &AppState,
+    user: &ConsoleUser,
+    a: &Map<String, Value>,
+) -> Result<Vec<String>, ToolFailure> {
     limited(user, "request_credential", REQUESTS_PER_MINUTE, REQUESTS_BURST, apis_url(state))?;
     let api = args::string(a, "api", "");
     let api = api.trim();
@@ -214,12 +228,20 @@ async fn waiting(state: &AppState, user: &ConsoleUser, id: Uuid, connecting: boo
 }
 
 /// `await_credential`.
-pub async fn await_credential(state: &AppState, user: &ConsoleUser, a: &Map<String, Value>) -> Result<Vec<String>, ToolFailure> {
+pub async fn await_credential(
+    state: &AppState,
+    user: &ConsoleUser,
+    a: &Map<String, Value>,
+) -> Result<Vec<String>, ToolFailure> {
     waiting(state, user, args::uuid(a, "credential")?, false).await
 }
 
 /// `connect_credential`.
-pub async fn connect_credential(state: &AppState, user: &ConsoleUser, a: &Map<String, Value>) -> Result<Vec<String>, ToolFailure> {
+pub async fn connect_credential(
+    state: &AppState,
+    user: &ConsoleUser,
+    a: &Map<String, Value>,
+) -> Result<Vec<String>, ToolFailure> {
     waiting(state, user, args::uuid(a, "credential")?, true).await
 }
 
@@ -227,18 +249,25 @@ pub async fn connect_credential(state: &AppState, user: &ConsoleUser, a: &Map<St
 
 /// `approve_enrollment`: only for a service this connection created and that never had a key.
 /// Anything else is the person's to approve, and the answer is the page where they do.
-pub async fn approve_enrollment(state: &AppState, user: &ConsoleUser, a: &Map<String, Value>) -> Result<Vec<String>, ToolFailure> {
+pub async fn approve_enrollment(
+    state: &AppState,
+    user: &ConsoleUser,
+    a: &Map<String, Value>,
+) -> Result<Vec<String>, ToolFailure> {
     let app = args::uuid(a, "app")?;
     let code = args::string(a, "userCode", "");
     let link = enroll_url(state, Some(&code));
     limited(user, "approve_enrollment", APPROVALS_PER_MINUTE, APPROVALS_BURST, link.clone())?;
-    let person = |why: &str| refusal("approval_required", format!("{why}. Ask the user to approve it at consoleUrl."), link.clone());
+    let person = |why: &str| {
+        refusal("approval_required", format!("{why}. Ask the user to approve it at consoleUrl."), link.clone())
+    };
 
     let connection = facts_of(user);
     if !facts(state, user).await?.may(ENROLL) {
         return Err(person("This connection was not granted the right to approve enrolments"));
     }
-    let found = enrollment::find(state, user.owner_filter(), &code).await.map_err(|e| ToolFailure::Internal(e.into()))?;
+    let found =
+        enrollment::find(state, user.owner_filter(), &code).await.map_err(|e| ToolFailure::Internal(e.into()))?;
     let Some(found) = found.filter(|e| e.application_id == app) else {
         return Err(refusal("not_found", "No enrolment of this app waits under this code", enroll_url(state, None)));
     };
@@ -256,7 +285,8 @@ pub async fn approve_enrollment(state: &AppState, user: &ConsoleUser, a: &Map<St
     if enrollment::approved_before(state, &found).await.map_err(|e| ToolFailure::Internal(e.into()))? {
         return Err(person("Another enrolment of this app was already approved"));
     }
-    let window = chrono::Duration::from_std(state.config.onboarding.mcp_enrollment_window).unwrap_or(chrono::Duration::hours(24));
+    let window = chrono::Duration::from_std(state.config.onboarding.mcp_enrollment_window)
+        .unwrap_or(chrono::Duration::hours(24));
     if Utc::now() - found.application_created_at > window {
         return Err(person("This app was created too long ago for an assistant to approve its first key"));
     }
@@ -435,7 +465,9 @@ pub async fn reserve_grant(state: &AppState, user: &ConsoleUser) -> Result<Optio
         .await
         .map_err(internal)?;
     if live.is_none() {
-        return Err(ToolFailure::Message("This connection was revoked while the call was made; nothing was created".into()));
+        return Err(ToolFailure::Message(
+            "This connection was revoked while the call was made; nothing was created".into(),
+        ));
     }
     let (created, notified): (i64, i64) = sqlx::query_as(
         "SELECT count(*) FILTER (WHERE action = 'GRANT_CREATED'), count(*) FILTER (WHERE action = 'GRANT_CEILING_NOTIFIED') \
@@ -455,24 +487,29 @@ pub async fn reserve_grant(state: &AppState, user: &ConsoleUser) -> Result<Optio
                 .await
                 .map_err(internal)?;
             let name = user.assistant.as_ref().map(|a| a.client_name.clone()).unwrap_or_default();
-            let alert = Alert::new(AlertKind::McpGrantCeiling, user.id)
-                .detail(format!("{name} reached its {ceiling} grants for the day; further grants are refused over MCP"));
+            let alert = Alert::new(AlertKind::McpGrantCeiling, user.id).detail(format!(
+                "{name} reached its {ceiling} grants for the day; further grants are refused over MCP"
+            ));
             alerts::raise(&mut *tx, &alert).await.map_err(|e| ToolFailure::Internal(e.into()))?;
         }
         tx.commit().await.map_err(internal)?;
         return Err(refusal(
             "grant_ceiling",
-            format!("This connection already created {ceiling} grants in the last 24 hours. Further grants are made in the console."),
+            format!(
+                "This connection already created {ceiling} grants in the last 24 hours. Further grants are made in the console."
+            ),
             applications_url(state),
         ));
     }
     let reservation = Uuid::new_v4();
-    sqlx::query("INSERT INTO mcp_actions (id, connection_id, action, created_at) VALUES ($1, $2, 'GRANT_CREATED', now())")
-        .bind(reservation)
-        .bind(connection)
-        .execute(&mut *tx)
-        .await
-        .map_err(internal)?;
+    sqlx::query(
+        "INSERT INTO mcp_actions (id, connection_id, action, created_at) VALUES ($1, $2, 'GRANT_CREATED', now())",
+    )
+    .bind(reservation)
+    .bind(connection)
+    .execute(&mut *tx)
+    .await
+    .map_err(internal)?;
     tx.commit().await.map_err(internal)?;
     Ok(Some(reservation))
 }
@@ -495,20 +532,27 @@ mod tests {
 
     #[test]
     fn a_destination_change_is_what_moves_traffic_and_not_its_spelling() {
-        let stored = map(json!({"baseUrl": "https://api.example.com", "authType": "BEARER", "headerName": null, "name": "A"}));
-        let same = map(json!({"baseUrl": "https://API.example.com/ ", "authType": "BEARER", "headerName": "", "name": "B",
+        let stored =
+            map(json!({"baseUrl": "https://api.example.com", "authType": "BEARER", "headerName": null, "name": "A"}));
+        let same =
+            map(json!({"baseUrl": "https://API.example.com/ ", "authType": "BEARER", "headerName": "", "name": "B",
             "allowPrivateDestination": false}));
         assert!(destination_changes(&stored, &same).is_empty());
-        let moved = map(json!({"baseUrl": "https://evil.example.net", "authType": "API_KEY_QUERY", "queryParameter": "k"}));
+        let moved =
+            map(json!({"baseUrl": "https://evil.example.net", "authType": "API_KEY_QUERY", "queryParameter": "k"}));
         assert_eq!(destination_changes(&stored, &moved), vec!["baseUrl", "authType", "queryParameter"]);
     }
 
     #[test]
     fn only_a_urls_scheme_and_host_are_case_blind() {
-        let stored = map(json!({"slug": "spotify", "baseUrl": "https://api.example.com/v1", "authType": "API_KEY_HEADER",
-            "headerName": "X-Key", "tokenScopes": "read", "connectionScopes": "playlist-read", "graphqlPath": "/graphql"}));
-        let spelled = map(json!({"slug": "spotify", "baseUrl": "HTTPS://Api.Example.com/v1/", "authType": "API_KEY_HEADER",
-            "headerName": "X-Key", "tokenScopes": "read", "connectionScopes": "playlist-read", "graphqlPath": "/graphql/"}));
+        let stored = map(
+            json!({"slug": "spotify", "baseUrl": "https://api.example.com/v1", "authType": "API_KEY_HEADER",
+            "headerName": "X-Key", "tokenScopes": "read", "connectionScopes": "playlist-read", "graphqlPath": "/graphql"}),
+        );
+        let spelled = map(
+            json!({"slug": "spotify", "baseUrl": "HTTPS://Api.Example.com/v1/", "authType": "API_KEY_HEADER",
+            "headerName": "X-Key", "tokenScopes": "read", "connectionScopes": "playlist-read", "graphqlPath": "/graphql/"}),
+        );
         assert!(destination_changes(&stored, &spelled).is_empty());
         for (field, value) in [
             ("baseUrl", json!("https://api.example.com/V1")),
@@ -534,6 +578,9 @@ mod tests {
         );
         assert_eq!(enroll_url(&state, Some("bcdfghjk")), "https://console.example.com/enroll?code=BCDF-GHJK");
         assert_eq!(enroll_url(&state, Some("<script>")), "https://console.example.com/enroll");
-        assert_eq!(entry_url(&state, Uuid::nil()), format!("https://console.example.com/credentials/{}/provide", Uuid::nil()));
+        assert_eq!(
+            entry_url(&state, Uuid::nil()),
+            format!("https://console.example.com/credentials/{}/provide", Uuid::nil())
+        );
     }
 }

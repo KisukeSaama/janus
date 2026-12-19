@@ -22,8 +22,7 @@ pub async fn render_handler(
     let application_id = match query.application_id.as_deref().map(str::trim) {
         None | Some("") => None,
         Some(raw) => Some(
-            Uuid::parse_str(raw)
-                .map_err(|_| ApiError::parameter("Parameter 'applicationId' has an unusable value"))?,
+            Uuid::parse_str(raw).map_err(|_| ApiError::parameter("Parameter 'applicationId' has an unusable value"))?,
         ),
     };
     Ok(ApiJson(agent_file::render(&state, &user, application_id).await?))

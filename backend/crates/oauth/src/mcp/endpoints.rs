@@ -110,7 +110,9 @@ async fn authorize(State(state): State<AppState>, req: Request) -> Response {
     match oauth::authorize(&state, &oauth, &request).await {
         Ok(target) => match HeaderValue::from_str(&target) {
             Ok(location) => (StatusCode::FOUND, [(header::LOCATION, location)]).into_response(),
-            Err(err) => janus_core::error::ApiError::internal(anyhow::anyhow!("unusable redirect: {err}")).into_response(),
+            Err(err) => {
+                janus_core::error::ApiError::internal(anyhow::anyhow!("unusable redirect: {err}")).into_response()
+            }
         },
         Err(err) => janus_core::error::ApiError::from(err).into_response(),
     }
@@ -153,11 +155,7 @@ async fn token(State(state): State<AppState>, ClientIp(ip): ClientIp, req: Reque
         Ok(response) => {
             state.throttle.record_success(&client);
             // RFC 6749 §5.1: a token response is never to be cached by anything in between.
-            (
-                [(header::CACHE_CONTROL, "no-store"), (header::PRAGMA, "no-cache")],
-                axum::Json(response),
-            )
-                .into_response()
+            ([(header::CACHE_CONTROL, "no-store"), (header::PRAGMA, "no-cache")], axum::Json(response)).into_response()
         }
         Err(Failure::OAuth(refusal)) => {
             if refusal.error == "invalid_grant" {

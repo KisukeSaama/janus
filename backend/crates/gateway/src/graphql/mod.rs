@@ -250,7 +250,8 @@ pub struct Summary {
     pub refused: bool,
 }
 
-const REFUSALS: &[&str] = &["UNAUTHENTICATED", "FORBIDDEN", "UNAUTHORIZED", "ACCESS_DENIED", "INVALID-JWT", "ACCESS-DENIED"];
+const REFUSALS: &[&str] =
+    &["UNAUTHENTICATED", "FORBIDDEN", "UNAUTHORIZED", "ACCESS_DENIED", "INVALID-JWT", "ACCESS-DENIED"];
 const MAX_READ_BYTES: usize = 2 * 1024 * 1024;
 
 /// `GraphQlResponses.read`.
@@ -316,9 +317,10 @@ pub fn analyse(query: &str, operation_name: Option<&str>, provider: &Provider) -
         return Err(Failure::graphql_invalid("The document defines no operation"));
     }
     let (kind, name, selection) = match operation_name.filter(|n| !n.trim().is_empty()) {
-        Some(wanted) => *operations.iter().find(|(_, n, _)| *n == Some(wanted)).ok_or_else(|| {
-            Failure::graphql_invalid(format!("The document defines no operation named {wanted}"))
-        })?,
+        Some(wanted) => *operations
+            .iter()
+            .find(|(_, n, _)| *n == Some(wanted))
+            .ok_or_else(|| Failure::graphql_invalid(format!("The document defines no operation named {wanted}")))?,
         None if operations.len() > 1 => {
             return Err(Failure::graphql_invalid(
                 "The document defines several operations and operationName names none of them",
@@ -348,7 +350,12 @@ pub fn analyse(query: &str, operation_name: Option<&str>, provider: &Provider) -
             Ok(())
         }
 
-        fn roots(&self, selection: &'d [Selection<'a>], out: &mut BTreeSet<String>, seen: &mut HashSet<&'a str>) -> Result<(), Failure> {
+        fn roots(
+            &self,
+            selection: &'d [Selection<'a>],
+            out: &mut BTreeSet<String>,
+            seen: &mut HashSet<&'a str>,
+        ) -> Result<(), Failure> {
             for item in selection {
                 match item {
                     Selection::Field { name, .. } => {
@@ -435,13 +442,8 @@ pub fn analyse(query: &str, operation_name: Option<&str>, provider: &Provider) -
     walk.roots(selection, &mut root_fields, &mut HashSet::new())?;
     let depth = walk.depth(selection)?;
     let aliases = walk.aliases(selection)? as u32;
-    let result = GraphQlOperation {
-        kind: OperationType::of(kind),
-        name: name.map(str::to_string),
-        root_fields,
-        depth,
-        aliases,
-    };
+    let result =
+        GraphQlOperation { kind: OperationType::of(kind), name: name.map(str::to_string), root_fields, depth, aliases };
     if provider.graphql_max_depth > 0 && result.depth > provider.graphql_max_depth as u32 {
         return Err(Failure::graphql_too_complex(format!(
             "This operation nests {} levels deep, and this API accepts {}",
@@ -493,8 +495,14 @@ mod tests {
     fn reads_what_an_answer_says() {
         let s = read("{\"data\":{\"a\":1},\"errors\":[{\"message\":\"x\"},{\"message\":\"y\"}]}");
         assert_eq!(s, Summary { errors: 2, refused: false });
-        assert!(read("{\"data\":null,\"errors\":[{\"message\":\"no\",\"extensions\":{\"code\":\"UNAUTHENTICATED\"}}]}").refused);
-        assert!(!read("{\"data\":{\"a\":1},\"errors\":[{\"message\":\"no\",\"extensions\":{\"code\":\"FORBIDDEN\"}}]}").refused);
+        assert!(
+            read("{\"data\":null,\"errors\":[{\"message\":\"no\",\"extensions\":{\"code\":\"UNAUTHENTICATED\"}}]}")
+                .refused
+        );
+        assert!(
+            !read("{\"data\":{\"a\":1},\"errors\":[{\"message\":\"no\",\"extensions\":{\"code\":\"FORBIDDEN\"}}]}")
+                .refused
+        );
         let mut html = HeaderMap::new();
         html.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/html"));
         assert_eq!(summarise(&html, b"<html>errors</html>"), Summary::default());

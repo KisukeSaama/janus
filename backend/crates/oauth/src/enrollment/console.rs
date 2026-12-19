@@ -63,18 +63,30 @@ async fn require(state: &AppState, user: &ConsoleUser, code: &str) -> ApiResult<
     super::find(state, user.owner_filter(), code).await?.ok_or_else(not_found)
 }
 
-async fn describe(State(state): State<AppState>, user: ConsoleUser, ApiPath(code): ApiPath<String>) -> ApiResult<ApiJson<EnrollmentView>> {
+async fn describe(
+    State(state): State<AppState>,
+    user: ConsoleUser,
+    ApiPath(code): ApiPath<String>,
+) -> ApiResult<ApiJson<EnrollmentView>> {
     let enrollment = require(&state, &user, &code).await?;
     Ok(ApiJson(view(&state, &enrollment).await?))
 }
 
-async fn approve(State(state): State<AppState>, user: ConsoleUser, ApiPath(code): ApiPath<String>) -> ApiResult<StatusCode> {
+async fn approve(
+    State(state): State<AppState>,
+    user: ConsoleUser,
+    ApiPath(code): ApiPath<String>,
+) -> ApiResult<StatusCode> {
     let enrollment = require(&state, &user, &code).await?;
     super::approve(&state, &user, &enrollment, Via::Console).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn deny(State(state): State<AppState>, user: ConsoleUser, ApiPath(code): ApiPath<String>) -> ApiResult<StatusCode> {
+async fn deny(
+    State(state): State<AppState>,
+    user: ConsoleUser,
+    ApiPath(code): ApiPath<String>,
+) -> ApiResult<StatusCode> {
     let enrollment = require(&state, &user, &code).await?;
     super::deny(&state, &user, &enrollment).await?;
     Ok(StatusCode::NO_CONTENT)

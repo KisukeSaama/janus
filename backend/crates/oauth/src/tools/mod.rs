@@ -47,7 +47,8 @@ pub enum ToolFailure {
 impl From<ApiError> for ToolFailure {
     fn from(err: ApiError) -> Self {
         if let Some(errors) = err.errors().filter(|_| err.code() == Some(ErrorCode::ValidationFailed)) {
-            let mut violations: Vec<String> = errors.iter().map(|(path, message)| format!("{path} {message}")).collect();
+            let mut violations: Vec<String> =
+                errors.iter().map(|(path, message)| format!("{path} {message}")).collect();
             violations.sort();
             return ToolFailure::Message(format!("Invalid arguments: {}", violations.join("; ")));
         }
@@ -329,7 +330,11 @@ fn create<R: DeserializeOwned>(args: &Map<String, Value>, spec: Spec) -> Result<
 
 /// `McpTools.patch`: the stored record, read through the same response the console reads, with
 /// what was passed laid over it.
-fn patch<T: Serialize, R: DeserializeOwned>(current: &T, args: &Map<String, Value>, spec: Spec) -> Result<R, ToolFailure> {
+fn patch<T: Serialize, R: DeserializeOwned>(
+    current: &T,
+    args: &Map<String, Value>,
+    spec: Spec,
+) -> Result<R, ToolFailure> {
     reject_unknown(args, spec)?;
     let stored = serde_json::to_value(current).map_err(|e| ToolFailure::Internal(e.into()))?;
     args::request(&merge(stored, args), spec)

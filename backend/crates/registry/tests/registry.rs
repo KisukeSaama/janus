@@ -10,17 +10,17 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use axum::Router;
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, Method, Request, StatusCode};
 use axum::routing::{delete, get, post};
-use axum::Router;
 use base64::Engine;
 use http_body_util::BodyExt;
 use janus_core::prelude::*;
 use janus_core::testing::{self, TestDb};
 use janus_registry::credentials::authorization;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -52,7 +52,9 @@ async fn vault_write(State(v): State<Arc<Vault>>, Path(path): Path<String>, body
 async fn vault_read(State(v): State<Arc<Vault>>, Path(path): Path<String>) -> (StatusCode, String) {
     v.calls.fetch_add(1, Ordering::SeqCst);
     match v.values.lock().unwrap().get(&path) {
-        Some(value) if !v.down.load(Ordering::SeqCst) => (StatusCode::OK, json!({"data": {"data": {"value": value}}}).to_string()),
+        Some(value) if !v.down.load(Ordering::SeqCst) => {
+            (StatusCode::OK, json!({"data": {"data": {"value": value}}}).to_string())
+        }
         _ => (StatusCode::NOT_FOUND, "{}".into()),
     }
 }
@@ -74,7 +76,11 @@ struct TokenEndpoint {
     sent: Mutex<Vec<(HeaderMap, String)>>,
 }
 
-async fn token(State(t): State<Arc<TokenEndpoint>>, headers: HeaderMap, body: String) -> (StatusCode, [(&'static str, &'static str); 1], String) {
+async fn token(
+    State(t): State<Arc<TokenEndpoint>>,
+    headers: HeaderMap,
+    body: String,
+) -> (StatusCode, [(&'static str, &'static str); 1], String) {
     t.sent.lock().unwrap().push((headers, body));
     let next = t.answers.lock().unwrap().pop().unwrap_or((StatusCode::OK, "{}".into()));
     (next.0, [("content-type", "application/json")], next.1)
@@ -118,7 +124,10 @@ async fn env() -> Option<Env> {
     )
     .await;
     let tokens = Arc::new(TokenEndpoint::default());
-    let token_base = serve(Router::new().route("/token", post(token)).route("/health", get(|| async { "ok" })).with_state(tokens.clone())).await;
+    let token_base = serve(
+        Router::new().route("/token", post(token)).route("/health", get(|| async { "ok" })).with_state(tokens.clone()),
+    )
+    .await;
     let state = testing::state_with(
         testing::config(&[
             ("OPENBAO_ADDR", vault_url.as_str()),
@@ -154,7 +163,8 @@ async fn env() -> Option<Env> {
 impl Env {
     async fn send(&self, user: &str, method: Method, path: &str, body: Option<Value>) -> Reply {
         let auth = format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("{user}:{PASSWORD}")));
-        let mut req = Request::builder().method(method).uri(path).header("host", "localhost:8080").header("authorization", auth);
+        let mut req =
+            Request::builder().method(method).uri(path).header("host", "localhost:8080").header("authorization", auth);
         let body = match body {
             Some(v) => {
                 req = req.header("content-type", "application/json");
@@ -189,13 +199,24 @@ impl Env {
     }
 
     fn user(&self, id: Uuid, name: &str) -> ConsoleUser {
-        ConsoleUser { id, username: name.into(), display_name: name.into(), role: AccountRole::User, assistant: None, session_id: None }
+        ConsoleUser {
+            id,
+            username: name.into(),
+            display_name: name.into(),
+            role: AccountRole::User,
+            assistant: None,
+            session_id: None,
+        }
     }
 
     /// A provider row; `connection` adds an account connection at the fake token endpoint.
     async fn provider(&self, slug: &str, auth_type: &str, connection: bool, graphql: bool) -> Uuid {
         let id = Uuid::new_v4();
-        let (token_url, scopes) = if auth_type == "OAUTH2_CLIENT_CREDENTIALS" { (Some(self.token_url.clone()), None::<String>) } else { (None, None) };
+        let (token_url, scopes) = if auth_type == "OAUTH2_CLIENT_CREDENTIALS" {
+            (Some(self.token_url.clone()), None::<String>)
+        } else {
+            (None, None)
+        };
         let header = (auth_type == "API_KEY_HEADER").then(|| "X-Api-Key".to_string());
         sqlx::query(
             "INSERT INTO providers (id, name, slug, base_url, auth_type, header_name, token_url, token_scopes, token_client_auth, \
@@ -241,7 +262,11 @@ impl Env {
 
     async fn credential_for(&self, user: &str, provider: Uuid, auth: &str, secret: Option<&str>) -> Value {
         let r = self
-            .post(user, "/api/admin/credentials", json!({"name": "x", "providerId": provider, "authType": auth, "secret": secret, "enabled": true}))
+            .post(
+                user,
+                "/api/admin/credentials",
+                json!({"name": "x", "providerId": provider, "authType": auth, "secret": secret, "enabled": true}),
+            )
             .await;
         assert_eq!(r.status, StatusCode::OK, "{}", r.text);
         r.body.clone()
@@ -275,10 +300,16 @@ async fn applications_issue_a_one_time_key_and_never_return_its_hash() {
     assert!(!r.text.contains("apiKeyHash") && !r.text.contains("$2"));
     let id: Uuid = r.body["application"]["id"].as_str().unwrap().parse().unwrap();
     let key = r.body["apiKey"].as_str().unwrap();
-    let principal = janus_core::auth::applications::authenticate_application(&e.state.db, &e.state.passwords, &e.state.api_keys, id, key)
-        .await
-        .unwrap()
-        .unwrap();
+    let principal = janus_core::auth::applications::authenticate_application(
+        &e.state.db,
+        &e.state.passwords,
+        &e.state.api_keys,
+        id,
+        key,
+    )
+    .await
+    .unwrap()
+    .unwrap();
     assert_eq!(principal.owner_id, e.ana);
     let audit = e.audit("APPLICATION_CREATED").await;
     assert_eq!(audit, vec![("ADMIN".into(), Some(e.ana.to_string()), Some(id.to_string()))]);
@@ -300,14 +331,23 @@ async fn applications_refuse_what_cannot_be_read() {
     assert_eq!(r.body["errors"]["name"], "must not be blank");
     let r = e.post("ana", "/api/admin/applications", json!({"name": "x"})).await;
     assert_eq!(r.body["errors"]["enabled"], "is required");
-    let r = e.post("ana", "/api/admin/applications", json!({"name": "x", "enabled": true, "allowedOrigins": ["https://x/path"]})).await;
+    let r = e
+        .post(
+            "ana",
+            "/api/admin/applications",
+            json!({"name": "x", "enabled": true, "allowedOrigins": ["https://x/path"]}),
+        )
+        .await;
     assert_problem(&r, 400, "bad_request");
     let req = Request::builder()
         .method(Method::POST)
         .uri("/api/admin/applications")
         .header("host", "localhost:8080")
         .header("content-type", "application/json")
-        .header("authorization", format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("ana:{PASSWORD}"))))
+        .header(
+            "authorization",
+            format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("ana:{PASSWORD}"))),
+        )
         .body(Body::from("{"))
         .unwrap();
     assert_problem(&e.raw(req).await, 400, "malformed_body");
@@ -340,25 +380,38 @@ async fn a_service_belonging_to_somebody_else_reads_as_not_found() {
 async fn a_change_to_a_service_reaches_a_key_already_verified() {
     let Some(e) = env().await else { return };
     let r = e
-        .post("ana", "/api/admin/applications", json!({"name": "orders", "enabled": true, "allowedOrigins": ["https://a.example.com"]}))
+        .post(
+            "ana",
+            "/api/admin/applications",
+            json!({"name": "orders", "enabled": true, "allowedOrigins": ["https://a.example.com"]}),
+        )
         .await;
     let id: Uuid = r.body["application"]["id"].as_str().unwrap().parse().unwrap();
     let key = r.body["apiKey"].as_str().unwrap().to_string();
     let auth = || {
         let (state, key) = (e.state.clone(), key.clone());
         async move {
-            janus_core::auth::applications::authenticate_application(&state.db, &state.passwords, &state.api_keys, id, &key)
-                .await
-                .unwrap()
+            janus_core::auth::applications::authenticate_application(
+                &state.db,
+                &state.passwords,
+                &state.api_keys,
+                id,
+                &key,
+            )
+            .await
+            .unwrap()
         }
     };
-    let origins = |p: &janus_core::auth::applications::GatewayPrincipal| p.allowed_origins.iter().cloned().collect::<Vec<_>>();
+    let origins =
+        |p: &janus_core::auth::applications::GatewayPrincipal| p.allowed_origins.iter().cloned().collect::<Vec<_>>();
     // Verified once, then answered from memory.
     assert_eq!(origins(&auth().await.unwrap()), vec!["https://a.example.com"]);
     assert!(auth().await.is_some());
 
     let path = format!("/api/admin/applications/{id}");
-    let r = e.put("ana", &path, json!({"name": "orders", "enabled": true, "allowedOrigins": ["https://b.example.com"]})).await;
+    let r = e
+        .put("ana", &path, json!({"name": "orders", "enabled": true, "allowedOrigins": ["https://b.example.com"]}))
+        .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.text);
     assert_eq!(origins(&auth().await.unwrap()), vec!["https://b.example.com"]);
 
@@ -388,9 +441,15 @@ async fn rotating_a_key_issues_a_new_one_and_takes_back_the_old() {
     let auth = |key: String| {
         let state = e.state.clone();
         async move {
-            janus_core::auth::applications::authenticate_application(&state.db, &state.passwords, &state.api_keys, id, &key)
-                .await
-                .unwrap()
+            janus_core::auth::applications::authenticate_application(
+                &state.db,
+                &state.passwords,
+                &state.api_keys,
+                id,
+                &key,
+            )
+            .await
+            .unwrap()
         }
     };
     assert!(auth(old_key.clone()).await.is_some());
@@ -411,7 +470,8 @@ async fn rotating_a_key_issues_a_new_one_and_takes_back_the_old() {
     assert!(new_key.starts_with("jns_") && new_key != old_key);
     assert!(auth(old_key).await.is_none(), "the cached old key must not survive a rotation");
     assert!(auth(new_key).await.is_some());
-    let refresh: i64 = sqlx::query_scalar("SELECT count(*) FROM application_refresh_tokens").fetch_one(&e.db.pool).await.unwrap();
+    let refresh: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM application_refresh_tokens").fetch_one(&e.db.pool).await.unwrap();
     assert_eq!(refresh, 0);
     assert_eq!(e.take_events(), vec![RegistryEvent::ApplicationChanged { application_id: id }]);
     assert_eq!(e.audit("APPLICATION_KEY_ROTATED").await.len(), 1);
@@ -453,7 +513,8 @@ async fn a_grant_ties_three_records_together_and_reads_back_what_it_saved() {
     let app = e.app_for("ana", "orders").await;
     let provider = e.provider("billing", "BEARER", false, false).await;
     let credential = e.credential_for("ana", provider, "BEARER", Some("sk_live")).await;
-    let body = json!({"applicationId": app["id"], "providerId": provider, "credentialId": credential["id"], "enabled": true});
+    let body =
+        json!({"applicationId": app["id"], "providerId": provider, "credentialId": credential["id"], "enabled": true});
     e.take_events();
     let r = e.post("ana", "/api/admin/grants", body.clone()).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.text);
@@ -534,9 +595,7 @@ async fn grants_refuse_records_that_are_not_the_callers() {
     let theirs = e.credential_for("bob", provider, "BEARER", Some("b")).await;
     let other = e.provider("other", "BEARER", false, false).await;
     let other_credential = e.credential_for("ana", other, "BEARER", Some("c")).await;
-    let grant = |application: &Value, credential: &Value, provider: Uuid| {
-        json!({"applicationId": application, "providerId": provider, "credentialId": credential, "enabled": true})
-    };
+    let grant = |application: &Value, credential: &Value, provider: Uuid| json!({"applicationId": application, "providerId": provider, "credentialId": credential, "enabled": true});
     let r = e.post("ana", "/api/admin/grants", grant(&json!(Uuid::new_v4()), &mine["id"], provider)).await;
     assert_eq!(r.body["detail"], "Application not found");
     let r = e.post("ana", "/api/admin/grants", grant(&app["id"], &theirs["id"], provider)).await;
@@ -567,10 +626,22 @@ async fn an_open_api_is_registered_without_anything_reaching_openbao() {
     assert_eq!(r["name"], "pokeapi");
     assert_eq!(e.vault.calls.load(Ordering::SeqCst), 0);
     // Taking a secret it would never send is refused.
-    let r = e.post("bob", "/api/admin/credentials", json!({"name": "x", "providerId": provider, "authType": "NONE", "secret": "abc", "enabled": true})).await;
+    let r = e
+        .post(
+            "bob",
+            "/api/admin/credentials",
+            json!({"name": "x", "providerId": provider, "authType": "NONE", "secret": "abc", "enabled": true}),
+        )
+        .await;
     assert_eq!(r.body["detail"], "This API does not accept credentials");
     // One activation per API and account.
-    let r = e.post("ana", "/api/admin/credentials", json!({"name": "x", "providerId": provider, "authType": "NONE", "enabled": true})).await;
+    let r = e
+        .post(
+            "ana",
+            "/api/admin/credentials",
+            json!({"name": "x", "providerId": provider, "authType": "NONE", "enabled": true}),
+        )
+        .await;
     assert_eq!(r.body["detail"], "This API is already active on your account");
 
     // Deleting it stores no value of its own, but an open API's account connection keeps its
@@ -604,14 +675,32 @@ fn r_id(v: &Value) -> Uuid {
 async fn every_other_strategy_refuses_to_be_created_without_its_value() {
     let Some(e) = env().await else { return };
     let provider = e.provider("billing", "BEARER", false, false).await;
-    let r = e.post("ana", "/api/admin/credentials", json!({"name": "x", "providerId": provider, "authType": "BEARER", "enabled": true})).await;
+    let r = e
+        .post(
+            "ana",
+            "/api/admin/credentials",
+            json!({"name": "x", "providerId": provider, "authType": "BEARER", "enabled": true}),
+        )
+        .await;
     assert_problem(&r, 400, "bad_request");
     assert_eq!(r.body["detail"], "Credentials are required to activate this API");
     assert_eq!(e.vault.calls.load(Ordering::SeqCst), 0);
     let basic = e.provider("basic", "BASIC", false, false).await;
-    let r = e.post("ana", "/api/admin/credentials", json!({"name": "x", "providerId": basic, "authType": "BASIC", "secret": "no-colon", "enabled": true})).await;
+    let r = e
+        .post(
+            "ana",
+            "/api/admin/credentials",
+            json!({"name": "x", "providerId": basic, "authType": "BASIC", "secret": "no-colon", "enabled": true}),
+        )
+        .await;
     assert_eq!(r.body["detail"], "Credentials must be supplied as identifier:secret");
-    let r = e.post("ana", "/api/admin/credentials", json!({"name": "x", "providerId": provider, "authType": "NOPE", "enabled": true})).await;
+    let r = e
+        .post(
+            "ana",
+            "/api/admin/credentials",
+            json!({"name": "x", "providerId": provider, "authType": "NOPE", "enabled": true}),
+        )
+        .await;
     assert_eq!(r.body["errors"]["authType"], "has an unusable value");
 
     // Stored, and only ever referenced.
@@ -633,17 +722,29 @@ async fn a_credential_request_cannot_change_the_apis_strategy_and_a_changed_one_
     let provider = e.provider("pokeapi", "NONE", false, false).await;
     let id = r_id(&e.credential_for("ana", provider, "NONE", None).await);
     let path = format!("/api/admin/credentials/{id}");
-    let r = e.put("ana", &path, json!({"name": "x", "providerId": provider, "authType": "BEARER", "enabled": true})).await;
+    let r =
+        e.put("ana", &path, json!({"name": "x", "providerId": provider, "authType": "BEARER", "enabled": true})).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.text);
     assert_eq!(r.body["authType"], "NONE");
     assert_eq!(e.vault.calls.load(Ordering::SeqCst), 0);
-    let r = e.put("ana", &path, json!({"name": "x", "providerId": Uuid::new_v4(), "authType": "NONE", "enabled": true})).await;
+    let r = e
+        .put("ana", &path, json!({"name": "x", "providerId": Uuid::new_v4(), "authType": "NONE", "enabled": true}))
+        .await;
     assert_eq!(r.body["detail"], "Credential provider cannot be changed; create a separate credential");
 
     // The administrator changes the contract; the activation is disabled until a value is given.
-    sqlx::query("UPDATE providers SET auth_type = 'BEARER' WHERE id = $1").bind(provider).execute(&e.db.pool).await.unwrap();
-    sqlx::query("UPDATE credentials SET enabled = FALSE, requires_reprovision = TRUE WHERE id = $1").bind(id).execute(&e.db.pool).await.unwrap();
-    let r = e.put("ana", &path, json!({"name": "x", "providerId": provider, "authType": "NONE", "enabled": true})).await;
+    sqlx::query("UPDATE providers SET auth_type = 'BEARER' WHERE id = $1")
+        .bind(provider)
+        .execute(&e.db.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE credentials SET enabled = FALSE, requires_reprovision = TRUE WHERE id = $1")
+        .bind(id)
+        .execute(&e.db.pool)
+        .await
+        .unwrap();
+    let r =
+        e.put("ana", &path, json!({"name": "x", "providerId": provider, "authType": "NONE", "enabled": true})).await;
     assert!(r.body["detail"].as_str().unwrap().contains("New credentials are required"));
     e.take_events();
     let r = e.put("ana", &path, json!({"name": "x", "providerId": provider, "authType": "NONE", "secret": "sk_live_31337", "enabled": true})).await;
@@ -653,10 +754,21 @@ async fn a_credential_request_cannot_change_the_apis_strategy_and_a_changed_one_
     let (path_written, value) = e.vault.writes.lock().unwrap()[0].clone();
     assert_eq!(value, "sk_live_31337");
     assert!(path_written.ends_with(&id.to_string()));
-    let reprovision: bool = sqlx::query_scalar("SELECT requires_reprovision FROM credentials WHERE id = $1").bind(id).fetch_one(&e.db.pool).await.unwrap();
+    let reprovision: bool = sqlx::query_scalar("SELECT requires_reprovision FROM credentials WHERE id = $1")
+        .bind(id)
+        .fetch_one(&e.db.pool)
+        .await
+        .unwrap();
     assert!(!reprovision);
-    assert_eq!(e.take_events(), vec![RegistryEvent::CredentialChanged { credential_id: id, provider_id: Some(provider) }]);
-    assert_problem(&e.put("bob", &path, json!({"name": "x", "providerId": provider, "authType": "NONE", "enabled": true})).await, 404, "not_found");
+    assert_eq!(
+        e.take_events(),
+        vec![RegistryEvent::CredentialChanged { credential_id: id, provider_id: Some(provider) }]
+    );
+    assert_problem(
+        &e.put("bob", &path, json!({"name": "x", "providerId": provider, "authType": "NONE", "enabled": true})).await,
+        404,
+        "not_found",
+    );
     e.db.drop().await;
 }
 
@@ -677,7 +789,11 @@ async fn deleting_a_stored_credential_removes_its_grants_and_queues_its_value_fo
     let grants: i64 = sqlx::query_scalar("SELECT count(*) FROM grants").fetch_one(&e.db.pool).await.unwrap();
     assert_eq!(grants, 0);
     let events = e.take_events();
-    assert!(events.contains(&RegistryEvent::GrantChanged { grant_id, application_id: r_id(&app), provider_id: provider }));
+    assert!(events.contains(&RegistryEvent::GrantChanged {
+        grant_id,
+        application_id: r_id(&app),
+        provider_id: provider
+    }));
     assert!(events.contains(&RegistryEvent::CredentialChanged { credential_id: id, provider_id: Some(provider) }));
     // Destroyed after commit, in the background: the value, the connection's own OAuth client and
     // the connected account's refresh token, none of which may outlive the record naming them.
@@ -694,7 +810,13 @@ async fn an_unreachable_vault_is_a_503() {
     let Some(e) = env().await else { return };
     e.vault.down.store(true, Ordering::SeqCst);
     let provider = e.provider("billing", "BEARER", false, false).await;
-    let r = e.post("ana", "/api/admin/credentials", json!({"name": "x", "providerId": provider, "authType": "BEARER", "secret": "sk", "enabled": true})).await;
+    let r = e
+        .post(
+            "ana",
+            "/api/admin/credentials",
+            json!({"name": "x", "providerId": provider, "authType": "BEARER", "secret": "sk", "enabled": true}),
+        )
+        .await;
     assert_problem(&r, 503, "secret_store_unavailable");
     assert_eq!(e.get("ana", "/api/admin/credentials").await.body, json!([]));
     e.db.drop().await;
@@ -710,7 +832,11 @@ async fn spotify(e: &Env) -> (Uuid, Uuid) {
     assert_eq!(credential["connectionAwaitingSecret"], false);
     assert_eq!(credential["connectionAuthorizationUrl"], "https://accounts.example.com/authorize");
     let id = r_id(&credential);
-    let path: String = sqlx::query_scalar("SELECT secret_path FROM credentials WHERE id = $1").bind(id).fetch_one(&e.db.pool).await.unwrap();
+    let path: String = sqlx::query_scalar("SELECT secret_path FROM credentials WHERE id = $1")
+        .bind(id)
+        .fetch_one(&e.db.pool)
+        .await
+        .unwrap();
     e.vault.values.lock().unwrap().insert(path, "client-abc:secret-xyz".into());
     (provider, id)
 }
@@ -735,19 +861,33 @@ async fn starting_sends_the_operator_to_the_provider_with_everything_rfc_6749_as
     assert_eq!(r.body["providerName"], "spotify API");
     let url = r.body["authorizationUrl"].as_str().unwrap();
     assert!(url.starts_with("https://accounts.example.com/authorize?"), "{url}");
-    for part in ["response_type=code", "client_id=client-abc", "code_challenge_method=S256", "scope=playlist-read-private", "redirect_uri=https://janus.example.com/oauth/callback"] {
+    for part in [
+        "response_type=code",
+        "client_id=client-abc",
+        "code_challenge_method=S256",
+        "scope=playlist-read-private",
+        "redirect_uri=https://janus.example.com/oauth/callback",
+    ] {
         assert!(url.contains(part), "{url} lacks {part}");
     }
     assert!(!url.contains("secret-xyz"));
     // The challenge is the hash of the verifier that was kept.
     let state = query_param(url, "state");
     let (verifier, account): (String, Uuid) =
-        sqlx::query_as("SELECT code_verifier, account_id FROM oauth_authorization_states WHERE state = $1").bind(&state).fetch_one(&e.db.pool).await.unwrap();
+        sqlx::query_as("SELECT code_verifier, account_id FROM oauth_authorization_states WHERE state = $1")
+            .bind(&state)
+            .fetch_one(&e.db.pool)
+            .await
+            .unwrap();
     assert_eq!(query_param(url, "code_challenge"), authorization::challenge(&verifier));
     assert_eq!(account, e.ana);
     assert_eq!(e.audit("CREDENTIAL_AUTHORIZATION_STARTED").await.len(), 1);
     // Somebody else's connection does not exist from where they stand.
-    assert_problem(&e.post("bob", &format!("/api/admin/credentials/{id}/authorization"), json!({})).await, 404, "not_found");
+    assert_problem(
+        &e.post("bob", &format!("/api/admin/credentials/{id}/authorization"), json!({})).await,
+        404,
+        "not_found",
+    );
     // The address to register with the provider.
     let r = e.get("ana", "/api/admin/oauth/callback").await;
     assert_eq!(r.body, json!({"url": "https://janus.example.com/oauth/callback", "configured": true}));
@@ -786,7 +926,11 @@ async fn starting_refuses_what_cannot_be_authorised() {
     assert!(r.body["detail"].as_str().unwrap().contains("client id and secret"));
     // A connection secret is refused where the connection shares the stored one.
     let r = e
-        .put("ana", &format!("/api/admin/credentials/{id}"), json!({"name": "x", "providerId": empty, "authType": "NONE", "connectionSecret": "a:b", "enabled": true}))
+        .put(
+            "ana",
+            &format!("/api/admin/credentials/{id}"),
+            json!({"name": "x", "providerId": empty, "authType": "NONE", "connectionSecret": "a:b", "enabled": true}),
+        )
         .await;
     assert_eq!(r.body["detail"], "This API's account connection uses the credentials already stored for it");
     e.db.drop().await;
@@ -810,9 +954,16 @@ async fn completing_stores_the_refresh_token_and_records_who_agreed() {
     assert_eq!(listed.body[0]["awaitingAuthorization"], false);
     assert_eq!(listed.body[0]["authorizedSubject"], "someone@example.com");
     assert!(listed.body[0]["authorizedAt"].is_string());
-    let path: String = sqlx::query_scalar("SELECT secret_path FROM credentials WHERE id = $1").bind(id).fetch_one(&e.db.pool).await.unwrap();
+    let path: String = sqlx::query_scalar("SELECT secret_path FROM credentials WHERE id = $1")
+        .bind(id)
+        .fetch_one(&e.db.pool)
+        .await
+        .unwrap();
     assert_eq!(e.vault.values.lock().unwrap().get(&format!("{path}/refresh")).map(String::as_str), Some("rt-1"));
-    assert_eq!(e.take_events(), vec![RegistryEvent::CredentialChanged { credential_id: id, provider_id: Some(provider) }]);
+    assert_eq!(
+        e.take_events(),
+        vec![RegistryEvent::CredentialChanged { credential_id: id, provider_id: Some(provider) }]
+    );
     let audit = e.audit("CREDENTIAL_AUTHORIZED").await;
     assert_eq!(audit[0].0, "SYSTEM");
     assert!(audit[0].2.as_deref().unwrap().contains("someone@example.com"));
@@ -832,7 +983,9 @@ async fn completing_stores_the_refresh_token_and_records_who_agreed() {
     assert_eq!(r.status, StatusCode::OK, "{}", r.text);
     assert_eq!(e.get("ana", "/api/admin/credentials").await.body[0]["awaitingAuthorization"], true);
     assert!(e.vault.deletes.lock().unwrap().contains(&format!("{path}/refresh")));
-    assert!(e.take_events().contains(&RegistryEvent::CredentialChanged { credential_id: id, provider_id: Some(provider) }));
+    assert!(
+        e.take_events().contains(&RegistryEvent::CredentialChanged { credential_id: id, provider_id: Some(provider) })
+    );
     assert_eq!(e.audit("CREDENTIAL_AUTHORIZATION_REVOKED").await.len(), 1);
     e.db.drop().await;
 }
@@ -866,11 +1019,19 @@ async fn a_consent_that_cannot_be_kept_alive_is_refused_and_spends_its_state() {
 async fn revoking_forgets_the_consent_even_when_the_store_cannot_be_reached() {
     let Some(e) = env().await else { return };
     let (_, id) = spotify(&e).await;
-    sqlx::query("UPDATE credentials SET authorized_at = now() WHERE id = $1").bind(id).execute(&e.db.pool).await.unwrap();
+    sqlx::query("UPDATE credentials SET authorized_at = now() WHERE id = $1")
+        .bind(id)
+        .execute(&e.db.pool)
+        .await
+        .unwrap();
     e.vault.down.store(true, Ordering::SeqCst);
     authorization::revoke(&e.state, &e.user(e.ana, "ana"), id).await.unwrap();
     let at: Option<chrono::DateTime<chrono::Utc>> =
-        sqlx::query_scalar("SELECT authorized_at FROM credentials WHERE id = $1").bind(id).fetch_one(&e.db.pool).await.unwrap();
+        sqlx::query_scalar("SELECT authorized_at FROM credentials WHERE id = $1")
+            .bind(id)
+            .fetch_one(&e.db.pool)
+            .await
+            .unwrap();
     assert_eq!(at, None);
     e.db.drop().await;
 }
@@ -894,7 +1055,11 @@ async fn a_state_is_used_up_even_when_the_exchange_it_started_is_refused() {
     .unwrap();
     let err = authorization::complete(&e.state, &state, "the-code").await.unwrap_err();
     assert!(err.detail().unwrap().contains("took too long"));
-    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM oauth_authorization_states WHERE state = $1").bind(&state).fetch_one(&e.db.pool).await.unwrap();
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM oauth_authorization_states WHERE state = $1")
+        .bind(&state)
+        .fetch_one(&e.db.pool)
+        .await
+        .unwrap();
     assert_eq!(left, 0, "a state whose exchange failed must not be usable a second time");
     let err = authorization::complete(&e.state, &state, "the-code").await.unwrap_err();
     assert!(err.detail().unwrap().contains("no longer valid"));
@@ -907,7 +1072,10 @@ async fn sweeps_the_authorisations_nobody_came_back_from() {
     let (_, id) = spotify(&e).await;
     start(&e, id).await;
     assert_eq!(authorization::sweep_expired(&e.state).await.unwrap(), 0);
-    sqlx::query("UPDATE oauth_authorization_states SET expires_at = now() - interval '1 second'").execute(&e.db.pool).await.unwrap();
+    sqlx::query("UPDATE oauth_authorization_states SET expires_at = now() - interval '1 second'")
+        .execute(&e.db.pool)
+        .await
+        .unwrap();
     assert_eq!(authorization::sweep_expired(&e.state).await.unwrap(), 1);
     e.db.drop().await;
 }
@@ -918,7 +1086,11 @@ async fn the_callback_always_finds_its_way_back_to_the_console() {
     let Some(e) = env().await else { return };
     let (_, id) = spotify(&e).await;
     let callback = |query: &str| {
-        Request::builder().uri(format!("/oauth/callback{query}")).header("host", "localhost:8080").body(Body::empty()).unwrap()
+        Request::builder()
+            .uri(format!("/oauth/callback{query}"))
+            .header("host", "localhost:8080")
+            .body(Body::empty())
+            .unwrap()
     };
     let location = |r: &Reply| {
         assert_eq!(r.status, StatusCode::FOUND, "{}", r.text);
@@ -929,7 +1101,11 @@ async fn the_callback_always_finds_its_way_back_to_the_console() {
     assert!(location(&e.raw(callback("?state=s")).await).contains("authorizationFailed=incomplete"));
     assert!(location(&e.raw(callback("?code=c")).await).contains("authorizationFailed=incomplete"));
     let l = location(&e.raw(callback("?code=c&state=stale")).await);
-    assert!(l.starts_with("https://console.example.com/connections?authorizationFailed=") && l.contains("no%20longer%20valid"), "{l}");
+    assert!(
+        l.starts_with("https://console.example.com/connections?authorizationFailed=")
+            && l.contains("no%20longer%20valid"),
+        "{l}"
+    );
 
     let state = start(&e, id).await;
     e.tokens.answers.lock().unwrap().push((StatusCode::OK, r#"{"access_token":"at","refresh_token":"rt"}"#.into()));
@@ -951,9 +1127,13 @@ async fn a_requested_credential_waits_for_its_owner_and_is_answered_in_the_conso
     let Some(e) = env().await else { return };
     let provider = e.provider("billing", "BASIC", false, false).await;
     let ana = e.user(e.ana, "ana");
-    let asked = provision::request(&e.state, &ana, CredentialAsk { provider_id: provider, enabled: true, ..Default::default() })
-        .await
-        .unwrap();
+    let asked = provision::request(
+        &e.state,
+        &ana,
+        CredentialAsk { provider_id: provider, enabled: true, ..Default::default() },
+    )
+    .await
+    .unwrap();
     let id = asked.id;
     assert_eq!(asked.status.as_str(), "awaiting_secret");
     assert_eq!(asked.name, "billing");
@@ -961,7 +1141,12 @@ async fn a_requested_credential_waits_for_its_owner_and_is_answered_in_the_conso
     assert_eq!(e.vault.calls.load(Ordering::SeqCst), 0, "nothing reaches OpenBao for a request");
     assert_eq!(e.audit("CREDENTIAL_REQUESTED").await.len(), 1);
     // The same API twice is the console's own rule.
-    let again = provision::request(&e.state, &ana, CredentialAsk { provider_id: provider, enabled: true, ..Default::default() }).await;
+    let again = provision::request(
+        &e.state,
+        &ana,
+        CredentialAsk { provider_id: provider, enabled: true, ..Default::default() },
+    )
+    .await;
     assert_eq!(again.unwrap_err().detail(), Some("This API is already active on your account"));
 
     // Read back through the console, alone and in the list.
@@ -974,11 +1159,19 @@ async fn a_requested_credential_waits_for_its_owner_and_is_answered_in_the_conso
     assert_eq!(listed.body[0]["status"], "awaiting_secret");
 
     // Somebody else cannot answer it; a value in the wrong shape is a validation failure.
-    assert_problem(&e.post("bob", &format!("/api/admin/credentials/{id}/secret"), json!({"secret": "u:p"})).await, 404, "not_found");
+    assert_problem(
+        &e.post("bob", &format!("/api/admin/credentials/{id}/secret"), json!({"secret": "u:p"})).await,
+        404,
+        "not_found",
+    );
     let r = e.post("ana", &format!("/api/admin/credentials/{id}/secret"), json!({"secret": "no-colon"})).await;
     assert_problem(&r, 400, "validation_failed");
     assert!(r.body["errors"]["secret"].as_str().unwrap().contains("identifier:secret"), "{}", r.text);
-    assert_problem(&e.post("ana", &format!("/api/admin/credentials/{id}/secret"), json!({"secret": ""})).await, 400, "validation_failed");
+    assert_problem(
+        &e.post("ana", &format!("/api/admin/credentials/{id}/secret"), json!({"secret": ""})).await,
+        400,
+        "validation_failed",
+    );
 
     e.take_events();
     let r = e.post("ana", &format!("/api/admin/credentials/{id}/secret"), json!({"secret": "user:pass"})).await;
@@ -987,10 +1180,17 @@ async fn a_requested_credential_waits_for_its_owner_and_is_answered_in_the_conso
     assert!(r.body["requestExpiresAt"].is_null());
     assert!(!r.text.contains("user:pass"));
     assert_eq!(e.vault.writes.lock().unwrap().last().unwrap().1, "user:pass");
-    assert_eq!(e.take_events(), vec![RegistryEvent::CredentialChanged { credential_id: id, provider_id: Some(provider) }]);
+    assert_eq!(
+        e.take_events(),
+        vec![RegistryEvent::CredentialChanged { credential_id: id, provider_id: Some(provider) }]
+    );
     assert_eq!(e.audit("CREDENTIAL_PROVIDED").await.len(), 1);
     // Answered once: a second value goes through the ordinary edit form.
-    assert_problem(&e.post("ana", &format!("/api/admin/credentials/{id}/secret"), json!({"secret": "u:p"})).await, 409, "conflict");
+    assert_problem(
+        &e.post("ana", &format!("/api/admin/credentials/{id}/secret"), json!({"secret": "u:p"})).await,
+        409,
+        "conflict",
+    );
     e.db.drop().await;
 }
 
@@ -1000,13 +1200,21 @@ async fn a_value_typed_while_its_request_is_swept_goes_nowhere() {
     let Some(e) = env().await else { return };
     let provider = e.provider("billing", "BASIC", false, false).await;
     let ana = e.user(e.ana, "ana");
-    let asked = provision::request(&e.state, &ana, CredentialAsk { provider_id: provider, enabled: true, ..Default::default() })
-        .await
-        .unwrap();
+    let asked = provision::request(
+        &e.state,
+        &ana,
+        CredentialAsk { provider_id: provider, enabled: true, ..Default::default() },
+    )
+    .await
+    .unwrap();
     // The sweep has taken the row (FOR UPDATE SKIP LOCKED) and is about to delete it when the owner
     // presses save.
     let mut sweeping = e.db.pool.begin().await.unwrap();
-    sqlx::query("SELECT id FROM credentials WHERE id = $1 FOR UPDATE").bind(asked.id).execute(&mut *sweeping).await.unwrap();
+    sqlx::query("SELECT id FROM credentials WHERE id = $1 FOR UPDATE")
+        .bind(asked.id)
+        .execute(&mut *sweeping)
+        .await
+        .unwrap();
     let path = format!("/api/admin/credentials/{}/secret", asked.id);
     let typed = e.post("ana", &path, json!({"secret": "user:typed-during-sweep"}));
     let sweep = async {
@@ -1041,7 +1249,11 @@ async fn two_requests_for_one_api_at_once_make_one_credential() {
         .execute(&mut *first)
         .await
         .unwrap();
-    let second = provision::request(&e.state, &ana, CredentialAsk { provider_id: provider, enabled: true, ..Default::default() });
+    let second = provision::request(
+        &e.state,
+        &ana,
+        CredentialAsk { provider_id: provider, enabled: true, ..Default::default() },
+    );
     let commit = async {
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
         first.commit().await.unwrap();
@@ -1049,7 +1261,11 @@ async fn two_requests_for_one_api_at_once_make_one_credential() {
     let (second, ()) = tokio::join!(second, commit);
     // The unique (owner, provider) decides, and the loser reads what it would have read a moment later.
     assert_eq!(second.unwrap_err().detail(), Some("This API is already active on your account"));
-    let held: i64 = sqlx::query_scalar("SELECT count(*) FROM credentials WHERE provider_id = $1").bind(provider).fetch_one(&e.db.pool).await.unwrap();
+    let held: i64 = sqlx::query_scalar("SELECT count(*) FROM credentials WHERE provider_id = $1")
+        .bind(provider)
+        .fetch_one(&e.db.pool)
+        .await
+        .unwrap();
     assert_eq!(held, 1);
     e.db.drop().await;
 }
@@ -1060,16 +1276,30 @@ async fn an_open_api_needs_nothing_and_a_connection_is_answered_by_consent() {
     let Some(e) = env().await else { return };
     let ana = e.user(e.ana, "ana");
     let open = e.provider("pokeapi", "NONE", false, false).await;
-    let ready = provision::request(&e.state, &ana, CredentialAsk { provider_id: open, enabled: true, ..Default::default() }).await.unwrap();
+    let ready =
+        provision::request(&e.state, &ana, CredentialAsk { provider_id: open, enabled: true, ..Default::default() })
+            .await
+            .unwrap();
     assert_eq!(ready.status.as_str(), "ready");
     assert!(ready.request_expires_at.is_none());
 
     let spotify = e.provider("spotify", "NONE", true, false).await;
-    let asked = provision::request(&e.state, &ana, CredentialAsk { provider_id: spotify, enabled: true, ..Default::default() }).await.unwrap();
+    let asked =
+        provision::request(&e.state, &ana, CredentialAsk { provider_id: spotify, enabled: true, ..Default::default() })
+            .await
+            .unwrap();
     assert_eq!(asked.status.as_str(), "awaiting_connection");
     // A connection is not a secret to type.
-    assert_problem(&e.post("ana", &format!("/api/admin/credentials/{}/secret", asked.id), json!({"secret": "a:b"})).await, 409, "conflict");
-    let path: String = sqlx::query_scalar("SELECT secret_path FROM credentials WHERE id = $1").bind(asked.id).fetch_one(&e.db.pool).await.unwrap();
+    assert_problem(
+        &e.post("ana", &format!("/api/admin/credentials/{}/secret", asked.id), json!({"secret": "a:b"})).await,
+        409,
+        "conflict",
+    );
+    let path: String = sqlx::query_scalar("SELECT secret_path FROM credentials WHERE id = $1")
+        .bind(asked.id)
+        .fetch_one(&e.db.pool)
+        .await
+        .unwrap();
     e.vault.values.lock().unwrap().insert(path, "client-abc:secret-xyz".into());
     let r = e.post("ana", &format!("/api/admin/credentials/{}/authorization", asked.id), json!({})).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.text);
@@ -1089,9 +1319,19 @@ async fn a_request_nobody_answers_is_swept_with_its_grants_and_its_owner_is_told
     let ana = e.user(e.ana, "ana");
     let provider = e.provider("billing", "BEARER", false, false).await;
     let app = e.app_for("ana", "orders").await;
-    let asked = provision::request(&e.state, &ana, CredentialAsk { provider_id: provider, enabled: true, ..Default::default() }).await.unwrap();
+    let asked = provision::request(
+        &e.state,
+        &ana,
+        CredentialAsk { provider_id: provider, enabled: true, ..Default::default() },
+    )
+    .await
+    .unwrap();
     let grant = e
-        .post("ana", "/api/admin/grants", json!({"applicationId": app["id"], "providerId": provider, "credentialId": asked.id, "enabled": true}))
+        .post(
+            "ana",
+            "/api/admin/grants",
+            json!({"applicationId": app["id"], "providerId": provider, "credentialId": asked.id, "enabled": true}),
+        )
         .await;
     assert_eq!(grant.status, StatusCode::OK, "{}", grant.text);
     assert_eq!(provision::sweep_expired(&e.state).await.unwrap(), 0, "not yet due");
@@ -1109,7 +1349,11 @@ async fn a_request_nobody_answers_is_swept_with_its_grants_and_its_owner_is_told
     let events = e.take_events();
     assert!(events.iter().any(|ev| matches!(ev, RegistryEvent::GrantChanged { .. })), "{events:?}");
     let (kind, name): (String, String) =
-        sqlx::query_as("SELECT kind, credential_name FROM notifications WHERE owner_id = $1").bind(e.ana).fetch_one(&e.db.pool).await.unwrap();
+        sqlx::query_as("SELECT kind, credential_name FROM notifications WHERE owner_id = $1")
+            .bind(e.ana)
+            .fetch_one(&e.db.pool)
+            .await
+            .unwrap();
     assert_eq!((kind.as_str(), name.as_str()), ("CREDENTIAL_REQUEST_EXPIRED", "billing"));
     assert_eq!(e.audit("CREDENTIAL_REQUEST_EXPIRED").await.len(), 1);
     e.db.drop().await;

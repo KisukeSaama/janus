@@ -147,13 +147,12 @@ async fn refresh_in(state: &AppState, tx: &mut PgConnection, presented: &str) ->
     };
 
     // Claimed, not marked: only one of two requests carrying the same value updates the row.
-    let claimed =
-        sqlx::query("UPDATE application_refresh_tokens SET used_at = $2 WHERE id = $1 AND used_at IS NULL")
-            .bind(stored.id)
-            .bind(Utc::now())
-            .execute(&mut *tx)
-            .await?
-            .rows_affected();
+    let claimed = sqlx::query("UPDATE application_refresh_tokens SET used_at = $2 WHERE id = $1 AND used_at IS NULL")
+        .bind(stored.id)
+        .bind(Utc::now())
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
     if claimed == 0 {
         return Err(replayed(state, tx, &stored).await?.into());
     }
@@ -169,7 +168,11 @@ async fn refresh_in(state: &AppState, tx: &mut PgConnection, presented: &str) ->
 }
 
 /// A whole chain, and the bearer tokens issued along it.
-async fn revoke_family(state: &AppState, tx: &mut PgConnection, stored: &StoredRefreshToken) -> Result<(), sqlx::Error> {
+async fn revoke_family(
+    state: &AppState,
+    tx: &mut PgConnection,
+    stored: &StoredRefreshToken,
+) -> Result<(), sqlx::Error> {
     sqlx::query("DELETE FROM application_refresh_tokens WHERE family_id = $1")
         .bind(stored.family_id)
         .execute(&mut *tx)
@@ -180,7 +183,11 @@ async fn revoke_family(state: &AppState, tx: &mut PgConnection, stored: &StoredR
 
 /// A value presented twice: the chain goes, and the caller is refused. The journal entry is its
 /// own statement on the pool, outside the transaction (`REQUIRES_NEW` in Java).
-async fn replayed(state: &AppState, tx: &mut PgConnection, stored: &StoredRefreshToken) -> Result<OAuthError, sqlx::Error> {
+async fn replayed(
+    state: &AppState,
+    tx: &mut PgConnection,
+    stored: &StoredRefreshToken,
+) -> Result<OAuthError, sqlx::Error> {
     revoke_family(state, tx, stored).await?;
     state
         .audit

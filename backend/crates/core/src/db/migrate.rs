@@ -184,7 +184,11 @@ async fn migrate_locked(conn: &mut PgConnection, migrations: &[Migration]) -> an
     let mut report = Report { applied: Vec::new(), already_applied: already };
     for migration in migrations.iter().filter(|m| highest.is_none_or(|h| m.version > h)) {
         apply(conn, migration).await.with_context(|| format!("migration {} failed", migration.script))?;
-        tracing::info!("Migrating schema \"{schema}\" to version \"{} - {}\"", migration.version_text, migration.description);
+        tracing::info!(
+            "Migrating schema \"{schema}\" to version \"{} - {}\"",
+            migration.version_text,
+            migration.description
+        );
         report.applied.push(migration.version);
     }
     if report.applied.is_empty() {

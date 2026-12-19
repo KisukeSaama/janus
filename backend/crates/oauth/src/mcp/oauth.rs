@@ -129,9 +129,7 @@ impl From<Refusal> for crate::support::Failure {
 /// `String.strip().replaceAll("\\p{Cntrl}", "")`, cut to 120 UTF-16 units.
 fn client_name(name: Option<&str>) -> String {
     let name = match name {
-        Some(n) if !n.trim().is_empty() => {
-            n.trim().chars().filter(|c| !(c.is_ascii_control())).collect::<String>()
-        }
+        Some(n) if !n.trim().is_empty() => n.trim().chars().filter(|c| !(c.is_ascii_control())).collect::<String>(),
         _ => return "Unnamed MCP client".into(),
     };
     janus_core::audit::truncate(Some(name), 120).unwrap_or_default()
@@ -193,7 +191,13 @@ fn address(value: &str) -> Option<Address> {
     let url = match Url::parse(value) {
         Ok(url) => url,
         Err(url::ParseError::RelativeUrlWithoutBase) => {
-            return Some(Address { scheme: String::new(), host: None, path: value.into(), query: None, fragment: value.contains('#') });
+            return Some(Address {
+                scheme: String::new(),
+                host: None,
+                path: value.into(),
+                query: None,
+                fragment: value.contains('#'),
+            });
         }
         Err(_) => return None,
     };
@@ -376,7 +380,12 @@ pub async fn authorize(state: &AppState, oauth: &McpOAuth, request: &AuthorizeRe
     }
     let challenge = request.code_challenge.as_deref().filter(|c| challenge_is_valid(c));
     let Some(challenge) = challenge.filter(|_| request.code_challenge_method.as_deref() == Some("S256")) else {
-        return Ok(oauth.back(redirect, st, "invalid_request", Some("PKCE with code_challenge_method=S256 is required")));
+        return Ok(oauth.back(
+            redirect,
+            st,
+            "invalid_request",
+            Some("PKCE with code_challenge_method=S256 is required"),
+        ));
     };
     if let Some(resource) = request.resource.as_deref()
         && !oauth.same_resource(resource)
@@ -590,11 +599,12 @@ pub async fn exchange_code(
     };
     oauth.check_resource(resource)?;
     let unusable = || OAuthError::invalid_grant("The code is unknown, expired or already used");
-    let pending = sqlx::query_as::<_, AuthorizationRow>(&format!("SELECT {AUTHORIZATION_COLUMNS} WHERE a.code_hash = $1"))
-        .bind(digest(code))
-        .fetch_optional(&state.db)
-        .await?
-        .ok_or_else(unusable)?;
+    let pending =
+        sqlx::query_as::<_, AuthorizationRow>(&format!("SELECT {AUTHORIZATION_COLUMNS} WHERE a.code_hash = $1"))
+            .bind(digest(code))
+            .fetch_optional(&state.db)
+            .await?
+            .ok_or_else(unusable)?;
     let consumed = sqlx::query("DELETE FROM mcp_authorizations WHERE id = $1")
         .bind(&pending.id)
         .execute(&state.db)
@@ -693,9 +703,9 @@ async fn delete_connection(state: &AppState, id: Uuid) -> Result<(), sqlx::Error
 /// The account, provided it may still vouch for a consent it gave: enabled, and its password not
 /// changed since.
 async fn resolve(state: &AppState, connection: &ConnectionRow) -> Result<Option<AccountRow>, sqlx::Error> {
-    Ok(account(state, connection.account_id).await?.filter(|a| {
-        a.enabled && a.password_changed_at.is_none_or(|changed| connection.authorized_at >= changed)
-    }))
+    Ok(account(state, connection.account_id)
+        .await?
+        .filter(|a| a.enabled && a.password_changed_at.is_none_or(|changed| connection.authorized_at >= changed)))
 }
 
 /// Rotates both tokens. A refresh token already rotated away ends its connection.
@@ -782,7 +792,11 @@ pub async fn authenticate(state: &AppState, access_token: &str) -> Result<Option
     let Some(account) = resolve(state, &connection).await? else { return Ok(None) };
     // Use is recorded at most once a minute.
     if connection.last_used_at.is_none_or(|last| last <= at - chrono::Duration::seconds(60)) {
-        sqlx::query("UPDATE mcp_connections SET last_used_at = $2 WHERE id = $1").bind(connection.id).bind(at).execute(&state.db).await?;
+        sqlx::query("UPDATE mcp_connections SET last_used_at = $2 WHERE id = $1")
+            .bind(connection.id)
+            .bind(at)
+            .execute(&state.db)
+            .await?;
     }
     Ok(Some(ConsoleUser::for_assistant(
         account.id,
@@ -861,7 +875,11 @@ pub async fn facts(state: &AppState, connection_id: Uuid) -> Result<ConnectionFa
 
 /// What the client declared at initialize. Stored on the connection because nothing else outlives
 /// the request: the server keeps no session, and the bearer is what names the connection next time.
-pub async fn record_client_capabilities(state: &AppState, connection_id: Uuid, url_elicitation: bool) -> Result<(), sqlx::Error> {
+pub async fn record_client_capabilities(
+    state: &AppState,
+    connection_id: Uuid,
+    url_elicitation: bool,
+) -> Result<(), sqlx::Error> {
     sqlx::query("UPDATE mcp_connections SET url_elicitation = $2 WHERE id = $1 AND url_elicitation <> $2")
         .bind(connection_id)
         .bind(url_elicitation)
@@ -908,10 +926,23 @@ mod tests {
 
     #[test]
     fn redirects_a_code_must_never_reach_are_refused() {
-        for ok in ["http://127.0.0.1:33418/callback", "https://claude.ai/api/mcp/auth_callback", "cursor://anysphere.cursor/oauth", "http://[::1]:9/cb", "http://localhost/cb"] {
+        for ok in [
+            "http://127.0.0.1:33418/callback",
+            "https://claude.ai/api/mcp/auth_callback",
+            "cursor://anysphere.cursor/oauth",
+            "http://[::1]:9/cb",
+            "http://localhost/cb",
+        ] {
             assert!(check_redirect(ok).is_ok(), "{ok}");
         }
-        for refused in ["http://attacker.example.com/callback", "javascript:alert(1)", "https://example.com/callback#fragment", "not a uri", "", "relative/path"] {
+        for refused in [
+            "http://attacker.example.com/callback",
+            "javascript:alert(1)",
+            "https://example.com/callback#fragment",
+            "not a uri",
+            "",
+            "relative/path",
+        ] {
             assert_eq!(check_redirect(refused).unwrap_err().error, "invalid_redirect_uri", "{refused}");
         }
     }
@@ -940,7 +971,14 @@ mod tests {
     #[test]
     fn query_parameters_are_encoded_like_spring() {
         assert_eq!(
-            with_query("http://127.0.0.1:1/cb", &[("error", "invalid_request"), ("error_description", "PKCE with code_challenge_method=S256 is required"), ("iss", "https://janus.example.com")]),
+            with_query(
+                "http://127.0.0.1:1/cb",
+                &[
+                    ("error", "invalid_request"),
+                    ("error_description", "PKCE with code_challenge_method=S256 is required"),
+                    ("iss", "https://janus.example.com")
+                ]
+            ),
             "http://127.0.0.1:1/cb?error=invalid_request&error_description=PKCE%20with%20code_challenge_method%3DS256%20is%20required&iss=https://janus.example.com"
         );
         assert_eq!(with_query("https://a/cb?x=1", &[("state", "a&b")]), "https://a/cb?x=1&state=a%26b");
@@ -949,7 +987,12 @@ mod tests {
 
     #[test]
     fn the_resource_is_the_mcp_endpoint_under_the_public_address() {
-        let oauth = McpOAuth::new("https://janus.example.com/", "https://console.example.com", Duration::from_secs(3600), Duration::from_secs(86400));
+        let oauth = McpOAuth::new(
+            "https://janus.example.com/",
+            "https://console.example.com",
+            Duration::from_secs(3600),
+            Duration::from_secs(86400),
+        );
         assert_eq!(oauth.issuer(), "https://janus.example.com");
         assert_eq!(oauth.resource(), "https://janus.example.com/mcp");
         assert!(oauth.same_resource("https://janus.example.com/mcp/"));

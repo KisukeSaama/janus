@@ -40,14 +40,18 @@ pub async fn initialize(db: &PgPool, passwords: &Passwords, password: &str, emai
 
     if !email.is_empty() && email != row.email {
         if row.email != PLACEHOLDER_EMAIL {
-            tracing::debug!("The bootstrap account already has an address of its own; janus.admin.email is not applied");
+            tracing::debug!(
+                "The bootstrap account already has an address of its own; janus.admin.email is not applied"
+            );
         } else {
             let taken: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM accounts WHERE email = $1)")
                 .bind(email)
                 .fetch_one(&mut *tx)
                 .await?;
             if taken {
-                tracing::warn!("janus.admin.email is '{email}', which another account already uses; it was not applied");
+                tracing::warn!(
+                    "janus.admin.email is '{email}', which another account already uses; it was not applied"
+                );
             } else {
                 row.email = email.to_string();
                 dirty = true;
@@ -100,7 +104,10 @@ pub async fn initialize(db: &PgPool, passwords: &Passwords, password: &str, emai
     }
     tx.commit().await?;
     if awaiting {
-        tracing::info!("Bootstrap administrator '{}' is ready; janus.admin.password will not be read again", row.username);
+        tracing::info!(
+            "Bootstrap administrator '{}' is ready; janus.admin.password will not be read again",
+            row.username
+        );
     }
     Ok(awaiting)
 }

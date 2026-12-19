@@ -133,7 +133,12 @@ impl Storability {
     pub const NO: Storability = Storability { storable: false, fresh_seconds: 0, stale_seconds: 0 };
 }
 
-pub fn evaluate(status: StatusCode, upstream: &HeaderMap, provider_ttl_seconds: i64, default_stale_if_error: i64) -> Storability {
+pub fn evaluate(
+    status: StatusCode,
+    upstream: &HeaderMap,
+    provider_ttl_seconds: i64,
+    default_stale_if_error: i64,
+) -> Storability {
     let d = cache_control(upstream);
     if d.contains_key("no-store") || d.contains_key("private") || upstream.contains_key(header::SET_COOKIE) {
         return Storability::NO;
@@ -301,10 +306,7 @@ mod tests {
         let c = Uuid::new_v4();
         let none = HeaderMap::new();
         let k = |cred, m: &str, r: &GatewayPath, h: &HeaderMap| key(p, cred, Identity::App, m, r, h, None);
-        assert_ne!(
-            k(c, "GET", &route("/v1/orders"), &none),
-            k(Uuid::new_v4(), "GET", &route("/v1/orders"), &none)
-        );
+        assert_ne!(k(c, "GET", &route("/v1/orders"), &none), k(Uuid::new_v4(), "GET", &route("/v1/orders"), &none));
         let json = headers(&[("Accept", "application/json")]);
         let xml = headers(&[("Accept", "application/xml")]);
         let plain = GatewayPath::parse("/gateway/billing/v1/orders", "billing", None).unwrap();

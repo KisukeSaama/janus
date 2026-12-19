@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use futures::future::BoxFuture;
 use dashmap::DashMap;
+use futures::future::BoxFuture;
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
@@ -305,7 +305,12 @@ impl AuthorizationCache {
         Ok(resolved)
     }
 
-    pub async fn grant(&self, application_id: Uuid, provider_id: Uuid, registry: &dyn Registry) -> Result<Option<Arc<Grant>>, Failure> {
+    pub async fn grant(
+        &self,
+        application_id: Uuid,
+        provider_id: Uuid,
+        registry: &dyn Registry,
+    ) -> Result<Option<Arc<Grant>>, Failure> {
         if !self.enabled {
             return Ok(registry.grant(application_id, provider_id).await?.map(Arc::new));
         }

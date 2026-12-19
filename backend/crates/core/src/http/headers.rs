@@ -44,7 +44,10 @@ pub fn apply(chain: Chain, headers: &mut HeaderMap) {
             && !headers.contains_key(header::EXPIRES)
             && !headers.contains_key(header::PRAGMA)
         {
-            headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache, no-store, max-age=0, must-revalidate"));
+            headers.insert(
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("no-cache, no-store, max-age=0, must-revalidate"),
+            );
             headers.insert(header::PRAGMA, HeaderValue::from_static("no-cache"));
             headers.insert(header::EXPIRES, HeaderValue::from_static("0"));
         }

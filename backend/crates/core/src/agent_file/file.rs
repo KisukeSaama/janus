@@ -100,27 +100,16 @@ pub fn api_list(apis: &[Api]) -> String {
                 notes.push(format!("**GraphQL** at `{path}`"));
             }
             if !api.graphql_operations.is_empty() {
-                let lowered: Vec<String> = api
-                    .graphql_operations
-                    .iter()
-                    .map(|o| o.to_lowercase())
-                    .collect();
+                let lowered: Vec<String> = api.graphql_operations.iter().map(|o| o.to_lowercase()).collect();
                 notes.push(format!("only {}", lowered.join(", ")));
             }
             if !api.graphql_root_fields.is_empty() {
-                notes.push(format!(
-                    "root fields {}",
-                    api.graphql_root_fields.join(", ")
-                ));
+                notes.push(format!("root fields {}", api.graphql_root_fields.join(", ")));
             }
             if api.connected {
                 notes.push("app **and** account".into());
             }
-            let suffix = if notes.is_empty() {
-                String::new()
-            } else {
-                format!(" ({})", notes.join(", "))
-            };
+            let suffix = if notes.is_empty() { String::new() } else { format!(" ({})", notes.join(", ")) };
             format!("- **{}**: `/gateway/{}/…`{suffix}", api.name, api.slug)
         })
         .collect::<Vec<_>>()
@@ -129,23 +118,12 @@ pub fn api_list(apis: &[Api]) -> String {
 
 /// Written only when something is actually converted.
 pub fn conversion_note(apis: &[Api]) -> &'static str {
-    if apis.iter().any(|a| a.normalize_json) {
-        CONVERSION_NOTE
-    } else {
-        ""
-    }
+    if apis.iter().any(|a| a.normalize_json) { CONVERSION_NOTE } else { "" }
 }
 
 /// Written only when a listed API is a GraphQL one.
 pub fn graphql_note(apis: &[Api]) -> &'static str {
-    if apis
-        .iter()
-        .any(|a| a.graphql_path.as_deref().is_some_and(has_text))
-    {
-        GRAPHQL_NOTE
-    } else {
-        ""
-    }
+    if apis.iter().any(|a| a.graphql_path.as_deref().is_some_and(has_text)) { GRAPHQL_NOTE } else { "" }
 }
 
 /// `String.isBlank` negated: Java's notion of whitespace is close enough to Unicode's here.
@@ -187,11 +165,7 @@ mod tests {
     }
 
     fn api(name: &str, slug: &str) -> Api {
-        Api {
-            name: name.into(),
-            slug: slug.into(),
-            ..Api::default()
-        }
+        Api { name: name.into(), slug: slug.into(), ..Api::default() }
     }
 
     #[test]
@@ -226,7 +200,8 @@ mod tests {
     #[test]
     fn a_service_fetches_its_own_key_and_never_logs_what_redeems_it() {
         let file = render(&placeholder("https://janus.example.com", day()));
-        let bootstrap = &file[file.find("## Bootstrap").expect("a Bootstrap section")..file.find("## Calling").unwrap()];
+        let bootstrap =
+            &file[file.find("## Bootstrap").expect("a Bootstrap section")..file.find("## Calling").unwrap()];
         assert!(bootstrap.contains("POST $JANUS_URL/oauth/device_authorization"));
         assert!(bootstrap.contains("grant_type=urn:ietf:params:oauth:grant-type:device_code"));
         assert!(bootstrap.contains("Never log `device_code`"));
@@ -247,9 +222,7 @@ mod tests {
             apis: vec![api("Spotify", "spotify")],
             as_of: day(),
         });
-        assert!(file.contains(
-            "JANUS_APPLICATION_ID=0f1e2d3c-0000-0000-0000-000000000000   # this service (orders)"
-        ));
+        assert!(file.contains("JANUS_APPLICATION_ID=0f1e2d3c-0000-0000-0000-000000000000   # this service (orders)"));
         assert!(file.contains("- **Spotify**: `/gateway/spotify/…`\n"));
         assert!(file.contains("on `orders`,"));
     }
@@ -280,10 +253,7 @@ mod tests {
         assert!(!plain.contains("APIs marked **JSON**"));
         assert!(!plain.contains("APIs marked **GraphQL**"));
 
-        let converted = Api {
-            normalize_json: true,
-            ..api("Plex", "plex")
-        };
+        let converted = Api { normalize_json: true, ..api("Plex", "plex") };
         assert!(conversion_note(&[converted]).contains("APIs marked **JSON**"));
     }
 
@@ -294,11 +264,7 @@ mod tests {
         let plain = render(&placeholder("https://j", day()));
         assert!(plain.contains("is not reachable at all.\n\n## Errors\n"));
         let mut target = placeholder("https://j", day());
-        target.apis = vec![Api {
-            normalize_json: true,
-            graphql_path: Some("/graphql".into()),
-            ..api("Plex", "plex")
-        }];
+        target.apis = vec![Api { normalize_json: true, graphql_path: Some("/graphql".into()), ..api("Plex", "plex") }];
         let both = render(&target);
         assert!(both.contains("is not reachable at all.\n\nAPIs marked **JSON**"));
         assert!(both.contains("if you ever need it.\n\nAPIs marked **GraphQL**"));

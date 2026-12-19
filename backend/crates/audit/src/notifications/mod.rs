@@ -68,7 +68,12 @@ impl ExpiryStage {
 
     /// The stage reached at `now`, or none while the deadline is further off than the notice
     /// window. A deadline exactly on a threshold counts as reached.
-    pub fn reached(expires_at: Option<DateTime<Utc>>, now: DateTime<Utc>, notice_days: u32, warning_days: u32) -> Option<Self> {
+    pub fn reached(
+        expires_at: Option<DateTime<Utc>>,
+        now: DateTime<Utc>,
+        notice_days: u32,
+        warning_days: u32,
+    ) -> Option<Self> {
         let expires_at = expires_at?;
         if now >= expires_at {
             return Some(Self::Expired);
@@ -266,7 +271,9 @@ pub(crate) fn now_micros() -> DateTime<Utc> {
 
 pub async fn feed(db: &PgPool, owner: Uuid, unread_only: bool) -> Result<NotificationFeed, sqlx::Error> {
     let sql = if unread_only {
-        format!("SELECT {FEED_COLUMNS} FROM notifications WHERE owner_id = $1 AND read_at IS NULL ORDER BY created_at DESC")
+        format!(
+            "SELECT {FEED_COLUMNS} FROM notifications WHERE owner_id = $1 AND read_at IS NULL ORDER BY created_at DESC"
+        )
     } else {
         format!("SELECT {FEED_COLUMNS} FROM notifications WHERE owner_id = $1 ORDER BY created_at DESC")
     };
@@ -344,7 +351,10 @@ pub async fn mark_read_handler(
     Ok(ApiJson(mark_read(&state.db, user.owner_filter(), id).await?))
 }
 
-pub async fn mark_all_read_handler(State(state): State<AppState>, user: ConsoleUser) -> ApiResult<ApiJson<NotificationFeed>> {
+pub async fn mark_all_read_handler(
+    State(state): State<AppState>,
+    user: ConsoleUser,
+) -> ApiResult<ApiJson<NotificationFeed>> {
     Ok(ApiJson(mark_all_read(&state.db, user.owner_filter()).await?))
 }
 
@@ -421,7 +431,17 @@ mod tests {
         let keys: Vec<&String> = json.as_object().unwrap().keys().collect();
         assert_eq!(
             keys,
-            ["id", "kind", "stage", "severity", "credentialId", "credentialName", "providerName", "expiresAt", "createdAt"]
+            [
+                "id",
+                "kind",
+                "stage",
+                "severity",
+                "credentialId",
+                "credentialName",
+                "providerName",
+                "expiresAt",
+                "createdAt"
+            ]
         );
         assert_eq!(json["kind"], "CREDENTIAL_EXPIRY");
     }

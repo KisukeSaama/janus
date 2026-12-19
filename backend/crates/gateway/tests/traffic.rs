@@ -30,7 +30,12 @@ async fn refuses_a_call_without_application_credentials() {
 async fn refuses_an_unknown_bearer_token() {
     let janus = Janus::start(&[]);
     let reply = janus
-        .call(axum::http::Request::get("/gateway/billing/v1").header("authorization", "Bearer nope").body(Body::empty()).unwrap())
+        .call(
+            axum::http::Request::get("/gateway/billing/v1")
+                .header("authorization", "Bearer nope")
+                .body(Body::empty())
+                .unwrap(),
+        )
         .await;
     assert_eq!(reply.status, 401);
 }
@@ -166,7 +171,8 @@ async fn a_narrowed_grant_admits_only_its_path_and_methods() {
     assert_eq!(reply.status, 403);
     assert_eq!(reply.code(), "path_not_granted");
     assert_eq!(reply.json()["detail"], "This grant admits only /v1/invoices and what is under it");
-    let reply = janus.call(request(Method::DELETE, "/gateway/billing/v1/invoices/7").body(Body::empty()).unwrap()).await;
+    let reply =
+        janus.call(request(Method::DELETE, "/gateway/billing/v1/invoices/7").body(Body::empty()).unwrap()).await;
     assert_eq!(reply.status, 403);
     assert_eq!(reply.code(), "method_not_granted");
     assert_eq!(reply.json()["detail"], "This grant does not admit DELETE on this API");
@@ -237,10 +243,12 @@ async fn a_body_past_the_limit_is_refused() {
     let janus = Janus::start(&[("JANUS_MAX_REQUEST_BYTES", "16")]);
     let up = upstream(|_, _| ok_json("{}")).await;
     janus.billing(&up);
-    let declared = janus.call(request(Method::POST, "/gateway/billing/v1").body(Body::from(vec![b'x'; 64])).unwrap()).await;
+    let declared =
+        janus.call(request(Method::POST, "/gateway/billing/v1").body(Body::from(vec![b'x'; 64])).unwrap()).await;
     assert_eq!(declared.status, 413);
     let chunks = futures::stream::iter(vec![Ok::<_, std::io::Error>(bytes::Bytes::from(vec![b'x'; 64]))]);
-    let streamed = janus.call(request(Method::POST, "/gateway/billing/v1").body(Body::from_stream(chunks)).unwrap()).await;
+    let streamed =
+        janus.call(request(Method::POST, "/gateway/billing/v1").body(Body::from_stream(chunks)).unwrap()).await;
     assert_eq!(streamed.status, 413);
     assert_eq!(streamed.code(), "payload_too_large");
     assert_eq!(up.hits(), 0);
@@ -252,11 +260,21 @@ async fn an_identity_header_is_read_strictly() {
     let up = upstream(|_, _| ok_json("{}")).await;
     janus.billing(&up);
     let reply = janus
-        .call(request(Method::GET, "/gateway/billing/v1").header("x-janus-identity", "robot").body(Body::empty()).unwrap())
+        .call(
+            request(Method::GET, "/gateway/billing/v1")
+                .header("x-janus-identity", "robot")
+                .body(Body::empty())
+                .unwrap(),
+        )
         .await;
     assert_eq!(reply.status, 400);
     let reply = janus
-        .call(request(Method::GET, "/gateway/billing/v1").header("x-janus-identity", "ACCOUNT").body(Body::empty()).unwrap())
+        .call(
+            request(Method::GET, "/gateway/billing/v1")
+                .header("x-janus-identity", "ACCOUNT")
+                .body(Body::empty())
+                .unwrap(),
+        )
         .await;
     assert_eq!(reply.status, 403);
     assert_eq!(reply.code(), "connection_not_authorised");
@@ -386,7 +404,12 @@ async fn does_not_return_the_providers_session_or_authentication_headers() {
     let up = upstream(|_, _| {
         answer(
             200,
-            &[("set-cookie", "upstream=1"), ("www-authenticate", "Bearer"), ("x-janus-cache", "forged"), ("x-kept", "yes")],
+            &[
+                ("set-cookie", "upstream=1"),
+                ("www-authenticate", "Bearer"),
+                ("x-janus-cache", "forged"),
+                ("x-kept", "yes"),
+            ],
             "{}",
         )
     })
@@ -417,7 +440,10 @@ async fn scrubs_the_credential_out_of_anything_the_provider_echoes_back() {
 #[tokio::test]
 async fn restates_an_xml_answer_as_json_where_the_destination_asks_for_it() {
     let janus = Janus::start(&[]);
-    let up = upstream(|_, _| answer(200, &[("content-type", "application/xml"), ("etag", "\"v1\"")], "<invoice><id>7</id></invoice>")).await;
+    let up = upstream(|_, _| {
+        answer(200, &[("content-type", "application/xml"), ("etag", "\"v1\"")], "<invoice><id>7</id></invoice>")
+    })
+    .await;
     let mut fixture = janus.fixture("billing", &up.url, AuthType::Bearer);
     fixture.provider.normalize_json = true;
     janus.register(&fixture);
@@ -432,7 +458,11 @@ async fn restates_an_xml_answer_as_json_where_the_destination_asks_for_it() {
 // ---- the shared cache ----
 
 fn cacheable(_: usize, _: &Seen) -> axum::response::Response {
-    answer(200, &[("content-type", "application/json"), ("cache-control", "max-age=60"), ("etag", "\"v1\"")], "{\"n\":1}")
+    answer(
+        200,
+        &[("content-type", "application/json"), ("cache-control", "max-age=60"), ("etag", "\"v1\"")],
+        "{\"n\":1}",
+    )
 }
 
 #[tokio::test]
@@ -456,7 +486,12 @@ async fn a_caller_asking_for_a_fresh_copy_gets_one() {
     janus.billing(&up);
     janus.get("/gateway/billing/v1/plans").await;
     let reply = janus
-        .call(request(Method::GET, "/gateway/billing/v1/plans").header("cache-control", "no-cache").body(Body::empty()).unwrap())
+        .call(
+            request(Method::GET, "/gateway/billing/v1/plans")
+                .header("cache-control", "no-cache")
+                .body(Body::empty())
+                .unwrap(),
+        )
         .await;
     assert_eq!(reply.cache(), Some("MISS"));
     assert_eq!(up.hits(), 2);
@@ -527,7 +562,12 @@ async fn answers_a_callers_own_if_none_match_from_the_store() {
     janus.billing(&up);
     janus.get("/gateway/billing/v1/plans").await;
     let reply = janus
-        .call(request(Method::GET, "/gateway/billing/v1/plans").header("if-none-match", "W/\"v1\"").body(Body::empty()).unwrap())
+        .call(
+            request(Method::GET, "/gateway/billing/v1/plans")
+                .header("if-none-match", "W/\"v1\"")
+                .body(Body::empty())
+                .unwrap(),
+        )
         .await;
     assert_eq!(reply.status, 304);
     assert!(reply.body.is_empty());
@@ -541,7 +581,9 @@ async fn never_answers_a_range_from_the_store() {
     janus.billing(&up);
     janus.get("/gateway/billing/v1/plans").await;
     let reply = janus
-        .call(request(Method::GET, "/gateway/billing/v1/plans").header("range", "bytes=0-1").body(Body::empty()).unwrap())
+        .call(
+            request(Method::GET, "/gateway/billing/v1/plans").header("range", "bytes=0-1").body(Body::empty()).unwrap(),
+        )
         .await;
     assert_ne!(reply.cache(), Some("HIT"));
     assert_eq!(up.hits(), 2);

@@ -98,7 +98,9 @@ impl AppState {
             let Some(inner) = weak.upgrade() else { return };
             match event {
                 RegistryEvent::ApplicationChanged { application_id } => inner.api_keys.invalidate(*application_id),
-                RegistryEvent::AccountChanged { .. } | RegistryEvent::RecordsTransferred { .. } => inner.api_keys.clear(),
+                RegistryEvent::AccountChanged { .. } | RegistryEvent::RecordsTransferred { .. } => {
+                    inner.api_keys.clear()
+                }
                 _ => {}
             }
         });

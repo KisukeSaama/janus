@@ -4,9 +4,9 @@
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::State;
-use serde::Deserialize;
 use axum::routing::{delete, get, post};
 use janus_core::prelude::*;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -49,8 +49,11 @@ async fn approve(
     ApiPath(request): ApiPath<String>,
     body: Bytes,
 ) -> ApiResult<ApiJson<Decision>> {
-    let approval: Approval =
-        if body.iter().all(u8::is_ascii_whitespace) { Approval::default() } else { janus_core::extract::parse_json(&body)? };
+    let approval: Approval = if body.iter().all(u8::is_ascii_whitespace) {
+        Approval::default()
+    } else {
+        janus_core::extract::parse_json(&body)?
+    };
     let oauth = McpOAuth::from_state(&state);
     Ok(ApiJson(oauth::approve(&state, &oauth, &user, &request, &approval.capabilities).await?))
 }

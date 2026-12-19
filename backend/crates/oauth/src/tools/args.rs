@@ -99,11 +99,8 @@ fn names(spec: Spec) -> String {
 
 /// `McpTools.rejectUnknown`.
 pub fn reject_unknown(args: &Map<String, Value>, spec: Spec) -> Result<(), ToolFailure> {
-    let unknown: Vec<&str> = args
-        .keys()
-        .map(String::as_str)
-        .filter(|k| *k != "id" && !spec.iter().any(|(n, _)| n == k))
-        .collect();
+    let unknown: Vec<&str> =
+        args.keys().map(String::as_str).filter(|k| *k != "id" && !spec.iter().any(|(n, _)| n == k)).collect();
     if unknown.is_empty() {
         Ok(())
     } else {
@@ -256,7 +253,9 @@ mod tests {
         assert!(r.enabled);
         assert_eq!(r.limit, Some(12));
         let refused = request::<Record>(&map(json!({"enabled": true, "kind": "B"})), SPEC).unwrap_err();
-        assert!(matches!(refused, ToolFailure::Message(m) if m == "Argument 'kind' is missing or has an unusable value"));
+        assert!(
+            matches!(refused, ToolFailure::Message(m) if m == "Argument 'kind' is missing or has an unusable value")
+        );
         assert!(request::<Record>(&map(json!({"name": "x"})), SPEC).is_err(), "a primitive cannot be absent");
     }
 

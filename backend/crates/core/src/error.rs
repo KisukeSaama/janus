@@ -292,12 +292,8 @@ impl ApiError {
 
     /// 500 `internal_error`. The cause is logged with the correlation id and never quoted.
     pub fn internal(cause: impl Into<anyhow::Error>) -> Self {
-        Self::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            ErrorCode::InternalError,
-            "The request could not be completed",
-        )
-        .with_cause(cause)
+        Self::new(StatusCode::INTERNAL_SERVER_ERROR, ErrorCode::InternalError, "The request could not be completed")
+            .with_cause(cause)
     }
 
     /// Adds a response header (`Retry-After`, `WWW-Authenticate`, …).

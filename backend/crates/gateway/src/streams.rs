@@ -73,7 +73,11 @@ impl GraphQlStreams {
         Self { max_per_application, ids: AtomicU64::new(0), inner: Arc::default() }
     }
 
-    pub fn open(&self, admission: Admission, close: impl Fn() + Send + Sync + 'static) -> Result<Registration, Failure> {
+    pub fn open(
+        &self,
+        admission: Admission,
+        close: impl Fn() + Send + Sync + 'static,
+    ) -> Result<Registration, Failure> {
         let mut inner = self.inner.lock().unwrap();
         let count = inner.per_application.entry(admission.application_id).or_insert(0);
         if self.max_per_application > 0 && *count >= self.max_per_application {
@@ -232,7 +236,13 @@ mod tests {
     use super::*;
 
     fn admission(application_id: Uuid) -> Admission {
-        Admission { application_id, owner_id: Uuid::nil(), grant_id: Uuid::new_v4(), credential_id: Uuid::new_v4(), provider_id: Uuid::new_v4() }
+        Admission {
+            application_id,
+            owner_id: Uuid::nil(),
+            grant_id: Uuid::new_v4(),
+            credential_id: Uuid::new_v4(),
+            provider_id: Uuid::new_v4(),
+        }
     }
 
     #[test]

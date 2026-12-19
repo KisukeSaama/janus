@@ -8,16 +8,16 @@ pub mod provision;
 pub mod request;
 pub mod types;
 
+use axum::Router;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::get;
-use axum::Router;
 use janus_core::prelude::*;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::support::now;
-use model::{Credential, CredentialResponse, ProviderContract, CREDENTIAL_COLUMNS, PROVIDER_COLUMNS};
+use model::{CREDENTIAL_COLUMNS, Credential, CredentialResponse, PROVIDER_COLUMNS, ProviderContract};
 use request::CredentialRequest;
 use types::AuthType;
 
@@ -67,11 +67,12 @@ async fn create(
     let request = request.validated()?;
     let mut tx = state.db.begin().await?;
     let provider = provider(&mut tx, request.provider_id.unwrap_or_default()).await?;
-    let active: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM credentials WHERE provider_id = $1 AND owner_id = $2)")
-        .bind(provider.id)
-        .bind(user.id)
-        .fetch_one(&mut *tx)
-        .await?;
+    let active: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM credentials WHERE provider_id = $1 AND owner_id = $2)")
+            .bind(provider.id)
+            .bind(user.id)
+            .fetch_one(&mut *tx)
+            .await?;
     if active {
         return Err(ApiError::bad_request("This API is already active on your account"));
     }
@@ -80,7 +81,8 @@ async fn create(
         return Err(ApiError::bad_request("Credentials are required to activate this API"));
     }
     let strategy = provider.strategy().map_err(ApiError::bad_request)?;
-    let mut credential = Credential::new(user.id, &provider, &provider.slug, strategy, request.expires_at, request.enabled);
+    let mut credential =
+        Credential::new(user.id, &provider, &provider.slug, strategy, request.expires_at, request.enabled);
     credential.apply_connection(&provider.connection());
     // An anonymous destination reserves its path and stores nothing at it.
     if request.carries_secret() {
@@ -129,12 +131,22 @@ async fn update(
     if answered {
         state
             .audit
-            .record_admin(Some(&user), AuditAction::CredentialProvided, Some(credential.provider_id), Some(&credential.id.to_string()))
+            .record_admin(
+                Some(&user),
+                AuditAction::CredentialProvided,
+                Some(credential.provider_id),
+                Some(&credential.id.to_string()),
+            )
             .await?;
     }
     state
         .audit
-        .record_admin(Some(&user), AuditAction::CredentialUpdated, Some(credential.provider_id), Some(&credential.id.to_string()))
+        .record_admin(
+            Some(&user),
+            AuditAction::CredentialUpdated,
+            Some(credential.provider_id),
+            Some(&credential.id.to_string()),
+        )
         .await?;
     tx.commit().await?;
     // Stored responses are addressed by credential, and a rotated secret can mean a different
@@ -196,7 +208,11 @@ pub(crate) fn validate_secret(provider: &ProviderContract, request: &CredentialR
 }
 
 /// Writes the OAuth client an account connection exchanges with, when it needs one of its own.
-pub(crate) async fn store_connection_secret(state: &AppState, credential: &mut Credential, request: &CredentialRequest) -> ApiResult<()> {
+pub(crate) async fn store_connection_secret(
+    state: &AppState,
+    credential: &mut Credential,
+    request: &CredentialRequest,
+) -> ApiResult<()> {
     if !request.carries_connection_secret() {
         return Ok(());
     }

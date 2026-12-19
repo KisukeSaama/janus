@@ -467,9 +467,8 @@ mod tests {
     #[test]
     fn basic_credentials_encode_each_half_first() {
         use base64::Engine;
-        let decoded = |v: String| {
-            String::from_utf8(base64::engine::general_purpose::STANDARD.decode(v).unwrap()).unwrap()
-        };
+        let decoded =
+            |v: String| String::from_utf8(base64::engine::general_purpose::STANDARD.decode(v).unwrap()).unwrap();
         assert_eq!(decoded(TokenClientAuth::basic_credentials("client", "secret")), "client:secret");
         assert_eq!(decoded(TokenClientAuth::basic_credentials("id", "a+b/c=d e")), "id:a%2Bb%2Fc%3Dd+e");
         assert_eq!(decoded(TokenClientAuth::basic_credentials("ü:x", "s")), "%C3%BC%3Ax:s");

@@ -116,7 +116,11 @@ impl CredentialExpiryMonitor {
     }
 
     /// [`announce`] in its own transaction, committed.
-    pub async fn announce_committed(&self, audit: &AuditService, now: DateTime<Utc>) -> anyhow::Result<Vec<Notification>> {
+    pub async fn announce_committed(
+        &self,
+        audit: &AuditService,
+        now: DateTime<Utc>,
+    ) -> anyhow::Result<Vec<Notification>> {
         let mut tx = self.db.begin().await?;
         let raised = self.announce(&mut tx, audit, now).await?;
         tx.commit().await?;
@@ -225,7 +229,11 @@ impl CredentialExpiryMonitor {
 
     /// Withdraws every announcement the current dates no longer support, and gives its stage back so
     /// it can be made again if it becomes true again.
-    async fn withdraw_superseded(&self, tx: &mut Transaction<'static, Postgres>, now: DateTime<Utc>) -> anyhow::Result<()> {
+    async fn withdraw_superseded(
+        &self,
+        tx: &mut Transaction<'static, Postgres>,
+        now: DateTime<Utc>,
+    ) -> anyhow::Result<()> {
         let rows = sqlx::query_as::<_, StandingRow>(&format!(
             "SELECT n.id, n.credential_id, n.stage, n.expires_at, c.id AS current_id, \
              c.enabled AS current_enabled, c.expires_at AS current_expires_at \
@@ -377,11 +385,8 @@ mod tests {
         .unwrap();
 
         let recorder = Arc::new(Recorder::default());
-        let mailer = ExpiryMailer::new(
-            Some(recorder.clone() as Arc<dyn MailSender>),
-            settings(true, &[]),
-            chrono_tz::Tz::UTC,
-        );
+        let mailer =
+            ExpiryMailer::new(Some(recorder.clone() as Arc<dyn MailSender>), settings(true, &[]), chrono_tz::Tz::UTC);
         let monitor = CredentialExpiryMonitor::new(db.pool.clone(), T, mailer);
         let raised = monitor.sweep(&state.audit).await.unwrap();
         assert_eq!(raised.len(), 1);

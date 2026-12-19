@@ -6,10 +6,10 @@
 
 pub mod scope;
 
+use axum::Router;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::{get, put};
-use axum::Router;
 use chrono::{DateTime, Utc};
 use janus_core::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -203,7 +203,11 @@ pub(crate) struct BoundCredential {
 
 /// `Grant.bind`: refuses the two combinations that would make a grant mean something nobody
 /// stated. The owner check is the load-bearing one for the separation between people.
-pub(crate) fn bind(application: &BoundApplication, provider: &BoundProvider, credential: &BoundCredential) -> ApiResult<()> {
+pub(crate) fn bind(
+    application: &BoundApplication,
+    provider: &BoundProvider,
+    credential: &BoundCredential,
+) -> ApiResult<()> {
     if credential.provider_id != provider.id {
         return Err(ApiError::bad_request("Credential belongs to a different provider"));
     }
@@ -229,12 +233,13 @@ async fn resolve(conn: &mut PgConnection, owner: Uuid, request: &GrantRequest) -
         .fetch_optional(&mut *conn)
         .await?
         .ok_or_else(|| ApiError::not_found("Provider not found"))?;
-    let application: BoundApplication = sqlx::query_as("SELECT id, owner_id FROM applications WHERE id = $1 AND owner_id = $2")
-        .bind(request.application_id)
-        .bind(owner)
-        .fetch_optional(&mut *conn)
-        .await?
-        .ok_or_else(|| ApiError::not_found("Application not found"))?;
+    let application: BoundApplication =
+        sqlx::query_as("SELECT id, owner_id FROM applications WHERE id = $1 AND owner_id = $2")
+            .bind(request.application_id)
+            .bind(owner)
+            .fetch_optional(&mut *conn)
+            .await?
+            .ok_or_else(|| ApiError::not_found("Application not found"))?;
     let credential: BoundCredential =
         sqlx::query_as("SELECT provider_id, owner_id FROM credentials WHERE id = $1 AND owner_id = $2")
             .bind(request.credential_id)
@@ -276,7 +281,11 @@ async fn update_route(
     Ok(ApiJson(update(&state, &user, id, request).await?))
 }
 
-async fn delete_route(State(state): State<AppState>, user: ConsoleUser, ApiPath(id): ApiPath<Uuid>) -> ApiResult<StatusCode> {
+async fn delete_route(
+    State(state): State<AppState>,
+    user: ConsoleUser,
+    ApiPath(id): ApiPath<Uuid>,
+) -> ApiResult<StatusCode> {
     delete(&state, &user, id).await?;
     Ok(StatusCode::OK)
 }
@@ -336,7 +345,12 @@ pub async fn update(state: &AppState, user: &ConsoleUser, id: Uuid, request: Gra
 /// [`update`] for a caller who may change what a grant allows but not what it binds: the
 /// application, API and credential must be the ones stored, read under the row's lock, so a
 /// re-binding made meanwhile in the console is not quietly undone either.
-pub async fn update_scope(state: &AppState, user: &ConsoleUser, id: Uuid, request: GrantRequest) -> ApiResult<GrantResponse> {
+pub async fn update_scope(
+    state: &AppState,
+    user: &ConsoleUser,
+    id: Uuid,
+    request: GrantRequest,
+) -> ApiResult<GrantResponse> {
     update_grant(state, user, id, request, true).await
 }
 
@@ -356,7 +370,9 @@ async fn update_grant(
                 .bind(id)
                 .fetch_one(&mut *tx)
                 .await?;
-        if (request.application_id, request.provider_id, request.credential_id) != (Some(bound.0), Some(bound.1), Some(bound.2)) {
+        if (request.application_id, request.provider_id, request.credential_id)
+            != (Some(bound.0), Some(bound.1), Some(bound.2))
+        {
             return Err(ApiError::new(
                 StatusCode::CONFLICT,
                 ErrorCode::Conflict,
@@ -410,7 +426,10 @@ pub async fn delete(state: &AppState, user: &ConsoleUser, id: Uuid) -> ApiResult
     let mut tx = state.db.begin().await?;
     let grant = require(&mut tx, id, user.owner_filter()).await?;
     sqlx::query("DELETE FROM grants WHERE id = $1").bind(id).execute(&mut *tx).await?;
-    state.audit.record_admin(Some(user), AuditAction::GrantDeleted, Some(grant.provider_id), Some(&id.to_string())).await?;
+    state
+        .audit
+        .record_admin(Some(user), AuditAction::GrantDeleted, Some(grant.provider_id), Some(&id.to_string()))
+        .await?;
     tx.commit().await?;
     state.events.publish(RegistryEvent::GrantChanged {
         grant_id: id,
@@ -449,7 +468,10 @@ mod tests {
         let owner = Uuid::new_v4();
         let application = BoundApplication { id: Uuid::new_v4(), owner_id: owner };
         let other = BoundCredential { provider_id: Uuid::new_v4(), owner_id: owner };
-        assert_eq!(bind(&application, &provider, &other).unwrap_err().detail(), Some("Credential belongs to a different provider"));
+        assert_eq!(
+            bind(&application, &provider, &other).unwrap_err().detail(),
+            Some("Credential belongs to a different provider")
+        );
         let mine = BoundCredential { provider_id: provider.id, owner_id: owner };
         assert!(bind(&application, &provider, &mine).is_ok());
     }
@@ -458,7 +480,8 @@ mod tests {
     fn refuses_a_burst_without_an_allowance() {
         let request = GrantRequest { rate_limit_per_minute: Some(0), rate_limit_burst: Some(10), ..Default::default() };
         assert_eq!(request.quota().unwrap_err().code(), Some(ErrorCode::BadRequest));
-        let request = GrantRequest { rate_limit_per_minute: Some(60), rate_limit_burst: Some(10), ..Default::default() };
+        let request =
+            GrantRequest { rate_limit_per_minute: Some(60), rate_limit_burst: Some(10), ..Default::default() };
         assert_eq!(request.quota().unwrap(), (60, 10));
     }
 

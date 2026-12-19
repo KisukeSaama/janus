@@ -25,8 +25,7 @@ use uuid::Uuid;
 pub const MIN_USERNAME_LENGTH: usize = 6;
 
 const USERNAME_PATTERN: &str = "[a-z0-9][a-z0-9._-]{0,58}[a-z0-9]";
-static USERNAME: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(&format!("^(?:{USERNAME_PATTERN})$")).unwrap());
+static USERNAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!("^(?:{USERNAME_PATTERN})$")).unwrap());
 
 const COLUMNS: &str = "id, username, display_name, email, password_hash, role, enabled, password_changed_at, \
                        last_signed_in_at, created_at, updated_at";
@@ -59,10 +58,7 @@ pub struct AccountResponse {
     pub enabled: bool,
     #[serde(with = "janus_core::json::instant")]
     pub password_changed_at: DateTime<Utc>,
-    #[serde(
-        with = "janus_core::json::instant_opt",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(with = "janus_core::json::instant_opt", skip_serializing_if = "Option::is_none")]
     pub last_signed_in_at: Option<DateTime<Utc>>,
     #[serde(with = "janus_core::json::instant")]
     pub created_at: DateTime<Utc>,
@@ -124,21 +120,18 @@ impl AccountRequest {
         let email = self.email.as_deref().map(|e| e.trim().to_lowercase());
 
         let mut v = Validator::new();
-        v.not_blank("username", username.as_deref())
-            .size("username", username.as_deref(), 0, 60)
-            .pattern("username", username.as_deref(), &USERNAME, USERNAME_PATTERN);
-        v.not_blank("displayName", display_name.as_deref())
-            .size("displayName", display_name.as_deref(), 0, 120)
-            .check(
-                "displayName",
-                !display_name
-                    .as_deref()
-                    .is_some_and(|d| d.chars().any(|c| c.is_ascii_control())),
-                "must not contain control characters",
-            );
-        v.not_blank("email", email.as_deref())
-            .email("email", email.as_deref())
-            .size("email", email.as_deref(), 0, 200);
+        v.not_blank("username", username.as_deref()).size("username", username.as_deref(), 0, 60).pattern(
+            "username",
+            username.as_deref(),
+            &USERNAME,
+            USERNAME_PATTERN,
+        );
+        v.not_blank("displayName", display_name.as_deref()).size("displayName", display_name.as_deref(), 0, 120).check(
+            "displayName",
+            !display_name.as_deref().is_some_and(|d| d.chars().any(|c| c.is_ascii_control())),
+            "must not contain control characters",
+        );
+        v.not_blank("email", email.as_deref()).email("email", email.as_deref()).size("email", email.as_deref(), 0, 200);
         v.size("password", self.password.as_deref(), 0, 200);
         v.not_null("role", &self.role);
         v.size("currentPassword", self.current_password.as_deref(), 0, 200);
@@ -182,47 +175,32 @@ pub struct TransferQuery {
 
 /// Whether the caller may act on this account at all. A person always manages their own; beyond
 /// that, an administrator reaches ordinary accounts and a super administrator reaches everyone.
-pub fn guard_management(
-    caller: &ConsoleUser,
-    target_id: Uuid,
-    target_role: AccountRole,
-) -> ApiResult<()> {
+pub fn guard_management(caller: &ConsoleUser, target_id: Uuid, target_role: AccountRole) -> ApiResult<()> {
     if target_id == caller.id
         || caller.role == AccountRole::SuperAdmin
         || (caller.role == AccountRole::Admin && target_role == AccountRole::User)
     {
         return Ok(());
     }
-    Err(ApiError::bad_request(
-        "Only a super administrator manages administrator accounts",
-    ))
+    Err(ApiError::bad_request("Only a super administrator manages administrator accounts"))
 }
 
 /// Which roles the caller may hand out. Appointing a peer is allowed; appointing an arbiter is not.
 pub fn guard_appointment(caller: &ConsoleUser, role: AccountRole) -> ApiResult<()> {
-    if caller.role == AccountRole::SuperAdmin
-        || (caller.role == AccountRole::Admin && role != AccountRole::SuperAdmin)
+    if caller.role == AccountRole::SuperAdmin || (caller.role == AccountRole::Admin && role != AccountRole::SuperAdmin)
     {
         return Ok(());
     }
-    Err(ApiError::bad_request(
-        "Only a super administrator appoints a super administrator",
-    ))
+    Err(ApiError::bad_request("Only a super administrator appoints a super administrator"))
 }
 
 // --- handlers -----------------------------------------------------------------------------------
 
-pub async fn list(
-    State(state): State<AppState>,
-    _user: ConsoleUser,
-) -> ApiResult<ApiJson<Vec<AccountResponse>>> {
-    let rows =
-        sqlx::query_as::<_, Account>(&format!("SELECT {COLUMNS} FROM accounts ORDER BY username"))
-            .fetch_all(&state.db)
-            .await?;
-    Ok(ApiJson(
-        rows.into_iter().map(AccountResponse::from).collect(),
-    ))
+pub async fn list(State(state): State<AppState>, _user: ConsoleUser) -> ApiResult<ApiJson<Vec<AccountResponse>>> {
+    let rows = sqlx::query_as::<_, Account>(&format!("SELECT {COLUMNS} FROM accounts ORDER BY username"))
+        .fetch_all(&state.db)
+        .await?;
+    Ok(ApiJson(rows.into_iter().map(AccountResponse::from).collect()))
 }
 
 pub async fn create(
@@ -233,17 +211,13 @@ pub async fn create(
     let request = request.validate()?;
     guard_appointment(&user, request.role)?;
     if request.username.encode_utf16().count() < MIN_USERNAME_LENGTH {
-        return Err(ApiError::bad_request(format!(
-            "A username must be at least {MIN_USERNAME_LENGTH} characters"
-        )));
+        return Err(ApiError::bad_request(format!("A username must be at least {MIN_USERNAME_LENGTH} characters")));
     }
     if exists(&state, "username", &request.username).await? {
         return Err(ApiError::bad_request("That username is already taken"));
     }
     if exists(&state, "email", &request.email).await? {
-        return Err(ApiError::bad_request(
-            "That email address is already registered",
-        ));
+        return Err(ApiError::bad_request("That email address is already registered"));
     }
     let password = request.password.as_deref().unwrap_or("");
     policy::require_acceptable(&request.username, password)?;
@@ -263,15 +237,7 @@ pub async fn create(
     .bind(request.enabled)
     .fetch_one(&mut *tx)
     .await?;
-    state
-        .audit
-        .record_admin(
-            Some(&user),
-            AuditAction::AccountCreated,
-            None,
-            Some(&account.username),
-        )
-        .await?;
+    state.audit.record_admin(Some(&user), AuditAction::AccountCreated, None, Some(&account.username)).await?;
     tx.commit().await?;
     Ok(ApiJson(account.into()))
 }
@@ -305,9 +271,7 @@ pub async fn update(
         return Err(ApiError::bad_request("An account cannot disable itself"));
     }
     if account.email != request.email && exists_in(&mut tx, "email", &request.email).await? {
-        return Err(ApiError::bad_request(
-            "That email address is already registered",
-        ));
+        return Err(ApiError::bad_request("That email address is already registered"));
     }
 
     let new_password = request.password.as_deref().filter(|p| !p.trim().is_empty());
@@ -319,18 +283,11 @@ pub async fn update(
             // administrator resetting somebody else's cannot supply it and is not asked to.
             if account.id == user.id {
                 let proven = match request.current_password.as_deref() {
-                    Some(current) => {
-                        state
-                            .passwords
-                            .verify(current, &account.password_hash)
-                            .await
-                    }
+                    Some(current) => state.passwords.verify(current, &account.password_hash).await,
                     None => false,
                 };
                 if !proven {
-                    return Err(ApiError::bad_request(
-                        "The current password is required to change it",
-                    ));
+                    return Err(ApiError::bad_request("The current password is required to change it"));
                 }
             }
             policy::require_acceptable(&account.username, password)?;
@@ -367,55 +324,32 @@ pub async fn update(
         // already be signed in. Ended before the commit on purpose, as Java did: if the commit
         // failed, the cost is a sign-in, while the other order costs what this exists to prevent.
         // The caller's own session is spared, so changing your own password does not sign you out.
-        state
-            .sessions
-            .end_others(account.id, user.session_id.as_deref());
+        state.sessions.end_others(account.id, user.session_id.as_deref());
     }
     if new_hash.is_some() {
         state.passwords.clear_console_cache();
         state
             .audit
-            .record_admin(
-                Some(&user),
-                AuditAction::AccountPasswordChanged,
-                None,
-                Some(&account.username),
-            )
+            .record_admin(Some(&user), AuditAction::AccountPasswordChanged, None, Some(&account.username))
             .await?;
     }
-    state
-        .audit
-        .record_admin(
-            Some(&user),
-            AuditAction::AccountUpdated,
-            None,
-            Some(&account.username),
-        )
-        .await?;
+    state.audit.record_admin(Some(&user), AuditAction::AccountUpdated, None, Some(&account.username)).await?;
     tx.commit().await?;
 
     if new_hash.is_some() || role_changed || disabled {
-        state.events.publish(RegistryEvent::AccountChanged {
-            account_id: account.id,
-        });
+        state.events.publish(RegistryEvent::AccountChanged { account_id: account.id });
     }
     Ok(ApiJson(updated.into()))
 }
 
-pub async fn delete(
-    State(state): State<AppState>,
-    user: ConsoleUser,
-    ApiPath(id): ApiPath<Uuid>,
-) -> ApiResult<()> {
+pub async fn delete(State(state): State<AppState>, user: ConsoleUser, ApiPath(id): ApiPath<Uuid>) -> ApiResult<()> {
     let mut tx = state.db.begin().await?;
     let account = require(&mut tx, id).await?;
     guard_management(&user, account.id, account.role)?;
     if account.id == user.id {
         return Err(ApiError::bad_request("An account cannot delete itself"));
     }
-    if account.role == AccountRole::SuperAdmin
-        && is_last_enabled_super_admin(&mut tx, &account).await?
-    {
+    if account.role == AccountRole::SuperAdmin && is_last_enabled_super_admin(&mut tx, &account).await? {
         return Err(ApiError::bad_request(
             "This is the last super administrator; appoint another one before deleting this account",
         ));
@@ -429,25 +363,12 @@ pub async fn delete(
             held.describe()
         )));
     }
-    sqlx::query("DELETE FROM accounts WHERE id = $1")
-        .bind(account.id)
-        .execute(&mut *tx)
-        .await?;
-    state
-        .audit
-        .record_admin(
-            Some(&user),
-            AuditAction::AccountDeleted,
-            None,
-            Some(&account.username),
-        )
-        .await?;
+    sqlx::query("DELETE FROM accounts WHERE id = $1").bind(account.id).execute(&mut *tx).await?;
+    state.audit.record_admin(Some(&user), AuditAction::AccountDeleted, None, Some(&account.username)).await?;
     tx.commit().await?;
 
     state.sessions.end_all(account.id);
-    state.events.publish(RegistryEvent::AccountChanged {
-        account_id: account.id,
-    });
+    state.events.publish(RegistryEvent::AccountChanged { account_id: account.id });
     Ok(())
 }
 
@@ -460,17 +381,13 @@ pub async fn transfer(
     ApiQuery(query): ApiQuery<TransferQuery>,
 ) -> ApiResult<ApiJson<Holdings>> {
     if user.role != AccountRole::SuperAdmin {
-        return Err(ApiError::bad_request(
-            "Only a super administrator hands one account's records to another",
-        ));
+        return Err(ApiError::bad_request("Only a super administrator hands one account's records to another"));
     }
     let mut tx = state.db.begin().await?;
     let from = require(&mut tx, from_id).await?;
     let to = require(&mut tx, query.to).await?;
     if from.id == to.id {
-        return Err(ApiError::bad_request(
-            "An account cannot be handed its own records",
-        ));
+        return Err(ApiError::bad_request("An account cannot be handed its own records"));
     }
 
     let moved = holdings(&mut tx, from.id).await?;
@@ -485,9 +402,7 @@ pub async fn transfer(
     .fetch_optional(&mut *tx)
     .await?;
     if let Some(provider) = clash {
-        return Err(ApiError::bad_request(format!(
-            "The destination account already activated {provider}"
-        )));
+        return Err(ApiError::bad_request(format!("The destination account already activated {provider}")));
     }
 
     let applications: Vec<Uuid> = sqlx::query_scalar(
@@ -511,12 +426,7 @@ pub async fn transfer(
             Some(&user),
             AuditAction::AccountRecordsTransferred,
             None,
-            Some(&format!(
-                "{} -> {}: {}",
-                from.username,
-                to.username,
-                moved.describe()
-            )),
+            Some(&format!("{} -> {}: {}", from.username, to.username, moved.describe())),
         )
         .await?;
     tx.commit().await?;
@@ -524,20 +434,12 @@ pub async fn transfer(
     // A verified key carries the owner it was issued under, and the gateway resolves a slug inside
     // that owner's namespace: every cache keyed on these records has to let go of them.
     for application_id in applications {
-        state
-            .events
-            .publish(RegistryEvent::ApplicationChanged { application_id });
+        state.events.publish(RegistryEvent::ApplicationChanged { application_id });
     }
     for (credential_id, provider_id) in credentials {
-        state.events.publish(RegistryEvent::CredentialChanged {
-            credential_id,
-            provider_id: Some(provider_id),
-        });
+        state.events.publish(RegistryEvent::CredentialChanged { credential_id, provider_id: Some(provider_id) });
     }
-    state.events.publish(RegistryEvent::RecordsTransferred {
-        from_account: from.id,
-        to_account: to.id,
-    });
+    state.events.publish(RegistryEvent::RecordsTransferred { from_account: from.id, to_account: to.id });
     Ok(ApiJson(moved))
 }
 
@@ -557,11 +459,10 @@ async fn is_last_enabled_super_admin(tx: &mut PgConnection, account: &Account) -
     if !account.enabled {
         return Ok(false);
     }
-    let count: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM accounts WHERE role = $1 AND enabled")
-            .bind(AccountRole::SuperAdmin)
-            .fetch_one(&mut *tx)
-            .await?;
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM accounts WHERE role = $1 AND enabled")
+        .bind(AccountRole::SuperAdmin)
+        .fetch_one(&mut *tx)
+        .await?;
     Ok(count <= 1)
 }
 
@@ -583,20 +484,16 @@ async fn exists(state: &AppState, column: &'static str, value: &str) -> ApiResul
 }
 
 async fn exists_in(conn: &mut PgConnection, column: &'static str, value: &str) -> ApiResult<bool> {
-    Ok(sqlx::query_scalar(&format!(
-        "SELECT EXISTS (SELECT 1 FROM accounts WHERE {column} = $1)"
-    ))
-    .bind(value)
-    .fetch_one(&mut *conn)
-    .await?)
+    Ok(sqlx::query_scalar(&format!("SELECT EXISTS (SELECT 1 FROM accounts WHERE {column} = $1)"))
+        .bind(value)
+        .fetch_one(&mut *conn)
+        .await?)
 }
 
 /// `PasswordEncoder.encode`, whose refusal of a value over 72 bytes is an `IllegalArgumentException`.
 async fn encode(state: &AppState, password: &str) -> ApiResult<String> {
     if password.len() > 72 {
-        return Err(ApiError::bad_request(
-            "password cannot be more than 72 bytes",
-        ));
+        return Err(ApiError::bad_request("password cannot be more than 72 bytes"));
     }
     Ok(state.passwords.hash(password).await?)
 }
@@ -635,13 +532,8 @@ mod tests {
         assert!(guard_appointment(&admin, AccountRole::User).is_ok());
         let refused = guard_appointment(&admin, AccountRole::SuperAdmin).unwrap_err();
         assert_eq!(refused.status().as_u16(), 400);
-        assert_eq!(
-            refused.detail(),
-            Some("Only a super administrator appoints a super administrator")
-        );
-        assert!(
-            guard_appointment(&caller(AccountRole::SuperAdmin), AccountRole::SuperAdmin).is_ok()
-        );
+        assert_eq!(refused.detail(), Some("Only a super administrator appoints a super administrator"));
+        assert!(guard_appointment(&caller(AccountRole::SuperAdmin), AccountRole::SuperAdmin).is_ok());
         assert!(guard_appointment(&caller(AccountRole::User), AccountRole::User).is_err());
     }
 
@@ -661,9 +553,7 @@ mod tests {
 
     #[test]
     fn a_request_is_normalised_before_it_is_validated() {
-        let valid = request("  BOBBY6 ", Some(AccountRole::User))
-            .validate()
-            .unwrap();
+        let valid = request("  BOBBY6 ", Some(AccountRole::User)).validate().unwrap();
         assert_eq!(valid.username, "bobby6");
         assert_eq!(valid.display_name, "Someone");
         assert_eq!(valid.email, "bobby6@example.com");
@@ -676,10 +566,7 @@ mod tests {
         bad.email = Some("nope".into());
         let err = bad.validate().unwrap_err();
         let errors = err.errors().unwrap();
-        assert_eq!(
-            errors["username"],
-            format!("must match \"{USERNAME_PATTERN}\"")
-        );
+        assert_eq!(errors["username"], format!("must match \"{USERNAME_PATTERN}\""));
         assert_eq!(errors["displayName"], "must not contain control characters");
         assert_eq!(errors["email"], "must be a well-formed email address");
         assert_eq!(errors["role"], "must not be null");
@@ -693,22 +580,10 @@ mod tests {
 
     #[test]
     fn holdings_read_as_the_console_words_them() {
-        let held = Holdings {
-            services: 2,
-            apis: 0,
-        };
+        let held = Holdings { services: 2, apis: 0 };
         assert!(held.any());
         assert_eq!(held.describe(), "2 service(s) and 0 API(s)");
-        assert!(
-            !Holdings {
-                services: 0,
-                apis: 0
-            }
-            .any()
-        );
-        assert_eq!(
-            serde_json::to_value(held).unwrap(),
-            serde_json::json!({"services": 2, "apis": 0})
-        );
+        assert!(!Holdings { services: 0, apis: 0 }.any());
+        assert_eq!(serde_json::to_value(held).unwrap(), serde_json::json!({"services": 2, "apis": 0}));
     }
 }

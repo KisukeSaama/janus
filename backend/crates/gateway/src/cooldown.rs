@@ -98,7 +98,13 @@ fn memory_key(credential_id: Uuid, method: &str, decoded_path: &str, operation: 
 }
 
 impl IdentityMemory {
-    pub fn recall(&self, credential_id: Uuid, method: &str, decoded_path: &str, operation: Option<&str>) -> Option<Identity> {
+    pub fn recall(
+        &self,
+        credential_id: Uuid,
+        method: &str,
+        decoded_path: &str,
+        operation: Option<&str>,
+    ) -> Option<Identity> {
         let key = memory_key(credential_id, method, decoded_path, operation);
         let mut maps = self.maps.lock().unwrap();
         if let Some(found) = maps.0.get(&key) {
@@ -109,7 +115,14 @@ impl IdentityMemory {
         Some(found)
     }
 
-    pub fn remember(&self, credential_id: Uuid, method: &str, decoded_path: &str, operation: Option<&str>, identity: Identity) {
+    pub fn remember(
+        &self,
+        credential_id: Uuid,
+        method: &str,
+        decoded_path: &str,
+        operation: Option<&str>,
+        identity: Identity,
+    ) {
         let key = memory_key(credential_id, method, decoded_path, operation);
         let mut maps = self.maps.lock().unwrap();
         if maps.0.len() >= GENERATION {
@@ -208,7 +221,8 @@ mod tests {
 
     fn section(i: usize) -> String {
         // Letters only, so each is a distinct template rather than an identifier.
-        let letters: String = format!("{i:x}").chars().map(|c| (b'g' + c.to_digit(16).unwrap() as u8) as char).collect();
+        let letters: String =
+            format!("{i:x}").chars().map(|c| (b'g' + c.to_digit(16).unwrap() as u8) as char).collect();
         format!("/section{letters}/items")
     }
 

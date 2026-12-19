@@ -108,7 +108,12 @@ impl<'a> Lexer<'a> {
         match c {
             b'!' | b'$' | b'&' | b'(' | b')' | b':' | b'=' | b'@' | b'[' | b']' | b'{' | b'|' | b'}' => {
                 self.pos += 1;
-                Ok(Token { tok: Tok::Punct(&self.src[start..start + 1]), text: &self.src[start..start + 1], line, column })
+                Ok(Token {
+                    tok: Tok::Punct(&self.src[start..start + 1]),
+                    text: &self.src[start..start + 1],
+                    line,
+                    column,
+                })
             }
             b'.' => {
                 if b[start..].starts_with(b"...") {
@@ -205,18 +210,16 @@ impl<'a> Lexer<'a> {
                             i += 1;
                             break;
                         }
-                        b'\\' => {
-                            match b.get(i + 1) {
-                                Some(b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't') => i += 2,
-                                Some(b'u') => {
-                                    if b.len() < i + 6 || !b[i + 2..i + 6].iter().all(u8::is_ascii_hexdigit) {
-                                        return Err(syntax(&self.src[start..(i + 2).min(b.len())], line, column));
-                                    }
-                                    i += 6;
+                        b'\\' => match b.get(i + 1) {
+                            Some(b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't') => i += 2,
+                            Some(b'u') => {
+                                if b.len() < i + 6 || !b[i + 2..i + 6].iter().all(u8::is_ascii_hexdigit) {
+                                    return Err(syntax(&self.src[start..(i + 2).min(b.len())], line, column));
                                 }
-                                _ => return Err(syntax(&self.src[start..(i + 1).min(b.len())], line, column)),
+                                i += 6;
                             }
-                        }
+                            _ => return Err(syntax(&self.src[start..(i + 1).min(b.len())], line, column)),
+                        },
                         _ => i += 1,
                     }
                 }
@@ -238,7 +241,8 @@ struct Parser<'a> {
     depth: usize,
 }
 
-const TYPE_SYSTEM: &[&str] = &["schema", "scalar", "type", "interface", "union", "enum", "input", "directive", "extend"];
+const TYPE_SYSTEM: &[&str] =
+    &["schema", "scalar", "type", "interface", "union", "enum", "input", "directive", "extend"];
 const EXECUTABLE: &[&str] = &["query", "mutation", "subscription", "fragment"];
 
 /// Parses a document. An `Err` carries the sentence the caller reads.
@@ -580,7 +584,9 @@ mod tests {
 
     #[test]
     fn refuses_what_does_not_parse() {
-        for bad in ["{ viewer ", "miles davis", "", "{}", "query { a(b: ) }", "{ a } }", "\"unterminated", "{ a(x: 01) }"] {
+        for bad in
+            ["{ viewer ", "miles davis", "", "{}", "query { a(b: ) }", "{ a } }", "\"unterminated", "{ a(x: 01) }"]
+        {
             assert!(parse(bad).is_err(), "{bad}");
         }
         assert!(parse("{ viewer ").unwrap_err().contains("<EOF>"));

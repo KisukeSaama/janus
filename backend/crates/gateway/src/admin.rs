@@ -67,7 +67,10 @@ fn ratio(part: u64, whole: u64) -> f64 {
 pub async fn report(gateway: &Gateway) -> Result<Report, crate::failure::Failure> {
     let stats = gateway.cache.stats();
     let count = |status: CacheStatus| stats.outcomes.iter().find(|(n, _)| *n == status.name()).map_or(0, |(_, c)| *c);
-    let spared = count(CacheStatus::Hit) + count(CacheStatus::Stale) + count(CacheStatus::Revalidated) + count(CacheStatus::Coalesced);
+    let spared = count(CacheStatus::Hit)
+        + count(CacheStatus::Stale)
+        + count(CacheStatus::Revalidated)
+        + count(CacheStatus::Coalesced);
     let considered = spared + count(CacheStatus::Miss);
     let cache = CacheReport {
         enabled: stats.enabled,
@@ -117,7 +120,8 @@ pub async fn traffic(State(state): State<AppState>, _user: ConsoleUser) -> Respo
 pub async fn purge(State(state): State<AppState>, user: ConsoleUser) -> Response {
     let dropped = state.ext::<Gateway>().purge_cache();
     let stated = format!("{dropped} entries");
-    if let Err(err) = state.audit.record_admin(Some(&user), AuditAction::GatewayCachePurged, None, Some(&stated)).await {
+    if let Err(err) = state.audit.record_admin(Some(&user), AuditAction::GatewayCachePurged, None, Some(&stated)).await
+    {
         tracing::warn!(error = %err, "Could not journal a gateway cache purge");
     }
     Json(json!({"purged": dropped})).into_response()

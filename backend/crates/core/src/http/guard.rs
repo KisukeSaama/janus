@@ -55,7 +55,18 @@ mod tests {
 
     #[test]
     fn ambiguous_paths_are_refused() {
-        for path in ["", "//", "/api//admin", "/api/./admin", "/api/../admin", "/gateway/x/..", "/a\\b", "/a\tb", "/a b", "/a\x7f"] {
+        for path in [
+            "",
+            "//",
+            "/api//admin",
+            "/api/./admin",
+            "/api/../admin",
+            "/gateway/x/..",
+            "/a\\b",
+            "/a\tb",
+            "/a b",
+            "/a\x7f",
+        ] {
             assert!(is_ambiguous(path), "{path:?}");
         }
         for path in ["/", "/api/admin/session", "/gateway/x/a.b/c..d", "/x/%2e%2e/y", "/.well-known/x"] {

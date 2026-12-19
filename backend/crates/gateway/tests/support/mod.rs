@@ -66,10 +66,9 @@ pub fn answer(status: u16, headers: &[(&str, &str)], body: impl Into<Body>) -> R
     let mut response = Response::new(body.into());
     *response.status_mut() = StatusCode::from_u16(status).unwrap();
     for (name, value) in headers {
-        response.headers_mut().append(
-            axum::http::HeaderName::from_bytes(name.as_bytes()).unwrap(),
-            value.parse().unwrap(),
-        );
+        response
+            .headers_mut()
+            .append(axum::http::HeaderName::from_bytes(name.as_bytes()).unwrap(), value.parse().unwrap());
     }
     response
 }
@@ -178,10 +177,8 @@ impl Janus {
         application_tokens::install(&state, Arc::new(Tokens(tokens)));
         let registry = Arc::new(MemoryRegistry::default());
         let secrets = Arc::new(MemorySecrets::default());
-        let gateway = janus_gateway::install(
-            &state,
-            Gateway::new(&state.config.gateway, registry.clone(), secrets.clone()),
-        );
+        let gateway =
+            janus_gateway::install(&state, Gateway::new(&state.config.gateway, registry.clone(), secrets.clone()));
         let app = janus_core::http::app(state.clone(), janus_gateway::routes(), None);
         Self { state, gateway, registry, secrets, principal, app }
     }

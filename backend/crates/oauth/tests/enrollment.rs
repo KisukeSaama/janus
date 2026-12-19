@@ -38,11 +38,13 @@ async fn poll(w: &World, application: Uuid, device_code: &str) -> Reply {
 
 /// As if the device had waited its interval since its last poll.
 async fn wait_interval(w: &World, device_code: &str) {
-    sqlx::query("UPDATE application_enrollments SET last_polled_at = now() - interval '1 minute' WHERE device_code_hash = $1")
-        .bind(janus_oauth::digest(device_code))
-        .execute(&w.db.pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "UPDATE application_enrollments SET last_polled_at = now() - interval '1 minute' WHERE device_code_hash = $1",
+    )
+    .bind(janus_oauth::digest(device_code))
+    .execute(&w.db.pool)
+    .await
+    .unwrap();
 }
 
 async fn notifications(w: &World, owner: Uuid, kind: &str) -> Vec<(Option<String>, Option<String>)> {
@@ -77,17 +79,22 @@ async fn a_service_is_handed_its_key_once_through_the_device_flow() {
     assert_eq!(reply.body["verification_uri_complete"], format!("https://console.example.com/enroll?code={user_code}"));
     assert_eq!(reply.body["expires_in"], 900);
     assert_eq!(reply.body["interval"], 5);
-    assert_eq!(w.count("SELECT count(*) FROM audit_events WHERE owner_id = $1 AND action = 'ENROLLMENT_REQUESTED'", ana.id).await, 1);
+    assert_eq!(
+        w.count("SELECT count(*) FROM audit_events WHERE owner_id = $1 AND action = 'ENROLLMENT_REQUESTED'", ana.id)
+            .await,
+        1
+    );
 
     // Nobody has decided: pending, then too fast.
     assert_eq!(error(&poll(&w, app, &device_code).await), "authorization_pending");
     let fast = poll(&w, app, &device_code).await;
     assert_eq!(error(&fast), "slow_down", "{}", fast.text);
-    let interval: i32 = sqlx::query_scalar("SELECT poll_interval_seconds FROM application_enrollments WHERE application_id = $1")
-        .bind(app)
-        .fetch_one(&w.db.pool)
-        .await
-        .unwrap();
+    let interval: i32 =
+        sqlx::query_scalar("SELECT poll_interval_seconds FROM application_enrollments WHERE application_id = $1")
+            .bind(app)
+            .fetch_one(&w.db.pool)
+            .await
+            .unwrap();
     assert_eq!(interval, 10, "RFC 8628 §3.5: five seconds more");
 
     // The console shows what asked, to its owner only, under the code with or without its dash.
@@ -104,11 +111,18 @@ async fn a_service_is_handed_its_key_once_through_the_device_flow() {
     assert!(!view.text.contains(&device_code));
     let theirs = w.console(&bob, Method::GET, &format!("/api/admin/enrollments/{user_code}"), None).await;
     assert_eq!(theirs.status, StatusCode::NOT_FOUND);
-    assert_eq!(w.console(&bob, Method::POST, &format!("/api/admin/enrollments/{user_code}/approve"), None).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        w.console(&bob, Method::POST, &format!("/api/admin/enrollments/{user_code}/approve"), None).await.status,
+        StatusCode::NOT_FOUND
+    );
 
     let approved = w.console(&ana, Method::POST, &format!("/api/admin/enrollments/{user_code}/approve"), None).await;
     assert_eq!(approved.status, StatusCode::NO_CONTENT, "{}", approved.text);
-    assert_eq!(w.count("SELECT count(*) FROM audit_events WHERE owner_id = $1 AND action = 'ENROLLMENT_APPROVED'", ana.id).await, 1);
+    assert_eq!(
+        w.count("SELECT count(*) FROM audit_events WHERE owner_id = $1 AND action = 'ENROLLMENT_APPROVED'", ana.id)
+            .await,
+        1
+    );
     let again = w.console(&ana, Method::POST, &format!("/api/admin/enrollments/{user_code}/approve"), None).await;
     assert_eq!(again.status, StatusCode::CONFLICT);
 
@@ -121,10 +135,15 @@ async fn a_service_is_handed_its_key_once_through_the_device_flow() {
     assert!(key.starts_with("jns_"));
     assert_eq!(delivered.body["client_id"], app.to_string());
     assert!(delivered.body["access_token"].as_str().unwrap().starts_with("jnt_"));
-    let signed_in = w.form("/oauth/token", &format!("grant_type=client_credentials&client_id={app}&client_secret={key}")).await;
+    let signed_in =
+        w.form("/oauth/token", &format!("grant_type=client_credentials&client_id={app}&client_secret={key}")).await;
     assert_eq!(signed_in.status, StatusCode::OK, "the delivered key is the service's key: {}", signed_in.text);
     let enrolled: Option<chrono::DateTime<chrono::Utc>> =
-        sqlx::query_scalar("SELECT enrolled_at FROM applications WHERE id = $1").bind(app).fetch_one(&w.db.pool).await.unwrap();
+        sqlx::query_scalar("SELECT enrolled_at FROM applications WHERE id = $1")
+            .bind(app)
+            .fetch_one(&w.db.pool)
+            .await
+            .unwrap();
     assert!(enrolled.is_some());
     let told = notifications(&w, ana.id, "ENROLLMENT_DELIVERED").await;
     assert_eq!(told.len(), 1);
@@ -135,7 +154,11 @@ async fn a_service_is_handed_its_key_once_through_the_device_flow() {
     // Presented again: refused, journalled each time, and the owner told once.
     assert_eq!(error(&poll(&w, app, &device_code).await), "invalid_grant");
     assert_eq!(error(&poll(&w, app, &device_code).await), "invalid_grant");
-    assert_eq!(w.count("SELECT count(*) FROM audit_events WHERE owner_id = $1 AND action = 'ENROLLMENT_REPLAYED'", ana.id).await, 2);
+    assert_eq!(
+        w.count("SELECT count(*) FROM audit_events WHERE owner_id = $1 AND action = 'ENROLLMENT_REPLAYED'", ana.id)
+            .await,
+        2
+    );
     assert_eq!(notifications(&w, ana.id, "ENROLLMENT_REPLAYED").await.len(), 1);
 
     // A service that already has its key asking again is worth a word to its owner.
@@ -158,14 +181,19 @@ async fn a_denied_or_expired_enrolment_is_answered_once() {
     assert_eq!(error(&poll(&w, app, &device_code).await), "access_denied");
     assert_eq!(error(&poll(&w, app, &device_code).await), "invalid_grant");
     assert_eq!(notifications(&w, ana.id, "ENROLLMENT_REPLAYED").await.len(), 1);
-    assert_eq!(w.count("SELECT count(*) FROM audit_events WHERE owner_id = $1 AND action = 'ENROLLMENT_DENIED'", ana.id).await, 1);
+    assert_eq!(
+        w.count("SELECT count(*) FROM audit_events WHERE owner_id = $1 AND action = 'ENROLLMENT_DENIED'", ana.id).await,
+        1
+    );
 
     let (device_code, user_code) = asked(&w, app).await;
-    sqlx::query("UPDATE application_enrollments SET expires_at = now() - interval '1 second' WHERE device_code_hash = $1")
-        .bind(janus_oauth::digest(&device_code))
-        .execute(&w.db.pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "UPDATE application_enrollments SET expires_at = now() - interval '1 second' WHERE device_code_hash = $1",
+    )
+    .bind(janus_oauth::digest(&device_code))
+    .execute(&w.db.pool)
+    .await
+    .unwrap();
     let gone = w.console(&ana, Method::GET, &format!("/api/admin/enrollments/{user_code}"), None).await;
     assert_eq!(gone.status, StatusCode::OK, "{}", gone.text);
     assert_eq!(gone.body["status"], "expired");
@@ -175,7 +203,8 @@ async fn a_denied_or_expired_enrolment_is_answered_once() {
     assert_eq!(unknown.body["code"], "not_found");
     assert_eq!(error(&poll(&w, app, &device_code).await), "expired_token");
     assert_eq!(error(&poll(&w, app, &device_code).await), "invalid_grant");
-    let key_untouched: i64 = w.count("SELECT count(*) FROM applications WHERE id = $1 AND enrolled_at IS NULL", app).await;
+    let key_untouched: i64 =
+        w.count("SELECT count(*) FROM applications WHERE id = $1 AND enrolled_at IS NULL", app).await;
     assert_eq!(key_untouched, 1);
     w.done().await;
 }
@@ -201,8 +230,14 @@ async fn two_enrolments_at_once_are_a_contest_nobody_wins_until_one_is_denied() 
         .await,
         1
     );
-    assert_eq!(w.console(&ana, Method::POST, &format!("/api/admin/enrollments/{second}/deny"), None).await.status, StatusCode::NO_CONTENT);
-    assert_eq!(w.console(&ana, Method::POST, &format!("/api/admin/enrollments/{first}/approve"), None).await.status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        w.console(&ana, Method::POST, &format!("/api/admin/enrollments/{second}/deny"), None).await.status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        w.console(&ana, Method::POST, &format!("/api/admin/enrollments/{first}/approve"), None).await.status,
+        StatusCode::NO_CONTENT
+    );
     w.done().await;
 }
 
@@ -295,7 +330,8 @@ async fn of_two_approved_enrolments_only_the_first_collected_gets_a_key() {
         1
     );
     // The service that collected first keeps working.
-    let signed_in = w.form("/oauth/token", &format!("grant_type=client_credentials&client_id={app}&client_secret={key}")).await;
+    let signed_in =
+        w.form("/oauth/token", &format!("grant_type=client_credentials&client_id={app}&client_secret={key}")).await;
     assert_eq!(signed_in.status, StatusCode::OK, "{}", signed_in.text);
     // And the closed one is a replay from now on.
     assert_eq!(error(&poll(&w, app, &second).await), "invalid_grant");
@@ -320,7 +356,8 @@ async fn a_key_is_still_handed_over_when_its_journal_line_cannot_be_written() {
     assert_eq!(delivered.status, StatusCode::OK, "{}", delivered.text);
     let key = delivered.body["client_secret"].as_str().unwrap().to_string();
     assert!(delivered.body["access_token"].as_str().unwrap().starts_with("jnt_"));
-    let signed_in = w.form("/oauth/token", &format!("grant_type=client_credentials&client_id={app}&client_secret={key}")).await;
+    let signed_in =
+        w.form("/oauth/token", &format!("grant_type=client_credentials&client_id={app}&client_secret={key}")).await;
     assert_eq!(signed_in.status, StatusCode::OK, "{}", signed_in.text);
     w.done().await;
 }
@@ -331,7 +368,12 @@ async fn somebody_hammering_a_service_identifier_raises_one_alert_an_hour() {
     let ana = w.console_account(AccountRole::User).await;
     let app = w.application_of(ana.id, "orders").await;
     let other = w.application_of(ana.id, "billing").await;
-    sqlx::query("UPDATE applications SET enrolled_at = now() WHERE id IN ($1, $2)").bind(app).bind(other).execute(&w.db.pool).await.unwrap();
+    sqlx::query("UPDATE applications SET enrolled_at = now() WHERE id IN ($1, $2)")
+        .bind(app)
+        .bind(other)
+        .execute(&w.db.pool)
+        .await
+        .unwrap();
 
     // Anybody who knows the identifier can ask; nobody has to be told five times.
     let mut codes = Vec::new();
@@ -339,7 +381,11 @@ async fn somebody_hammering_a_service_identifier_raises_one_alert_an_hour() {
         codes.push(asked(&w, app).await.1);
     }
     assert_eq!(notifications(&w, ana.id, "ENROLLMENT_REQUESTED_AGAIN").await.len(), 1);
-    assert_eq!(w.count("SELECT count(*) FROM audit_events WHERE owner_id = $1 AND action = 'ENROLLMENT_REQUESTED'", ana.id).await, 3);
+    assert_eq!(
+        w.count("SELECT count(*) FROM audit_events WHERE owner_id = $1 AND action = 'ENROLLMENT_REQUESTED'", ana.id)
+            .await,
+        3
+    );
     for code in &codes {
         let refused = w.console(&ana, Method::POST, &format!("/api/admin/enrollments/{code}/approve"), None).await;
         assert_eq!(refused.status, StatusCode::CONFLICT);
@@ -354,7 +400,11 @@ async fn somebody_hammering_a_service_identifier_raises_one_alert_an_hour() {
     // Another service is another alert, and so is the same one an hour later.
     asked(&w, other).await;
     assert_eq!(notifications(&w, ana.id, "ENROLLMENT_REQUESTED_AGAIN").await.len(), 2);
-    sqlx::query("UPDATE notifications SET created_at = now() - interval '61 minutes' WHERE owner_id = $1").bind(ana.id).execute(&w.db.pool).await.unwrap();
+    sqlx::query("UPDATE notifications SET created_at = now() - interval '61 minutes' WHERE owner_id = $1")
+        .bind(ana.id)
+        .execute(&w.db.pool)
+        .await
+        .unwrap();
     asked(&w, app).await;
     assert_eq!(notifications(&w, ana.id, "ENROLLMENT_REQUESTED_AGAIN").await.len(), 3);
     w.done().await;
@@ -369,7 +419,9 @@ async fn the_ceiling_on_waiting_enrolments_holds_when_they_arrive_at_once() {
         .map(|_| {
             let state = w.state.clone();
             tokio::spawn(async move {
-                janus_oauth::enrollment::authorize_device(&state, Some(&app.to_string()), "203.0.113.9", None).await.is_ok()
+                janus_oauth::enrollment::authorize_device(&state, Some(&app.to_string()), "203.0.113.9", None)
+                    .await
+                    .is_ok()
             })
         })
         .collect();

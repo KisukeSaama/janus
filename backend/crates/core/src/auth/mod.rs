@@ -169,11 +169,7 @@ impl<S: Send + Sync> FromRequestParts<S> for ConsoleUser {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
-        parts
-            .extensions
-            .get::<ConsoleUser>()
-            .cloned()
-            .ok_or_else(|| crate::http::admin::not_signed_in(&parts.headers))
+        parts.extensions.get::<ConsoleUser>().cloned().ok_or_else(|| crate::http::admin::not_signed_in(&parts.headers))
     }
 }
 

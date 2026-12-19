@@ -349,11 +349,10 @@ impl SecretDeletionQueue {
 
     /// The scheduled pass: the 100 oldest queued deletions.
     pub async fn retry_pending(&self) -> Result<(), sqlx::Error> {
-        let rows: Vec<(Uuid, String)> = sqlx::query_as(
-            "SELECT id, secret_path FROM pending_secret_deletions ORDER BY created_at ASC LIMIT 100",
-        )
-        .fetch_all(&self.db)
-        .await?;
+        let rows: Vec<(Uuid, String)> =
+            sqlx::query_as("SELECT id, secret_path FROM pending_secret_deletions ORDER BY created_at ASC LIMIT 100")
+                .fetch_all(&self.db)
+                .await?;
         self.destroy(rows).await;
         Ok(())
     }

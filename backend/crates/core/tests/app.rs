@@ -102,11 +102,25 @@ async fn ambiguous_paths_are_refused_with_a_correlation_id() {
 #[tokio::test]
 async fn a_safe_correlation_id_is_echoed_and_an_unsafe_one_replaced() {
     let app = offline_app(&[]);
-    let r = send(&app, request(Method::GET, "/actuator/health/liveness").header("x-correlation-id", "abc-123").body(Body::empty()).unwrap()).await;
+    let r = send(
+        &app,
+        request(Method::GET, "/actuator/health/liveness")
+            .header("x-correlation-id", "abc-123")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
     assert_eq!(r.status, StatusCode::OK);
     assert_eq!(r.body, json!({"status": "UP"}));
     assert_eq!(r.headers["x-janus-correlation-id"], "abc-123");
-    let r = send(&app, request(Method::GET, "/actuator/health/liveness").header("x-correlation-id", "a b").body(Body::empty()).unwrap()).await;
+    let r = send(
+        &app,
+        request(Method::GET, "/actuator/health/liveness")
+            .header("x-correlation-id", "a b")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
     assert_ne!(r.headers["x-janus-correlation-id"], "a b");
 }
 
@@ -117,7 +131,11 @@ async fn anonymous_admin_requests_are_told_to_sign_in() {
     assert_problem(&r, 401, "not_signed_in");
     assert_eq!(r.headers["www-authenticate"], "Basic realm=\"Janus\", charset=\"UTF-8\"");
     // A page gets no challenge, so the browser shows no dialog.
-    let r = send(&app, request(Method::GET, "/api/admin/probe").header("sec-fetch-mode", "cors").body(Body::empty()).unwrap()).await;
+    let r = send(
+        &app,
+        request(Method::GET, "/api/admin/probe").header("sec-fetch-mode", "cors").body(Body::empty()).unwrap(),
+    )
+    .await;
     assert_problem(&r, 401, "not_signed_in");
     assert!(r.headers.get("www-authenticate").is_none());
     // Unknown admin paths are refused before routing, exactly like known ones.
@@ -139,10 +157,18 @@ async fn admin_responses_carry_csrf_cookie_and_security_headers() {
     assert_eq!(r.headers["x-content-type-options"], "nosniff");
     assert_eq!(r.headers["cache-control"], "no-cache, no-store, max-age=0, must-revalidate");
     // A request that already holds the cookie is not given another.
-    let r = send(&app, request(Method::GET, "/api/admin/probe").header("cookie", "XSRF-TOKEN=abc").body(Body::empty()).unwrap()).await;
+    let r = send(
+        &app,
+        request(Method::GET, "/api/admin/probe").header("cookie", "XSRF-TOKEN=abc").body(Body::empty()).unwrap(),
+    )
+    .await;
     assert!(r.set_cookie("XSRF-TOKEN").is_none());
     // Behind a TLS-terminating proxy the cookie is Secure.
-    let r = send(&app, request(Method::GET, "/api/admin/probe").header("x-forwarded-proto", "https").body(Body::empty()).unwrap()).await;
+    let r = send(
+        &app,
+        request(Method::GET, "/api/admin/probe").header("x-forwarded-proto", "https").body(Body::empty()).unwrap(),
+    )
+    .await;
     assert!(r.set_cookie("XSRF-TOKEN").unwrap().ends_with("; Secure"));
 }
 
@@ -151,7 +177,10 @@ async fn a_write_without_the_csrf_token_is_refused_before_anything_else() {
     let app = offline_app(&[]);
     let r = send(
         &app,
-        request(Method::POST, "/api/admin/session").header("content-type", "application/json").body(json_body(json!({}))).unwrap(),
+        request(Method::POST, "/api/admin/session")
+            .header("content-type", "application/json")
+            .body(json_body(json!({})))
+            .unwrap(),
     )
     .await;
     assert_problem(&r, 401, "not_signed_in");
@@ -175,14 +204,24 @@ async fn validation_and_body_refusals_use_the_problem_shape() {
     let csrf = |b: axum::http::request::Builder| b.header("cookie", "XSRF-TOKEN=t").header("x-xsrf-token", "t");
     let r = send(
         &app,
-        csrf(request(Method::POST, "/api/admin/session")).header("content-type", "application/json").body(json_body(json!({"username": " "}))).unwrap(),
+        csrf(request(Method::POST, "/api/admin/session"))
+            .header("content-type", "application/json")
+            .body(json_body(json!({"username": " "})))
+            .unwrap(),
     )
     .await;
     assert_problem(&r, 400, "validation_failed");
     assert_eq!(r.body["errors"], json!({"username": "must not be blank", "password": "must not be blank"}));
     assert_eq!(r.body["instance"], "/api/admin/session");
 
-    let r = send(&app, csrf(request(Method::POST, "/api/admin/session")).header("content-type", "application/json").body(Body::from("{")).unwrap()).await;
+    let r = send(
+        &app,
+        csrf(request(Method::POST, "/api/admin/session"))
+            .header("content-type", "application/json")
+            .body(Body::from("{"))
+            .unwrap(),
+    )
+    .await;
     assert_problem(&r, 400, "malformed_body");
     let r = send(&app, csrf(request(Method::POST, "/api/admin/session")).body(Body::from("x")).unwrap()).await;
     assert_problem(&r, 415, "unsupported_media_type");
@@ -196,7 +235,8 @@ async fn internal_errors_say_nothing_about_themselves() {
         get(|| async { Err::<(), _>(ApiError::internal(anyhow::anyhow!("secret internals"))) }),
     );
     // Bypass authentication by asking through the oauth chain instead, which is open.
-    let routes = routes.route("/oauth/fail", get(|| async { Err::<(), _>(ApiError::internal(anyhow::anyhow!("secret internals"))) }));
+    let routes = routes
+        .route("/oauth/fail", get(|| async { Err::<(), _>(ApiError::internal(anyhow::anyhow!("secret internals"))) }));
     let app = janus_core::http::app(state, routes, None);
     let r = send(&app, request(Method::GET, "/oauth/fail").body(Body::empty()).unwrap()).await;
     assert_problem(&r, 500, "internal_error");
@@ -209,7 +249,11 @@ async fn backend_paths_never_fall_back_to_the_console() {
     let app = offline_app(&[]);
     for path in ["/oauth/nothing", "/.well-known/nothing", "/gateway/"] {
         let r = send(&app, request(Method::POST, path).body(Body::empty()).unwrap()).await;
-        assert!(r.status == StatusCode::NOT_FOUND || r.status == StatusCode::METHOD_NOT_ALLOWED, "{path}: {}", r.status);
+        assert!(
+            r.status == StatusCode::NOT_FOUND || r.status == StatusCode::METHOD_NOT_ALLOWED,
+            "{path}: {}",
+            r.status
+        );
         assert_eq!(r.headers["content-type"], "application/problem+json", "{path}");
     }
     let r = send(&app, request(Method::GET, "/oauth/nothing").body(Body::empty()).unwrap()).await;
@@ -234,7 +278,11 @@ async fn the_gateway_chain_answers_preflights_and_refuses_bare_options() {
     assert_eq!(r.headers["access-control-max-age"], "600");
     let r = send(&app, request(Method::OPTIONS, "/gateway/x/y").body(Body::empty()).unwrap()).await;
     assert_problem(&r, 401, "authentication_required");
-    let r = send(&app, request(Method::GET, "/gateway/x/y").header("content-length", "99999999").body(Body::empty()).unwrap()).await;
+    let r = send(
+        &app,
+        request(Method::GET, "/gateway/x/y").header("content-length", "99999999").body(Body::empty()).unwrap(),
+    )
+    .await;
     assert_problem(&r, 413, "payload_too_large");
 }
 
@@ -242,10 +290,21 @@ async fn the_gateway_chain_answers_preflights_and_refuses_bare_options() {
 async fn the_client_address_comes_from_trusted_proxies_only() {
     let app = offline_app(&[]);
     // The router sees 127.0.0.1 as the peer: a trusted proxy, so the header is believed.
-    let r = send(&app, request(Method::GET, "/gateway/x/y").header("x-forwarded-for", "6.6.6.6, 198.51.100.4").body(Body::empty()).unwrap()).await;
+    let r = send(
+        &app,
+        request(Method::GET, "/gateway/x/y")
+            .header("x-forwarded-for", "6.6.6.6, 198.51.100.4")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
     assert_eq!(r.body, "198.51.100.4");
     let app = offline_app(&[("JANUS_TRUSTED_PROXIES", "10.0.0.0/8")]);
-    let r = send(&app, request(Method::GET, "/gateway/x/y").header("x-forwarded-for", "198.51.100.4").body(Body::empty()).unwrap()).await;
+    let r = send(
+        &app,
+        request(Method::GET, "/gateway/x/y").header("x-forwarded-for", "198.51.100.4").body(Body::empty()).unwrap(),
+    )
+    .await;
     assert_eq!(r.body, "127.0.0.1");
 }
 
@@ -260,7 +319,11 @@ async fn the_per_address_ceiling_refuses_with_retry_after() {
     assert_problem(&r, 429, "rate_limit_client");
     assert_eq!(r.headers["retry-after"], "1");
     // Another address has its own bucket; health is never metered.
-    let r = send(&app, request(Method::GET, "/gateway/x/y").header("x-forwarded-for", "198.51.100.9").body(Body::empty()).unwrap()).await;
+    let r = send(
+        &app,
+        request(Method::GET, "/gateway/x/y").header("x-forwarded-for", "198.51.100.9").body(Body::empty()).unwrap(),
+    )
+    .await;
     assert_eq!(r.status, StatusCode::OK);
 }
 
@@ -278,7 +341,11 @@ async fn admin_cors_admits_only_the_console_origin() {
     .await;
     assert_eq!(r.status, StatusCode::OK);
     assert_eq!(r.headers["access-control-allow-origin"], "https://console.example");
-    let r = send(&app, request(Method::GET, "/api/admin/probe").header("origin", "https://evil.example").body(Body::empty()).unwrap()).await;
+    let r = send(
+        &app,
+        request(Method::GET, "/api/admin/probe").header("origin", "https://evil.example").body(Body::empty()).unwrap(),
+    )
+    .await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
     assert_eq!(r.body, "Invalid CORS request");
 }
@@ -292,9 +359,13 @@ async fn mcp_without_a_token_is_challenged() {
         r.headers["www-authenticate"],
         "Bearer resource_metadata=\"https://janus.example/.well-known/oauth-protected-resource/mcp\", scope=\"janus\""
     );
-    let r = send(&app, request(Method::POST, "/mcp").header("authorization", "Bearer nope").body(Body::empty()).unwrap()).await;
+    let r =
+        send(&app, request(Method::POST, "/mcp").header("authorization", "Bearer nope").body(Body::empty()).unwrap())
+            .await;
     assert!(r.headers["www-authenticate"].to_str().unwrap().ends_with(", error=\"invalid_token\""));
-    let r = send(&app, request(Method::POST, "/mcp").header("origin", "https://evil.example").body(Body::empty()).unwrap()).await;
+    let r =
+        send(&app, request(Method::POST, "/mcp").header("origin", "https://evil.example").body(Body::empty()).unwrap())
+            .await;
     assert_problem(&r, 403, "forbidden");
 }
 
@@ -306,7 +377,9 @@ async fn online() -> Option<(TestDb, AppState, Router)> {
         testing::config(&[("JANUS_MAX_AUTH_FAILURES", "3"), ("JANUS_ADMIN_EMAIL", "ops@example.com")]),
         db.pool.clone(),
     );
-    janus_core::auth::bootstrap::initialize(&state.db, &state.passwords, PASSWORD, &state.config.admin.email).await.unwrap();
+    janus_core::auth::bootstrap::initialize(&state.db, &state.passwords, PASSWORD, &state.config.admin.email)
+        .await
+        .unwrap();
     let routes = Router::new()
         .route("/api/admin/probe", get(|user: ConsoleUser| async move { ApiJson(json!({"user": user.username})) }))
         .route("/api/admin/accounts", get(|| async { "accounts" }));
@@ -317,18 +390,24 @@ async fn online() -> Option<(TestDb, AppState, Router)> {
 #[tokio::test]
 async fn bootstrap_sets_the_password_once_and_adopts_name_and_address() {
     let Some((db, state, _)) = online().await else { return };
-    let (username, email, hash): (String, String, String) =
-        sqlx::query_as("SELECT username, email, password_hash FROM accounts WHERE id = '00000000-0000-0000-0000-000000000001'")
-            .fetch_one(&db.pool)
-            .await
-            .unwrap();
+    let (username, email, hash): (String, String, String) = sqlx::query_as(
+        "SELECT username, email, password_hash FROM accounts WHERE id = '00000000-0000-0000-0000-000000000001'",
+    )
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
     assert_eq!(username, "kisuke");
     assert_eq!(email, "ops@example.com");
     assert!(hash.starts_with("$2a$"), "{hash}");
     // A second start reads nothing.
-    let again = janus_core::auth::bootstrap::initialize(&state.db, &state.passwords, "Other-Passw0rd", "x@example.com").await.unwrap();
+    let again = janus_core::auth::bootstrap::initialize(&state.db, &state.passwords, "Other-Passw0rd", "x@example.com")
+        .await
+        .unwrap();
     assert!(!again);
-    let after: String = sqlx::query_scalar("SELECT password_hash FROM accounts WHERE username = 'kisuke'").fetch_one(&db.pool).await.unwrap();
+    let after: String = sqlx::query_scalar("SELECT password_hash FROM accounts WHERE username = 'kisuke'")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
     assert_eq!(after, hash);
     db.drop().await;
 }
@@ -338,7 +417,11 @@ async fn the_console_signs_in_like_the_java_one() {
     let Some((db, state, app)) = online().await else { return };
 
     // 1. Who am I? Nobody — but the CSRF cookie is now in place.
-    let r = send(&app, request(Method::GET, "/api/admin/session").header("sec-fetch-mode", "cors").body(Body::empty()).unwrap()).await;
+    let r = send(
+        &app,
+        request(Method::GET, "/api/admin/session").header("sec-fetch-mode", "cors").body(Body::empty()).unwrap(),
+    )
+    .await;
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
     assert_eq!(r.body["detail"], "Not signed in");
     assert_eq!(r.body["title"], "Unauthorized");
@@ -380,7 +463,10 @@ async fn the_console_signs_in_like_the_java_one() {
     assert!(set.ends_with("; Path=/; HttpOnly; SameSite=Strict"), "{set}");
     let session = r.cookie("JANUS_SESSION").unwrap();
     let signed_in: Option<chrono::DateTime<chrono::Utc>> =
-        sqlx::query_scalar("SELECT last_signed_in_at FROM accounts WHERE username = 'kisuke'").fetch_one(&db.pool).await.unwrap();
+        sqlx::query_scalar("SELECT last_signed_in_at FROM accounts WHERE username = 'kisuke'")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
     assert!(signed_in.is_some());
     let actor: String = sqlx::query_scalar("SELECT actor_label FROM audit_events WHERE action = 'ACCOUNT_SIGNED_IN'")
         .fetch_one(&db.pool)
@@ -390,22 +476,36 @@ async fn the_console_signs_in_like_the_java_one() {
 
     let cookies = format!("XSRF-TOKEN={csrf}; JANUS_SESSION={session}");
     // 4. The session answers.
-    let r = send(&app, request(Method::GET, "/api/admin/session").header("cookie", &cookies).body(Body::empty()).unwrap()).await;
+    let r =
+        send(&app, request(Method::GET, "/api/admin/session").header("cookie", &cookies).body(Body::empty()).unwrap())
+            .await;
     assert_eq!(r.status, StatusCode::OK);
     assert_eq!(r.body["username"], "kisuke");
-    let r = send(&app, request(Method::GET, "/api/admin/probe").header("cookie", &cookies).body(Body::empty()).unwrap()).await;
+    let r =
+        send(&app, request(Method::GET, "/api/admin/probe").header("cookie", &cookies).body(Body::empty()).unwrap())
+            .await;
     assert_eq!(r.body, json!({"user": "kisuke"}));
 
     // 5. Signed in, a write without the token is forbidden rather than unauthenticated.
-    let r = send(&app, request(Method::DELETE, "/api/admin/session").header("cookie", &cookies).body(Body::empty()).unwrap()).await;
+    let r = send(
+        &app,
+        request(Method::DELETE, "/api/admin/session").header("cookie", &cookies).body(Body::empty()).unwrap(),
+    )
+    .await;
     assert_problem(&r, 403, "forbidden");
 
     // 6. Unknown paths under the admin API are 404 problems once signed in; wrong methods 405.
-    let r = send(&app, request(Method::GET, "/api/admin/nothing").header("cookie", &cookies).body(Body::empty()).unwrap()).await;
+    let r =
+        send(&app, request(Method::GET, "/api/admin/nothing").header("cookie", &cookies).body(Body::empty()).unwrap())
+            .await;
     assert_problem(&r, 404, "not_found");
     let r = send(
         &app,
-        request(Method::PUT, "/api/admin/session").header("cookie", &cookies).header("x-xsrf-token", &csrf).body(Body::empty()).unwrap(),
+        request(Method::PUT, "/api/admin/session")
+            .header("cookie", &cookies)
+            .header("x-xsrf-token", &csrf)
+            .body(Body::empty())
+            .unwrap(),
     )
     .await;
     assert_problem(&r, 405, "method_not_supported");
@@ -414,11 +514,17 @@ async fn the_console_signs_in_like_the_java_one() {
     // 7. Sign out ends it on the server.
     let r = send(
         &app,
-        request(Method::DELETE, "/api/admin/session").header("cookie", &cookies).header("x-xsrf-token", &csrf).body(Body::empty()).unwrap(),
+        request(Method::DELETE, "/api/admin/session")
+            .header("cookie", &cookies)
+            .header("x-xsrf-token", &csrf)
+            .body(Body::empty())
+            .unwrap(),
     )
     .await;
     assert_eq!(r.status, StatusCode::NO_CONTENT);
-    let r = send(&app, request(Method::GET, "/api/admin/probe").header("cookie", &cookies).body(Body::empty()).unwrap()).await;
+    let r =
+        send(&app, request(Method::GET, "/api/admin/probe").header("cookie", &cookies).body(Body::empty()).unwrap())
+            .await;
     assert_problem(&r, 401, "not_signed_in");
     assert!(state.sessions.is_empty());
     db.drop().await;
@@ -427,7 +533,14 @@ async fn the_console_signs_in_like_the_java_one() {
 #[tokio::test]
 async fn basic_authentication_works_and_is_throttled() {
     let Some((db, _state, app)) = online().await else { return };
-    let r = send(&app, request(Method::GET, "/api/admin/probe").header("authorization", basic("kisuke", PASSWORD)).body(Body::empty()).unwrap()).await;
+    let r = send(
+        &app,
+        request(Method::GET, "/api/admin/probe")
+            .header("authorization", basic("kisuke", PASSWORD))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
     assert_eq!(r.status, StatusCode::OK);
     assert_eq!(r.body, json!({"user": "kisuke"}));
     // Basic needs no CSRF token.
@@ -442,14 +555,35 @@ async fn basic_authentication_works_and_is_throttled() {
     .await;
     assert_eq!(r.status, StatusCode::OK);
     // A super administrator reaches the accounts API.
-    let r = send(&app, request(Method::GET, "/api/admin/accounts").header("authorization", basic("kisuke", PASSWORD)).body(Body::empty()).unwrap()).await;
+    let r = send(
+        &app,
+        request(Method::GET, "/api/admin/accounts")
+            .header("authorization", basic("kisuke", PASSWORD))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
     assert_eq!(r.status, StatusCode::OK);
 
     for _ in 0..3 {
-        let r = send(&app, request(Method::GET, "/api/admin/probe").header("authorization", basic("kisuke", "nope")).body(Body::empty()).unwrap()).await;
+        let r = send(
+            &app,
+            request(Method::GET, "/api/admin/probe")
+                .header("authorization", basic("kisuke", "nope"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
         assert_problem(&r, 401, "not_signed_in");
     }
-    let r = send(&app, request(Method::GET, "/api/admin/probe").header("authorization", basic("kisuke", PASSWORD)).body(Body::empty()).unwrap()).await;
+    let r = send(
+        &app,
+        request(Method::GET, "/api/admin/probe")
+            .header("authorization", basic("kisuke", PASSWORD))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
     assert_problem(&r, 429, "authentication_throttled");
     let retry: u64 = r.headers["retry-after"].to_str().unwrap().parse().unwrap();
     assert!(retry > 800);
@@ -481,12 +615,33 @@ async fn roles_are_enforced_by_the_route_table() {
     .execute(&db.pool)
     .await
     .unwrap();
-    let r = send(&app, request(Method::GET, "/api/admin/accounts").header("authorization", basic("ana", PASSWORD)).body(Body::empty()).unwrap()).await;
+    let r = send(
+        &app,
+        request(Method::GET, "/api/admin/accounts")
+            .header("authorization", basic("ana", PASSWORD))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
     assert_problem(&r, 403, "forbidden");
-    let r = send(&app, request(Method::GET, "/api/admin/probe").header("authorization", basic("ana", PASSWORD)).body(Body::empty()).unwrap()).await;
+    let r = send(
+        &app,
+        request(Method::GET, "/api/admin/probe")
+            .header("authorization", basic("ana", PASSWORD))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
     assert_eq!(r.body, json!({"user": "ana"}));
     sqlx::query("UPDATE accounts SET enabled = FALSE WHERE username = 'ana'").execute(&db.pool).await.unwrap();
-    let r = send(&app, request(Method::GET, "/api/admin/probe").header("authorization", basic("ana", PASSWORD)).body(Body::empty()).unwrap()).await;
+    let r = send(
+        &app,
+        request(Method::GET, "/api/admin/probe")
+            .header("authorization", basic("ana", PASSWORD))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
     assert_problem(&r, 401, "not_signed_in");
     db.drop().await;
 }
@@ -567,10 +722,11 @@ async fn gateway_records_are_batched_without_losing_any() {
         task.await.unwrap();
     }
     state.audit.drain().await;
-    let written: i64 = sqlx::query_scalar("SELECT count(DISTINCT correlation_id) FROM audit_events WHERE action = 'GATEWAY_REQUEST'")
-        .fetch_one(&db.pool)
-        .await
-        .unwrap();
+    let written: i64 =
+        sqlx::query_scalar("SELECT count(DISTINCT correlation_id) FROM audit_events WHERE action = 'GATEWAY_REQUEST'")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
     assert_eq!(written, 2999);
     type Row = (
         String,
@@ -600,13 +756,33 @@ async fn gateway_records_are_batched_without_losing_any() {
     let app = Some(application.to_string());
     assert_eq!(
         row("corr-15").await,
-        ("APPLICATION".into(), app.clone(), None, Some(owner), "DENIED".into(), None, Some("GET".into()),
-         Some("/gateway/x/15".into()), None, Some("MISS".into()))
+        (
+            "APPLICATION".into(),
+            app.clone(),
+            None,
+            Some(owner),
+            "DENIED".into(),
+            None,
+            Some("GET".into()),
+            Some("/gateway/x/15".into()),
+            None,
+            Some("MISS".into())
+        )
     );
     assert_eq!(
         row("corr-8").await,
-        ("APPLICATION".into(), app, None, Some(owner), "SUCCESS".into(), Some(provider), Some("GET".into()),
-         Some("/gateway/x/8".into()), Some(200), None)
+        (
+            "APPLICATION".into(),
+            app,
+            None,
+            Some(owner),
+            "SUCCESS".into(),
+            Some(provider),
+            Some("GET".into()),
+            Some("/gateway/x/8".into()),
+            Some(200),
+            None
+        )
     );
     db.drop().await;
 }

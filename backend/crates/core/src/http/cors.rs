@@ -78,7 +78,9 @@ pub enum CorsOutcome {
 
 /// `CorsUtils.isPreFlightRequest`.
 pub fn is_preflight(method: &Method, headers: &HeaderMap) -> bool {
-    method == Method::OPTIONS && headers.contains_key(header::ORIGIN) && headers.contains_key(header::ACCESS_CONTROL_REQUEST_METHOD)
+    method == Method::OPTIONS
+        && headers.contains_key(header::ORIGIN)
+        && headers.contains_key(header::ACCESS_CONTROL_REQUEST_METHOD)
 }
 
 /// `CorsUtils.isCorsRequest`: an `Origin` that differs from the request's own scheme, host, port.
@@ -91,7 +93,9 @@ pub fn is_cors_request(headers: &HeaderMap, secure: bool) -> bool {
     let (host, port) = split_host(host_header);
     let port = port.unwrap_or(default_port(scheme));
     let origin_port = origin.port().unwrap_or(default_port(origin.scheme()));
-    !(origin.scheme() == scheme && origin.host_str().is_some_and(|h| h.eq_ignore_ascii_case(host)) && origin_port == port)
+    !(origin.scheme() == scheme
+        && origin.host_str().is_some_and(|h| h.eq_ignore_ascii_case(host))
+        && origin_port == port)
 }
 
 fn split_host(host: &str) -> (&str, Option<u16>) {
@@ -125,7 +129,11 @@ pub fn process(policy: Option<&CorsPolicy>, method: &Method, headers: &HeaderMap
     let mut out = vary();
     let preflight = is_preflight(method, headers);
     let Some(policy) = policy.filter(|_| is_cors_request(headers, secure)) else {
-        return if preflight { CorsOutcome::Respond((StatusCode::OK, out).into_response()) } else { CorsOutcome::Continue(out) };
+        return if preflight {
+            CorsOutcome::Respond((StatusCode::OK, out).into_response())
+        } else {
+            CorsOutcome::Continue(out)
+        };
     };
     let origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()).unwrap_or("");
     let origin_allowed = match &policy.origins {
@@ -136,7 +144,12 @@ pub fn process(policy: Option<&CorsPolicy>, method: &Method, headers: &HeaderMap
         return reject(out);
     }
     let asked_method = if preflight {
-        headers.get(header::ACCESS_CONTROL_REQUEST_METHOD).and_then(|v| v.to_str().ok()).unwrap_or("").trim().to_string()
+        headers
+            .get(header::ACCESS_CONTROL_REQUEST_METHOD)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .trim()
+            .to_string()
     } else {
         method.as_str().to_string()
     };
@@ -173,7 +186,10 @@ pub fn process(policy: Option<&CorsPolicy>, method: &Method, headers: &HeaderMap
         out.insert(header::ACCESS_CONTROL_MAX_AGE, HeaderValue::from(policy.max_age));
     }
     if !policy.exposed_headers.is_empty() {
-        out.insert(header::ACCESS_CONTROL_EXPOSE_HEADERS, HeaderValue::from_str(&policy.exposed_headers.join(", ")).unwrap());
+        out.insert(
+            header::ACCESS_CONTROL_EXPOSE_HEADERS,
+            HeaderValue::from_str(&policy.exposed_headers.join(", ")).unwrap(),
+        );
     }
     if preflight { CorsOutcome::Respond((StatusCode::OK, out).into_response()) } else { CorsOutcome::Continue(out) }
 }

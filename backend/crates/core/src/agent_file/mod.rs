@@ -43,12 +43,11 @@ pub async fn render_at(
         return Ok(rendered(file::placeholder(&origin, today)));
     };
     let owner = user.owner_filter();
-    let name: Option<String> =
-        sqlx::query_scalar("SELECT name FROM applications WHERE id = $1 AND owner_id = $2")
-            .bind(application_id)
-            .bind(owner)
-            .fetch_optional(&state.db)
-            .await?;
+    let name: Option<String> = sqlx::query_scalar("SELECT name FROM applications WHERE id = $1 AND owner_id = $2")
+        .bind(application_id)
+        .bind(owner)
+        .fetch_optional(&state.db)
+        .await?;
     let Some(name) = name else {
         return Err(ApiError::not_found("Application not found"));
     };
@@ -79,28 +78,17 @@ pub async fn render_at(
 }
 
 fn rendered(target: file::Target) -> AgentFile {
-    AgentFile {
-        file_name: file::FILE_NAME.to_string(),
-        content: file::render(&target),
-        api_count: target.apis.len(),
-    }
+    AgentFile { file_name: file::FILE_NAME.to_string(), content: file::render(&target), api_count: target.apis.len() }
 }
 
 /// `janus.public-url` without its trailing slash.
 fn origin(public_url: &str) -> String {
-    public_url
-        .strip_suffix('/')
-        .unwrap_or(public_url)
-        .to_string()
+    public_url.strip_suffix('/').unwrap_or(public_url).to_string()
 }
 
 /// `String.CASE_INSENSITIVE_ORDER`: character by character, upper-cased then lower-cased.
 fn case_insensitive(a: &str, b: &str) -> std::cmp::Ordering {
-    let fold = |c: char| {
-        c.to_uppercase()
-            .flat_map(char::to_lowercase)
-            .collect::<String>()
-    };
+    let fold = |c: char| c.to_uppercase().flat_map(char::to_lowercase).collect::<String>();
     let left = a.chars().map(fold);
     let right = b.chars().map(fold);
     left.cmp(right)
@@ -126,14 +114,9 @@ const OPERATIONS: [&str; 3] = ["QUERY", "MUTATION", "SUBSCRIPTION"];
 
 impl LiveGrant {
     fn into_api(self) -> file::Api {
-        let methods: Vec<String> = split(self.allowed_methods.as_deref())
-            .iter()
-            .map(|m| m.to_uppercase())
-            .collect();
-        let operations: Vec<String> = split(self.graphql_operations.as_deref())
-            .iter()
-            .map(|o| o.to_uppercase())
-            .collect();
+        let methods: Vec<String> = split(self.allowed_methods.as_deref()).iter().map(|m| m.to_uppercase()).collect();
+        let operations: Vec<String> =
+            split(self.graphql_operations.as_deref()).iter().map(|o| o.to_uppercase()).collect();
         let mut root_fields: Vec<String> = split(self.graphql_root_fields.as_deref());
         root_fields.sort();
         root_fields.dedup();
@@ -142,11 +125,7 @@ impl LiveGrant {
             slug: self.slug,
             normalize_json: self.normalize_json,
             path_prefix: self.path_prefix.filter(|p| !p.trim().is_empty()),
-            methods: KNOWN_METHODS
-                .iter()
-                .filter(|k| methods.iter().any(|m| m == *k))
-                .map(|k| k.to_string())
-                .collect(),
+            methods: KNOWN_METHODS.iter().filter(|k| methods.iter().any(|m| m == *k)).map(|k| k.to_string()).collect(),
             connected: self.connected,
             graphql_path: self.graphql_path,
             graphql_operations: OPERATIONS
@@ -162,12 +141,7 @@ impl LiveGrant {
 /// `GrantScope.split`: comma separated, blanks dropped, each part trimmed.
 fn split(value: Option<&str>) -> Vec<String> {
     value
-        .map(|v| {
-            v.split(',')
-                .filter(|p| !p.trim().is_empty())
-                .map(|p| p.trim().to_string())
-                .collect()
-        })
+        .map(|v| v.split(',').filter(|p| !p.trim().is_empty()).map(|p| p.trim().to_string()).collect())
         .unwrap_or_default()
 }
 

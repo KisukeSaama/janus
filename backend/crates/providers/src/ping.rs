@@ -260,9 +260,10 @@ mod tests {
         assert_eq!(reason_for(&wrapped(ResolveFailure::Blocked)), PingReason::Blocked);
         let unresolved = ResolveFailure::Unresolved(std::io::Error::other("nx"));
         assert_eq!(reason_for(&wrapped(unresolved)), PingReason::Unresolved);
-        let tls = std::io::Error::new(std::io::ErrorKind::InvalidData, rustls::Error::InvalidCertificate(
-            rustls::CertificateError::Expired,
-        ));
+        let tls = std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            rustls::Error::InvalidCertificate(rustls::CertificateError::Expired),
+        );
         assert_eq!(reason_for(&wrapped(tls)), PingReason::TlsFailed);
         let refused = std::io::Error::new(std::io::ErrorKind::ConnectionRefused, "connection refused");
         assert_eq!(reason_for(&wrapped(refused)), PingReason::Unreachable);

@@ -50,18 +50,15 @@ pub struct SmtpSender {
 
 impl SmtpSender {
     pub fn new(config: &MailConfig) -> anyhow::Result<Self> {
-        let tls = if config.starttls {
-            Tls::Opportunistic(TlsParameters::new(config.host.clone())?)
-        } else {
-            Tls::None
-        };
-        let mut builder = AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(config.host.clone())
-            .port(config.port)
-            .tls(tls);
+        let tls =
+            if config.starttls { Tls::Opportunistic(TlsParameters::new(config.host.clone())?) } else { Tls::None };
+        let mut builder =
+            AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(config.host.clone()).port(config.port).tls(tls);
         if config.auth
             && let Some(username) = &config.username
         {
-            builder = builder.credentials(Credentials::new(username.clone(), config.password.clone().unwrap_or_default()));
+            builder =
+                builder.credentials(Credentials::new(username.clone(), config.password.clone().unwrap_or_default()));
         }
         Ok(Self { transport: builder.build() })
     }
@@ -140,7 +137,9 @@ impl ExpiryMailer {
         // Spring only builds a sender once spring.mail.host is set. Saying so is more useful than an
         // obscure failure on the one morning the message mattered.
         let Some(sender) = &self.sender else {
-            tracing::warn!("Expiry mail is enabled but no mail sender is configured; set spring.mail.host to enable it");
+            tracing::warn!(
+                "Expiry mail is enabled but no mail sender is configured; set spring.mail.host to enable it"
+            );
             return 0;
         };
 
@@ -171,13 +170,21 @@ impl ExpiryMailer {
         sent
     }
 
-    async fn deliver(&self, sender: &dyn MailSender, to: Vec<String>, about: &[Notification], now: DateTime<Utc>) -> bool {
+    async fn deliver(
+        &self,
+        sender: &dyn MailSender,
+        to: Vec<String>,
+        about: &[Notification],
+        now: DateTime<Utc>,
+    ) -> bool {
         let mail = self.compose(to, about, now);
         match sender.send(&mail).await {
             Ok(()) => true,
             Err(err) => {
                 // Logged without the address, which is somebody's identity, and without stopping.
-                tracing::error!("Could not send an expiry notification; the announcements remain in the console: {err}");
+                tracing::error!(
+                    "Could not send an expiry notification; the announcements remain in the console: {err}"
+                );
                 false
             }
         }
@@ -203,11 +210,8 @@ impl ExpiryMailer {
         items.sort_by(|a, b| b.stage.cmp(&a.stage).then(a.expires_at.cmp(&b.expires_at)));
         for item in items {
             let days = ExpiryStage::days_remaining(item.expires_at, now);
-            let when = if days < 0 {
-                format!("expired {} day(s) ago", -days)
-            } else {
-                format!("expires in {days} day(s)")
-            };
+            let when =
+                if days < 0 { format!("expired {} day(s) ago", -days) } else { format!("expires in {days} day(s)") };
             let label = if item.stage == ExpiryStage::Expired { "EXPIRED" } else { "DUE" };
             let date = item.expires_at.with_timezone(&self.zone).format("%Y-%m-%d");
             text.push_str(&format!(
@@ -351,8 +355,7 @@ pub(crate) mod tests {
     async fn sends_nothing_when_nobody_is_configured_to_be_told() {
         let ada = owner("ada");
         let recorder = Arc::new(Recorder::default());
-        let mailer =
-            ExpiryMailer::new(Some(recorder.clone() as Arc<dyn MailSender>), settings(false, &[]), Tz::UTC);
+        let mailer = ExpiryMailer::new(Some(recorder.clone() as Arc<dyn MailSender>), settings(false, &[]), Tz::UTC);
         assert_eq!(mailer.deliver_all(std::slice::from_ref(&ada), &[announcement(&ada, "ada-key", 5)], now()).await, 0);
         assert!(recorder.sent.lock().unwrap().is_empty());
     }
@@ -390,7 +393,9 @@ pub(crate) mod tests {
     async fn the_subject_names_what_is_due() {
         let ada = owner("ada");
         let recorder = Arc::new(Recorder::default());
-        mailer(&recorder, &[]).deliver_all(std::slice::from_ref(&ada), &[announcement(&ada, "ada-key", 5)], now()).await;
+        mailer(&recorder, &[])
+            .deliver_all(std::slice::from_ref(&ada), &[announcement(&ada, "ada-key", 5)], now())
+            .await;
         let sent = recorder.sent.lock().unwrap();
         assert_eq!(sent[0].subject, "[Janus] ada-key expires in 5 day(s)");
         assert_eq!(sent[0].from, "janus@localhost");

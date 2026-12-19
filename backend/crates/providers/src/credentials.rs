@@ -72,7 +72,12 @@ impl CredentialRow {
 
     /// `adoptProviderStrategy(previousType, previousConnection)`, where both are the provider's
     /// values before the edit and `provider` is the provider after it.
-    pub fn adopt_provider_strategy(&mut self, previous_type: AuthType, previous_connection: &Connection, provider: &ProviderRow) {
+    pub fn adopt_provider_strategy(
+        &mut self,
+        previous_type: AuthType,
+        previous_connection: &Connection,
+        provider: &ProviderRow,
+    ) {
         // describe(name, strategyOf(provider), expiresAt, enabled)
         let kind = provider.auth_type;
         self.auth_type = kind;
@@ -86,7 +91,8 @@ impl CredentialRow {
         self.token_scopes = if kind.exchanged() { blank_to_null(provider.token_scopes.as_deref()) } else { None };
         self.token_client_auth =
             if kind.exchanged() { Some(provider.token_client_auth.unwrap_or(TokenClientAuth::Basic)) } else { None };
-        self.client_id_header = if kind.exchanged() { blank_to_null(provider.client_id_header.as_deref()) } else { None };
+        self.client_id_header =
+            if kind.exchanged() { blank_to_null(provider.client_id_header.as_deref()) } else { None };
         let signature = provider.signature();
         let s = signature.as_ref();
         self.signature_algorithm = s.and_then(|s| s.algorithm);

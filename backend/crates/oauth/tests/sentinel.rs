@@ -46,13 +46,38 @@ const SENTINEL_TYPED: &str = "sentinel-user:SENTINEL-typed-basic-41d2";
 /// Every tool this suite drives. Checked against `mcp/tools.json` with or without a database, and
 /// against what the suite really called when it runs.
 const COVERED: [&str; 21] = [
-    "whoami", "list_apis", "get_api", "create_api", "update_api", "delete_api", "ping_api", "list_apps", "create_app",
-    "update_app", "delete_app", "list_credentials", "list_grants", "create_grant", "update_grant", "delete_grant",
-    "get_janus_md", "request_credential", "await_credential", "connect_credential", "approve_enrollment",
+    "whoami",
+    "list_apis",
+    "get_api",
+    "create_api",
+    "update_api",
+    "delete_api",
+    "ping_api",
+    "list_apps",
+    "create_app",
+    "update_app",
+    "delete_app",
+    "list_credentials",
+    "list_grants",
+    "create_grant",
+    "update_grant",
+    "delete_grant",
+    "get_janus_md",
+    "request_credential",
+    "await_credential",
+    "connect_credential",
+    "approve_enrollment",
 ];
 /// Every refusal an assistant can meet, by its stable code.
-const GUARDRAILS: [&str; 7] =
-    ["rate_limited", "approval_required", "not_found", "not_pending", "destination_locked", "grant_ceiling", "not_a_connection"];
+const GUARDRAILS: [&str; 7] = [
+    "rate_limited",
+    "approval_required",
+    "not_found",
+    "not_pending",
+    "destination_locked",
+    "grant_ceiling",
+    "not_a_connection",
+];
 
 /* ── Fakes ─────────────────────────────────────────────────────────── */
 
@@ -123,7 +148,8 @@ async fn suite() -> Option<Suite> {
             .with_state(vault.clone()),
     )
     .await;
-    let upstream = serve(Router::new().route("/", get(|| async { "ok" })).route("/{*rest}", get(|| async { "ok" }))).await;
+    let upstream =
+        serve(Router::new().route("/", get(|| async { "ok" })).route("/{*rest}", get(|| async { "ok" }))).await;
     let state = testing::state_with(
         testing::config(&[
             ("OPENBAO_ADDR", vault_url.as_str()),
@@ -238,7 +264,11 @@ impl Suite {
         let offered = self.console(Method::GET, &format!("/api/admin/mcp/authorizations/{request}"), None).await;
         assert_eq!(offered.body["capabilities"], json!([{"name": "enroll"}]), "{}", offered.text);
         let consent = self
-            .console(Method::POST, &format!("/api/admin/mcp/authorizations/{request}/approve"), Some(json!({"capabilities": capabilities})))
+            .console(
+                Method::POST,
+                &format!("/api/admin/mcp/authorizations/{request}/approve"),
+                Some(json!({"capabilities": capabilities})),
+            )
             .await;
         assert_eq!(consent.status, StatusCode::OK, "{}", consent.text);
         let code = query_param(consent.body["redirectUrl"].as_str().unwrap(), "code").expect("a code");
@@ -263,7 +293,11 @@ impl Suite {
 
     /// Anything posted to `/mcp`, with or without a bearer, kept whatever its status.
     async fn post_mcp(&self, bearer: Option<&str>, body: &str) -> Reply {
-        let mut req = Request::builder().method(Method::POST).uri("/mcp").header("host", "localhost:8080").header("content-type", "application/json");
+        let mut req = Request::builder()
+            .method(Method::POST)
+            .uri("/mcp")
+            .header("host", "localhost:8080")
+            .header("content-type", "application/json");
         if let Some(bearer) = bearer {
             req = req.header("authorization", format!("Bearer {bearer}"));
         }
@@ -273,7 +307,8 @@ impl Suite {
     }
 
     async fn discover(&self, path: &str) -> Value {
-        let reply = self.send(Request::builder().uri(path).header("host", "localhost:8080").body(Body::empty()).unwrap()).await;
+        let reply =
+            self.send(Request::builder().uri(path).header("host", "localhost:8080").body(Body::empty()).unwrap()).await;
         assert_eq!(reply.status, StatusCode::OK, "{path}: {}", reply.text);
         self.keep(&reply);
         reply.body
@@ -336,7 +371,11 @@ impl Suite {
 
     async fn console(&self, method: Method, path: &str, body: Option<Value>) -> Reply {
         let auth = base64::engine::general_purpose::STANDARD.encode(format!("ana:{PASSWORD}"));
-        let mut req = Request::builder().method(method).uri(path).header("host", "localhost:8080").header("authorization", format!("Basic {auth}"));
+        let mut req = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("host", "localhost:8080")
+            .header("authorization", format!("Basic {auth}"));
         let body = match body {
             Some(v) => {
                 req = req.header("content-type", "application/json");
@@ -467,14 +506,21 @@ async fn no_mcp_answer_ever_carries_a_secret() {
     let c = s.connect("Third client", &["enroll"]).await;
 
     // The protocol itself, and A declaring that it can open links for its user.
-    s.rpc(&a, json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-11-25",
-        "capabilities": {"elicitation": {"form": {}, "url": {}}}}}))
-        .await;
+    s.rpc(
+        &a,
+        json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-11-25",
+        "capabilities": {"elicitation": {"form": {}, "url": {}}}}}),
+    )
+    .await;
     s.rpc(&b, json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-11-25", "capabilities": {}}}))
         .await;
     let listed = s.rpc(&a, json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})).await;
-    let offered: BTreeSet<String> =
-        listed.body["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
+    let offered: BTreeSet<String> = listed.body["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap().to_string())
+        .collect();
 
     s.ok(&a, "whoami", json!({})).await;
 
@@ -482,7 +528,10 @@ async fn no_mcp_answer_ever_carries_a_secret() {
     let challenged = s.post_mcp(None, r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#).await;
     assert_eq!(challenged.status, StatusCode::UNAUTHORIZED);
     let challenge = challenged.headers["www-authenticate"].to_str().unwrap();
-    assert!(challenge.contains("resource_metadata=") && challenge.contains("/.well-known/oauth-protected-resource/mcp"), "{challenge}");
+    assert!(
+        challenge.contains("resource_metadata=") && challenge.contains("/.well-known/oauth-protected-resource/mcp"),
+        "{challenge}"
+    );
     let forged = s.post_mcp(Some("jma_not-a-token"), r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#).await;
     assert_eq!(forged.status, StatusCode::UNAUTHORIZED);
     assert!(forged.headers["www-authenticate"].to_str().unwrap().contains("error=\"invalid_token\""));
@@ -493,26 +542,43 @@ async fn no_mcp_answer_ever_carries_a_secret() {
     s.discover("/.well-known/openid-configuration").await;
     let unknown_tool = s.rpc(&a, json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "read_secret", "arguments": {}}})).await;
     assert_eq!(unknown_tool.body["error"]["code"], -32602, "{}", unknown_tool.text);
-    let bad_params = s.rpc(&a, json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": 42}})).await;
+    let bad_params =
+        s.rpc(&a, json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": 42}})).await;
     assert_eq!(bad_params.body["error"]["code"], -32602, "{}", bad_params.text);
     let unknown_method = s.rpc(&a, json!({"jsonrpc": "2.0", "id": 4, "method": "secrets/read"})).await;
     assert_eq!(unknown_method.body["error"]["code"], -32601, "{}", unknown_method.text);
     let batch = s.post_mcp(Some(&a.0), r#"[{"jsonrpc":"2.0","id":5,"method":"ping"}]"#).await;
-    assert_eq!((batch.status, batch.body["error"]["code"].clone()), (StatusCode::BAD_REQUEST, json!(-32600)), "{}", batch.text);
+    assert_eq!(
+        (batch.status, batch.body["error"]["code"].clone()),
+        (StatusCode::BAD_REQUEST, json!(-32600)),
+        "{}",
+        batch.text
+    );
 
     // ── The catalogue, with a credential already stored for one API ──
     let vaulted = s.api(&a, "vaulted", json!({"baseUrl": format!("{}/v1", s.upstream)})).await;
     let made = s
-        .console(Method::POST, "/api/admin/credentials", Some(json!({"name": "vaulted", "providerId": id(&vaulted), "authType": "BEARER",
-            "secret": SENTINEL_STORED, "enabled": true})))
+        .console(
+            Method::POST,
+            "/api/admin/credentials",
+            Some(json!({"name": "vaulted", "providerId": id(&vaulted), "authType": "BEARER",
+            "secret": SENTINEL_STORED, "enabled": true})),
+        )
         .await;
     assert_eq!(made.status, StatusCode::OK, "{}", made.text);
-    assert!(s.vault.values.lock().unwrap().values().any(|v| v == SENTINEL_STORED), "the sentinel is really in the vault");
+    assert!(
+        s.vault.values.lock().unwrap().values().any(|v| v == SENTINEL_STORED),
+        "the sentinel is really in the vault"
+    );
     let vaulted_credential = id(&made.body);
     let billing = s.api(&a, "billing", json!({"authType": "BASIC"})).await;
     let accounts = s
-        .api(&a, "accounts", json!({"authType": "NONE", "connectionAuthorizationUrl": "https://accounts.example.com/authorize",
-            "connectionTokenUrl": "https://accounts.example.com/token"}))
+        .api(
+            &a,
+            "accounts",
+            json!({"authType": "NONE", "connectionAuthorizationUrl": "https://accounts.example.com/authorize",
+            "connectionTokenUrl": "https://accounts.example.com/token"}),
+        )
         .await;
     s.api(&a, "open", json!({"authType": "NONE"})).await;
     let lapsing = s.api(&a, "lapsing", json!({})).await;
@@ -524,13 +590,37 @@ async fn no_mcp_answer_ever_carries_a_secret() {
     let ping = s.ok(&a, "ping_api", json!({"id": id(&vaulted)})).await;
     assert_eq!((ping["reachable"].clone(), ping["reason"].clone()), (json!(true), json!("ANSWERED")), "{ping}");
     s.ok(&a, "update_api", json!({"id": id(&vaulted), "name": "Vaulted, renamed"})).await;
-    let locked = s.refused(&a, "update_api", json!({"id": id(&vaulted), "baseUrl": "https://elsewhere.example.net"}), "destination_locked").await;
+    let locked = s
+        .refused(
+            &a,
+            "update_api",
+            json!({"id": id(&vaulted), "baseUrl": "https://elsewhere.example.net"}),
+            "destination_locked",
+        )
+        .await;
     assert!(locked["message"].as_str().unwrap().contains("baseUrl"));
-    s.refused(&a, "update_api", json!({"id": id(&vaulted), "authType": "API_KEY_QUERY", "queryParameter": "key"}), "destination_locked").await;
+    s.refused(
+        &a,
+        "update_api",
+        json!({"id": id(&vaulted), "authType": "API_KEY_QUERY", "queryParameter": "key"}),
+        "destination_locked",
+    )
+    .await;
     // A change of case is a change, except in a URL's scheme and host; the slug is what services call.
-    s.refused(&a, "update_api", json!({"id": id(&vaulted), "baseUrl": format!("{}/V1", s.upstream)}), "destination_locked").await;
+    s.refused(
+        &a,
+        "update_api",
+        json!({"id": id(&vaulted), "baseUrl": format!("{}/V1", s.upstream)}),
+        "destination_locked",
+    )
+    .await;
     s.refused(&a, "update_api", json!({"id": id(&vaulted), "slug": "vaulted-old"}), "destination_locked").await;
-    s.ok(&a, "update_api", json!({"id": id(&vaulted), "baseUrl": format!("{}/v1/", s.upstream.replace("http://", "HTTP://"))})).await;
+    s.ok(
+        &a,
+        "update_api",
+        json!({"id": id(&vaulted), "baseUrl": format!("{}/v1/", s.upstream.replace("http://", "HTTP://"))}),
+    )
+    .await;
     // Nor is an API somebody relies on deleted, to be registered again elsewhere.
     s.refused(&a, "delete_api", json!({"id": id(&vaulted)}), "destination_locked").await;
     // An API nobody holds a credential for may still be moved.
@@ -547,7 +637,8 @@ async fn no_mcp_answer_ever_carries_a_secret() {
     assert_eq!(connection["status"], "awaiting_connection");
     let accounts_credential = id(&connection["credential"]);
     // What an account connection asks the person for is part of where their credential goes.
-    s.refused(&a, "update_api", json!({"id": id(&accounts), "connectionScopes": "everything"}), "destination_locked").await;
+    s.refused(&a, "update_api", json!({"id": id(&accounts), "connectionScopes": "everything"}), "destination_locked")
+        .await;
     let open = s.ok(&a, "request_credential", json!({"api": "open"})).await;
     assert_eq!(open["status"], "ready");
     assert!(open.get("entryUrl").is_none());
@@ -567,7 +658,13 @@ async fn no_mcp_answer_ever_carries_a_secret() {
     s.refused(&b, "connect_credential", json!({"credential": billing_credential}), "not_a_connection").await;
 
     // The person types the value in the console; the assistant only ever learns that it is there.
-    let provided = s.console(Method::POST, &format!("/api/admin/credentials/{billing_credential}/secret"), Some(json!({"secret": SENTINEL_TYPED}))).await;
+    let provided = s
+        .console(
+            Method::POST,
+            &format!("/api/admin/credentials/{billing_credential}/secret"),
+            Some(json!({"secret": SENTINEL_TYPED})),
+        )
+        .await;
     assert_eq!(provided.status, StatusCode::OK, "{}", provided.text);
     let ready = s.ok(&a, "await_credential", json!({"credential": billing_credential})).await;
     assert_eq!(ready["status"], "ready");
@@ -596,13 +693,16 @@ async fn no_mcp_answer_ever_carries_a_secret() {
     s.ok(&a, "delete_app", json!({"id": id(&scratch["application"])})).await;
 
     let (device, user_code) = s.enrol(&orders).await;
-    let refusal = s.refused(&b, "approve_enrollment", json!({"app": orders, "userCode": user_code}), "approval_required").await;
+    let refusal =
+        s.refused(&b, "approve_enrollment", json!({"app": orders, "userCode": user_code}), "approval_required").await;
     assert_eq!(refusal["consoleUrl"], format!("https://console.example.com/enroll?code={user_code}"));
     s.refused(&a, "approve_enrollment", json!({"app": orders, "userCode": "BBBB-BBBB"}), "not_found").await;
-    let approved = s.ok(&a, "approve_enrollment", json!({"app": orders, "userCode": user_code.to_ascii_lowercase()})).await;
+    let approved =
+        s.ok(&a, "approve_enrollment", json!({"app": orders, "userCode": user_code.to_ascii_lowercase()})).await;
     assert_eq!(approved["approved"], true);
     s.refused(&a, "approve_enrollment", json!({"app": orders, "userCode": user_code}), "not_pending").await;
-    let delivered = s.form("/oauth/token", format!("grant_type={DEVICE}&device_code={device}&client_id={orders}")).await;
+    let delivered =
+        s.form("/oauth/token", format!("grant_type={DEVICE}&device_code={device}&client_id={orders}")).await;
     assert_eq!(delivered.status, StatusCode::OK, "{}", delivered.text);
     let key = delivered.body["client_secret"].as_str().unwrap().to_string();
     s.never(&key);
@@ -610,7 +710,14 @@ async fn no_mcp_answer_ever_carries_a_secret() {
     s.never(delivered.body["refresh_token"].as_str().unwrap_or(&key));
     // Read back after the delivery: the service is enrolled, and its key is nowhere in what it says.
     let apps = s.ok(&a, "list_apps", json!({})).await;
-    assert!(apps["apps"].as_array().unwrap().iter().any(|app| app["id"] == orders.as_str() && app["enrolledAt"].is_string()), "{apps}");
+    assert!(
+        apps["apps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|app| app["id"] == orders.as_str() && app["enrolledAt"].is_string()),
+        "{apps}"
+    );
     s.ok(&a, "list_credentials", json!({})).await;
     // A second enrolment is a re-key: a person's to approve.
     let (_, again) = s.enrol(&orders).await;
@@ -625,26 +732,60 @@ async fn no_mcp_answer_ever_carries_a_secret() {
     s.enrol(&contested).await;
     s.refused(&c, "approve_enrollment", json!({"app": contested, "userCode": first}), "approval_required").await;
     let old = id(&s.ok(&c, "create_app", json!({"name": "old"})).await["application"]);
-    sqlx::query("UPDATE applications SET created_at = now() - interval '2 days' WHERE id = $1::uuid").bind(&old).execute(&s.db.pool).await.unwrap();
+    sqlx::query("UPDATE applications SET created_at = now() - interval '2 days' WHERE id = $1::uuid")
+        .bind(&old)
+        .execute(&s.db.pool)
+        .await
+        .unwrap();
     let (_, old_code) = s.enrol(&old).await;
     s.refused(&c, "approve_enrollment", json!({"app": old, "userCode": old_code}), "approval_required").await;
 
     // ── Grants, up to the day's ceiling ──
-    let grant = s.ok(&a, "create_grant", json!({"applicationId": orders, "providerId": id(&vaulted), "credentialId": vaulted_credential})).await;
-    s.ok(&a, "create_grant", json!({"applicationId": orders, "providerId": id(&billing), "credentialId": billing_credential})).await;
-    s.refused(&a, "create_grant", json!({"applicationId": orders, "providerId": id(&accounts), "credentialId": accounts_credential}), "grant_ceiling").await;
-    s.refused(&a, "create_grant", json!({"applicationId": orders, "providerId": id(&accounts), "credentialId": accounts_credential}), "grant_ceiling").await;
-    let told: i64 = sqlx::query_scalar("SELECT count(*) FROM notifications WHERE owner_id = $1 AND kind = 'MCP_GRANT_CEILING'")
-        .bind(s.owner.id)
-        .fetch_one(&s.db.pool)
-        .await
-        .unwrap();
+    let grant = s
+        .ok(
+            &a,
+            "create_grant",
+            json!({"applicationId": orders, "providerId": id(&vaulted), "credentialId": vaulted_credential}),
+        )
+        .await;
+    s.ok(
+        &a,
+        "create_grant",
+        json!({"applicationId": orders, "providerId": id(&billing), "credentialId": billing_credential}),
+    )
+    .await;
+    s.refused(
+        &a,
+        "create_grant",
+        json!({"applicationId": orders, "providerId": id(&accounts), "credentialId": accounts_credential}),
+        "grant_ceiling",
+    )
+    .await;
+    s.refused(
+        &a,
+        "create_grant",
+        json!({"applicationId": orders, "providerId": id(&accounts), "credentialId": accounts_credential}),
+        "grant_ceiling",
+    )
+    .await;
+    let told: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM notifications WHERE owner_id = $1 AND kind = 'MCP_GRANT_CEILING'")
+            .bind(s.owner.id)
+            .fetch_one(&s.db.pool)
+            .await
+            .unwrap();
     assert_eq!(told, 1, "the owner is told once, not at every refusal");
     s.ok(&a, "list_grants", json!({})).await;
     s.ok(&a, "update_grant", json!({"id": id(&grant), "methods": ["GET"]})).await;
     // Moving somebody's grant onto another service is not a change of scope.
     s.refused(&a, "update_grant", json!({"id": id(&grant), "applicationId": theirs}), "approval_required").await;
-    s.refused(&a, "update_grant", json!({"id": id(&grant), "providerId": id(&billing), "credentialId": billing_credential}), "approval_required").await;
+    s.refused(
+        &a,
+        "update_grant",
+        json!({"id": id(&grant), "providerId": id(&billing), "credentialId": billing_credential}),
+        "approval_required",
+    )
+    .await;
     s.ok(&a, "delete_grant", json!({"id": id(&grant)})).await;
     let md = s.call(&a, "get_janus_md", json!({"applicationId": orders})).await;
     assert_eq!(md["result"]["isError"], false, "{md}");
@@ -656,9 +797,15 @@ async fn no_mcp_answer_ever_carries_a_secret() {
     s.ok(&a, "list_credentials", json!({})).await;
 
     // Something breaking inside Janus is answered without what broke.
-    sqlx::query("ALTER TABLE application_origins RENAME TO application_origins_away").execute(&s.db.pool).await.unwrap();
+    sqlx::query("ALTER TABLE application_origins RENAME TO application_origins_away")
+        .execute(&s.db.pool)
+        .await
+        .unwrap();
     let broken = s.call(&a, "list_apps", json!({})).await;
-    sqlx::query("ALTER TABLE application_origins_away RENAME TO application_origins").execute(&s.db.pool).await.unwrap();
+    sqlx::query("ALTER TABLE application_origins_away RENAME TO application_origins")
+        .execute(&s.db.pool)
+        .await
+        .unwrap();
     assert_eq!(broken["result"]["isError"], true, "{broken}");
     let said = broken["result"]["content"][0]["text"].as_str().unwrap();
     assert!(said.starts_with("The tool failed inside Janus; correlation id "), "{said}");
@@ -694,7 +841,8 @@ async fn no_mcp_answer_ever_carries_a_secret() {
 #[test]
 fn every_tool_in_the_catalogue_is_driven_by_this_suite() {
     let catalogue: Value = serde_json::from_str(include_str!("../tools.json")).unwrap();
-    let declared: BTreeSet<&str> = catalogue["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    let declared: BTreeSet<&str> =
+        catalogue["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     let covered: BTreeSet<&str> = COVERED.into_iter().collect();
     assert_eq!(declared, covered, "add the new tool to the sentinel suite, with its refusals");
 }
@@ -712,13 +860,17 @@ async fn an_assistant_approves_nothing_beside_an_approved_enrolment() {
     s.refused(&a, "approve_enrollment", json!({"app": app, "userCode": second}), "approval_required").await;
 
     // Even once the approved one lapsed uncollected and the other was denied: that is a person's call.
-    assert_eq!(s.console(Method::POST, &format!("/api/admin/enrollments/{second}/deny"), None).await.status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        s.console(Method::POST, &format!("/api/admin/enrollments/{second}/deny"), None).await.status,
+        StatusCode::NO_CONTENT
+    );
     sqlx::query("UPDATE application_enrollments SET expires_at = now() - interval '1 second', closed_at = now() WHERE status = 'APPROVED'")
         .execute(&s.db.pool)
         .await
         .unwrap();
     let (_, third) = s.enrol(&app).await;
-    let refusal = s.refused(&a, "approve_enrollment", json!({"app": app, "userCode": third}), "approval_required").await;
+    let refusal =
+        s.refused(&a, "approve_enrollment", json!({"app": app, "userCode": third}), "approval_required").await;
     assert!(refusal["message"].as_str().unwrap().contains("already approved"), "{refusal}");
     let Suite { db, .. } = s;
     db.drop().await;

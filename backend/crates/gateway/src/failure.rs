@@ -94,7 +94,9 @@ impl Failure {
             Failure::Blocked => "Destination address is not permitted".into(),
             Failure::TokenExchange(_) => "Could not obtain an access token for this credential".into(),
             Failure::SecretStore(_) => "The secret store is unavailable, so nothing was sent to the provider".into(),
-            Failure::Transport(Transport::Timeout) => "The provider did not answer within the configured timeout".into(),
+            Failure::Transport(Transport::Timeout) => {
+                "The provider did not answer within the configured timeout".into()
+            }
             Failure::Transport(Transport::Unresolved) => "The provider's hostname could not be resolved".into(),
             Failure::Transport(Transport::Refused) => "The provider refused the connection".into(),
             Failure::Transport(Transport::Tls) => "The TLS handshake with the provider failed".into(),

@@ -118,11 +118,8 @@ async fn event(db: &PgPool, owner: Option<Uuid>, action: &str, outcome: &str, oc
 }
 
 async fn ids(db: &PgPool, owner: Uuid) -> Vec<Uuid> {
-    let mut ids: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM audit_events WHERE owner_id = $1")
-        .bind(owner)
-        .fetch_all(db)
-        .await
-        .unwrap();
+    let mut ids: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM audit_events WHERE owner_id = $1").bind(owner).fetch_all(db).await.unwrap();
     ids.sort();
     ids
 }
@@ -431,7 +428,11 @@ async fn a_stage_reached_again_restates_its_row() {
     let s = secret(db, KISUKE, "payments-live", now + Duration::days(5)).await;
     let first = announce(&h, now).await.remove(0);
     // Read, then its claim given back (as a withdrawal elsewhere would have done).
-    sqlx::query("UPDATE notifications SET read_at = $1, created_at = $1").bind(now - Duration::days(40)).execute(db).await.unwrap();
+    sqlx::query("UPDATE notifications SET read_at = $1, created_at = $1")
+        .bind(now - Duration::days(40))
+        .execute(db)
+        .await
+        .unwrap();
     sqlx::query("UPDATE credentials SET expiry_stage_notified = NULL").execute(db).await.unwrap();
 
     let later = now + Duration::hours(1);

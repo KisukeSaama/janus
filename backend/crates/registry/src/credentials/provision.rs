@@ -12,9 +12,9 @@
 //! `JANUS_CREDENTIAL_REQUEST_TTL` and is swept ([`sweep_expired`]), and its owner is told: an
 //! assistant's half-finished setup should not linger as a record that looks like it might work.
 
+use axum::Router;
 use axum::extract::State;
 use axum::routing::post;
-use axum::Router;
 use chrono::{DateTime, Utc};
 use janus_core::alerts::{self, Alert, AlertKind};
 use janus_core::prelude::*;
@@ -65,11 +65,12 @@ pub async fn request(state: &AppState, user: &ConsoleUser, ask: CredentialAsk) -
 
     let mut tx = state.db.begin().await?;
     let provider = super::provider(&mut tx, ask.provider_id).await?;
-    let active: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM credentials WHERE provider_id = $1 AND owner_id = $2)")
-        .bind(provider.id)
-        .bind(user.id)
-        .fetch_one(&mut *tx)
-        .await?;
+    let active: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM credentials WHERE provider_id = $1 AND owner_id = $2)")
+            .bind(provider.id)
+            .bind(user.id)
+            .fetch_one(&mut *tx)
+            .await?;
     if active {
         return Err(ApiError::bad_request("This API is already active on your account"));
     }
@@ -82,13 +83,17 @@ pub async fn request(state: &AppState, user: &ConsoleUser, ask: CredentialAsk) -
     credential.requested_by = user.assistant.as_ref().map(|a| a.client_name.clone());
     if credential.needs_provision() {
         credential.awaiting_provision = true;
-        credential.request_expires_at =
-            Some(at + chrono::Duration::from_std(state.config.onboarding.credential_request_ttl).unwrap_or(chrono::Duration::days(7)));
+        credential.request_expires_at = Some(
+            at + chrono::Duration::from_std(state.config.onboarding.credential_request_ttl)
+                .unwrap_or(chrono::Duration::days(7)),
+        );
     }
     // Two requests at once both find nothing above; the unique (owner, provider) decides, and the
     // second is told what it would have been told a moment later.
     if let Err(err) = super::insert(&mut tx, &credential).await {
-        if janus_core::error::constraint_violation(&err).and_then(|(_, c)| c).as_deref() == Some("uq_credential_owner_provider") {
+        if janus_core::error::constraint_violation(&err).and_then(|(_, c)| c).as_deref()
+            == Some("uq_credential_owner_provider")
+        {
             return Err(ApiError::bad_request("This API is already active on your account"));
         }
         return Err(err.into());
@@ -125,7 +130,12 @@ fn invalid(message: impl Into<String>) -> ApiError {
 
 /// Answers a request with its value. The value goes to OpenBao and nowhere else; the answer is the
 /// credential's metadata, now `ready`.
-pub async fn provide(state: &AppState, user: &ConsoleUser, id: Uuid, body: ProvidedSecret) -> ApiResult<CredentialResponse> {
+pub async fn provide(
+    state: &AppState,
+    user: &ConsoleUser,
+    id: Uuid,
+    body: ProvidedSecret,
+) -> ApiResult<CredentialResponse> {
     // Belt and braces: an assistant's bearer never reaches the admin chain, and if it ever did,
     // this is the one door a value must not come through.
     if user.assistant.is_some() {
@@ -178,7 +188,12 @@ pub async fn provide(state: &AppState, user: &ConsoleUser, id: Uuid, body: Provi
     }
     state
         .audit
-        .record_admin(Some(user), AuditAction::CredentialProvided, Some(credential.provider_id), Some(&credential.id.to_string()))
+        .record_admin(
+            Some(user),
+            AuditAction::CredentialProvided,
+            Some(credential.provider_id),
+            Some(&credential.id.to_string()),
+        )
         .await?;
     tx.commit().await?;
     super::changed(state, &credential);
@@ -191,7 +206,15 @@ pub(crate) async fn connected(state: &AppState, credential: &mut Credential) -> 
         return Ok(());
     }
     credential.provided();
-    state.audit.record_admin(None, AuditAction::CredentialProvided, Some(credential.provider_id), Some(&credential.id.to_string())).await?;
+    state
+        .audit
+        .record_admin(
+            None,
+            AuditAction::CredentialProvided,
+            Some(credential.provider_id),
+            Some(&credential.id.to_string()),
+        )
+        .await?;
     Ok(())
 }
 
@@ -236,7 +259,9 @@ pub async fn sweep_expired(state: &AppState) -> anyhow::Result<u64> {
             .audit
             .record_system(AuditAction::CredentialRequestExpired, Some(l.provider_id), Some(&l.id.to_string()))
             .await?;
-        state.events.publish(RegistryEvent::CredentialChanged { credential_id: l.id, provider_id: Some(l.provider_id) });
+        state
+            .events
+            .publish(RegistryEvent::CredentialChanged { credential_id: l.id, provider_id: Some(l.provider_id) });
     }
     for (grant_id, application_id, provider_id) in grants {
         state.events.publish(RegistryEvent::GrantChanged { grant_id, application_id, provider_id });

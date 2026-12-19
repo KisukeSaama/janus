@@ -73,23 +73,12 @@ impl World {
         if body.is_some() {
             req = req.header("content-type", "application/json");
         }
-        let req = req
-            .body(
-                body.map(|b| Body::from(b.to_string()))
-                    .unwrap_or_else(Body::empty),
-            )
-            .unwrap();
+        let req = req.body(body.map(|b| Body::from(b.to_string())).unwrap_or_else(Body::empty)).unwrap();
         self.dispatch(req).await
     }
 
     /// The same request on a console session, with the CSRF pair a browser would carry.
-    async fn send_session(
-        &self,
-        sid: &str,
-        method: Method,
-        path: &str,
-        body: Option<Value>,
-    ) -> Reply {
+    async fn send_session(&self, sid: &str, method: Method, path: &str, body: Option<Value>) -> Reply {
         let mut req = Request::builder()
             .method(method)
             .uri(path)
@@ -99,12 +88,7 @@ impl World {
         if body.is_some() {
             req = req.header("content-type", "application/json");
         }
-        let req = req
-            .body(
-                body.map(|b| Body::from(b.to_string()))
-                    .unwrap_or_else(Body::empty),
-            )
-            .unwrap();
+        let req = req.body(body.map(|b| Body::from(b.to_string())).unwrap_or_else(Body::empty)).unwrap();
         self.dispatch(req).await
     }
 
@@ -126,11 +110,7 @@ impl World {
     }
 
     async fn role_of(&self, id: Uuid) -> String {
-        sqlx::query_scalar("SELECT role FROM accounts WHERE id = $1")
-            .bind(id)
-            .fetch_one(&self.db.pool)
-            .await
-            .unwrap()
+        sqlx::query_scalar("SELECT role FROM accounts WHERE id = $1").bind(id).fetch_one(&self.db.pool).await.unwrap()
     }
 
     async fn exists(&self, id: Uuid) -> bool {
@@ -142,13 +122,11 @@ impl World {
     }
 
     async fn audit(&self, action: &str) -> Vec<(Option<String>, Option<String>)> {
-        sqlx::query_as(
-            "SELECT actor_label, detail FROM audit_events WHERE action = $1 ORDER BY occurred_at",
-        )
-        .bind(action)
-        .fetch_all(&self.db.pool)
-        .await
-        .unwrap()
+        sqlx::query_as("SELECT actor_label, detail FROM audit_events WHERE action = $1 ORDER BY occurred_at")
+            .bind(action)
+            .fetch_all(&self.db.pool)
+            .await
+            .unwrap()
     }
 
     fn principal(&self, id: Uuid, username: &str, role: AccountRole) -> ConsoleUser {
@@ -190,48 +168,21 @@ fn assert_bad_request(reply: &Reply, detail: &str) {
 async fn never_returns_a_password_hash() {
     let Some(w) = world().await else { return };
     w.account("caller", AccountRole::SuperAdmin).await;
-    let r = w
-        .send(
-            "caller",
-            Method::POST,
-            "/api/admin/accounts",
-            Some(body("bobby6", "USER", STRONG, true)),
-        )
-        .await;
+    let r = w.send("caller", Method::POST, "/api/admin/accounts", Some(body("bobby6", "USER", STRONG, true))).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.text);
     assert_eq!(r.body["username"], "bobby6");
     assert_eq!(r.body["role"], "USER");
     assert_eq!(r.body["enabled"], true);
     assert!(r.body.get("lastSignedInAt").is_none(), "nulls are left out");
-    for key in [
-        "id",
-        "displayName",
-        "email",
-        "passwordChangedAt",
-        "createdAt",
-        "updatedAt",
-    ] {
+    for key in ["id", "displayName", "email", "passwordChangedAt", "createdAt", "updatedAt"] {
         assert!(r.body.get(key).is_some(), "{key}");
     }
-    assert!(
-        !r.text.contains("passwordHash") && !r.text.contains(STRONG) && !r.text.contains("$2a$")
-    );
-    assert_eq!(
-        w.audit("ACCOUNT_CREATED").await,
-        [(Some("caller".into()), Some("bobby6".into()))]
-    );
+    assert!(!r.text.contains("passwordHash") && !r.text.contains(STRONG) && !r.text.contains("$2a$"));
+    assert_eq!(w.audit("ACCOUNT_CREATED").await, [(Some("caller".into()), Some("bobby6".into()))]);
 
     // And it is listed, in username order, without a hash either.
-    let r = w
-        .send("caller", Method::GET, "/api/admin/accounts", None)
-        .await;
-    let names: Vec<&str> = r
-        .body
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|a| a["username"].as_str().unwrap())
-        .collect();
+    let r = w.send("caller", Method::GET, "/api/admin/accounts", None).await;
+    let names: Vec<&str> = r.body.as_array().unwrap().iter().map(|a| a["username"].as_str().unwrap()).collect();
     assert_eq!(names, ["admin", "bobby6", "caller"]);
     assert!(!r.text.contains("$2a$"));
     w.finish().await;
@@ -242,50 +193,20 @@ async fn refuses_short_taken_weak_and_case_variant_usernames() {
     let Some(w) = world().await else { return };
     w.account("caller", AccountRole::SuperAdmin).await;
     w.account("bobby6", AccountRole::User).await;
-    let r = w
-        .send(
-            "caller",
-            Method::POST,
-            "/api/admin/accounts",
-            Some(body("bobby", "USER", STRONG, true)),
-        )
-        .await;
+    let r = w.send("caller", Method::POST, "/api/admin/accounts", Some(body("bobby", "USER", STRONG, true))).await;
     assert_bad_request(&r, "A username must be at least 6 characters");
-    let r = w
-        .send(
-            "caller",
-            Method::POST,
-            "/api/admin/accounts",
-            Some(body("bobby6", "USER", STRONG, true)),
-        )
-        .await;
+    let r = w.send("caller", Method::POST, "/api/admin/accounts", Some(body("bobby6", "USER", STRONG, true))).await;
     assert_bad_request(&r, "That username is already taken");
     // A login is compared, never displayed as typed.
     let mut upper = body("BOBBY6", "USER", STRONG, true);
     upper["email"] = json!("fresh@example.com");
-    let r = w
-        .send("caller", Method::POST, "/api/admin/accounts", Some(upper))
-        .await;
+    let r = w.send("caller", Method::POST, "/api/admin/accounts", Some(upper)).await;
     assert_bad_request(&r, "That username is already taken");
     let mut taken_email = body("carla7", "USER", STRONG, true);
     taken_email["email"] = json!(" BOBBY6@example.com ");
-    let r = w
-        .send(
-            "caller",
-            Method::POST,
-            "/api/admin/accounts",
-            Some(taken_email),
-        )
-        .await;
+    let r = w.send("caller", Method::POST, "/api/admin/accounts", Some(taken_email)).await;
     assert_bad_request(&r, "That email address is already registered");
-    let r = w
-        .send(
-            "caller",
-            Method::POST,
-            "/api/admin/accounts",
-            Some(body("carla7", "USER", "short", true)),
-        )
-        .await;
+    let r = w.send("caller", Method::POST, "/api/admin/accounts", Some(body("carla7", "USER", "short", true))).await;
     assert_bad_request(&r, "A password must be at least 8 characters");
     assert!(w.audit("ACCOUNT_CREATED").await.is_empty());
     w.finish().await;
@@ -297,35 +218,15 @@ async fn an_unreadable_request_is_a_validation_failure() {
     w.account("caller", AccountRole::SuperAdmin).await;
     let mut bad = body("Bad Name!", "USER", STRONG, true);
     bad.as_object_mut().unwrap().remove("role");
-    let r = w
-        .send("caller", Method::POST, "/api/admin/accounts", Some(bad))
-        .await;
+    let r = w.send("caller", Method::POST, "/api/admin/accounts", Some(bad)).await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
     assert_eq!(r.body["code"], "validation_failed");
     assert_eq!(r.body["errors"]["role"], "must not be null");
-    assert!(
-        r.body["errors"]["username"]
-            .as_str()
-            .unwrap()
-            .starts_with("must match")
-    );
-    let r = w
-        .send(
-            "caller",
-            Method::POST,
-            "/api/admin/accounts",
-            Some(body("bobby6", "ROOT", STRONG, true)),
-        )
-        .await;
+    assert!(r.body["errors"]["username"].as_str().unwrap().starts_with("must match"));
+    let r = w.send("caller", Method::POST, "/api/admin/accounts", Some(body("bobby6", "ROOT", STRONG, true))).await;
     assert_eq!(r.body["errors"]["role"], "has an unusable value");
-    let r = w
-        .send(
-            "caller",
-            Method::PUT,
-            "/api/admin/accounts/not-a-uuid",
-            Some(body("bobby6", "USER", "", true)),
-        )
-        .await;
+    let r =
+        w.send("caller", Method::PUT, "/api/admin/accounts/not-a-uuid", Some(body("bobby6", "USER", "", true))).await;
     assert_eq!(r.body["code"], "validation_failed");
     w.finish().await;
 }
@@ -336,28 +237,12 @@ async fn an_unreadable_request_is_a_validation_failure() {
 async fn an_administrator_appoints_peers_but_not_super_administrators() {
     let Some(w) = world().await else { return };
     w.account("caller", AccountRole::Admin).await;
-    let r = w
-        .send(
-            "caller",
-            Method::POST,
-            "/api/admin/accounts",
-            Some(body("bobby6", "ADMIN", STRONG, true)),
-        )
-        .await;
+    let r = w.send("caller", Method::POST, "/api/admin/accounts", Some(body("bobby6", "ADMIN", STRONG, true))).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.text);
     assert_eq!(r.body["role"], "ADMIN");
-    let r = w
-        .send(
-            "caller",
-            Method::POST,
-            "/api/admin/accounts",
-            Some(body("carla7", "SUPER_ADMIN", STRONG, true)),
-        )
-        .await;
-    assert_bad_request(
-        &r,
-        "Only a super administrator appoints a super administrator",
-    );
+    let r =
+        w.send("caller", Method::POST, "/api/admin/accounts", Some(body("carla7", "SUPER_ADMIN", STRONG, true))).await;
+    assert_bad_request(&r, "Only a super administrator appoints a super administrator");
     w.finish().await;
 }
 
@@ -367,30 +252,12 @@ async fn an_administrator_may_not_edit_or_delete_another_administrator() {
     w.account("caller", AccountRole::Admin).await;
     let peer = w.account("other1", AccountRole::Admin).await;
     let r = w
-        .send(
-            "caller",
-            Method::PUT,
-            &format!("/api/admin/accounts/{peer}"),
-            Some(body("other1", "USER", "", true)),
-        )
+        .send("caller", Method::PUT, &format!("/api/admin/accounts/{peer}"), Some(body("other1", "USER", "", true)))
         .await;
-    assert_bad_request(
-        &r,
-        "Only a super administrator manages administrator accounts",
-    );
+    assert_bad_request(&r, "Only a super administrator manages administrator accounts");
     assert_eq!(w.role_of(peer).await, "ADMIN");
-    let r = w
-        .send(
-            "caller",
-            Method::DELETE,
-            &format!("/api/admin/accounts/{peer}"),
-            None,
-        )
-        .await;
-    assert_bad_request(
-        &r,
-        "Only a super administrator manages administrator accounts",
-    );
+    let r = w.send("caller", Method::DELETE, &format!("/api/admin/accounts/{peer}"), None).await;
+    assert_bad_request(&r, "Only a super administrator manages administrator accounts");
     assert!(w.exists(peer).await);
     w.finish().await;
 }
@@ -400,17 +267,9 @@ async fn an_administrator_manages_ordinary_accounts() {
     let Some(w) = world().await else { return };
     w.account("caller", AccountRole::Admin).await;
     let user = w.account("bobby6", AccountRole::User).await;
-    let sid = w
-        .state
-        .sessions
-        .create(&w.principal(user, "bobby6", AccountRole::User));
+    let sid = w.state.sessions.create(&w.principal(user, "bobby6", AccountRole::User));
     let r = w
-        .send(
-            "caller",
-            Method::PUT,
-            &format!("/api/admin/accounts/{user}"),
-            Some(body("bobby6", "USER", "", false)),
-        )
+        .send("caller", Method::PUT, &format!("/api/admin/accounts/{user}"), Some(body("bobby6", "USER", "", false)))
         .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.text);
     assert_eq!(r.body["enabled"], false);
@@ -425,12 +284,7 @@ async fn a_super_administrator_manages_administrators() {
     w.account("caller", AccountRole::SuperAdmin).await;
     let admin = w.account("other1", AccountRole::Admin).await;
     let r = w
-        .send(
-            "caller",
-            Method::PUT,
-            &format!("/api/admin/accounts/{admin}"),
-            Some(body("other1", "USER", "", true)),
-        )
+        .send("caller", Method::PUT, &format!("/api/admin/accounts/{admin}"), Some(body("other1", "USER", "", true)))
         .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.text);
     assert_eq!(r.body["role"], "USER");
@@ -442,9 +296,7 @@ async fn a_super_administrator_manages_administrators() {
 async fn an_ordinary_account_is_kept_out_by_the_route_table() {
     let Some(w) = world().await else { return };
     w.account("bobby6", AccountRole::User).await;
-    let r = w
-        .send("bobby6", Method::GET, "/api/admin/accounts", None)
-        .await;
+    let r = w.send("bobby6", Method::GET, "/api/admin/accounts", None).await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
     assert_eq!(r.body["code"], "forbidden");
     w.finish().await;
@@ -457,30 +309,10 @@ async fn the_last_super_administrator_is_neither_demoted_nor_disabled() {
     let Some(w) = world().await else { return };
     let root = w.account("rootxx", AccountRole::SuperAdmin).await;
     let path = format!("/api/admin/accounts/{root}");
-    let r = w
-        .send(
-            "rootxx",
-            Method::PUT,
-            &path,
-            Some(body("rootxx", "ADMIN", "", true)),
-        )
-        .await;
-    assert_bad_request(
-        &r,
-        "This is the last super administrator; appoint another one before changing this account",
-    );
-    let r = w
-        .send(
-            "rootxx",
-            Method::PUT,
-            &path,
-            Some(body("rootxx", "SUPER_ADMIN", "", false)),
-        )
-        .await;
-    assert_bad_request(
-        &r,
-        "This is the last super administrator; appoint another one before changing this account",
-    );
+    let r = w.send("rootxx", Method::PUT, &path, Some(body("rootxx", "ADMIN", "", true))).await;
+    assert_bad_request(&r, "This is the last super administrator; appoint another one before changing this account");
+    let r = w.send("rootxx", Method::PUT, &path, Some(body("rootxx", "SUPER_ADMIN", "", false))).await;
+    assert_bad_request(&r, "This is the last super administrator; appoint another one before changing this account");
     assert_eq!(w.role_of(root).await, "SUPER_ADMIN");
     assert!(w.audit("ACCOUNT_UPDATED").await.is_empty());
     w.finish().await;
@@ -493,50 +325,19 @@ async fn refuses_to_delete_the_last_enabled_super_administrator() {
     let Some(w) = world().await else { return };
     let caller = w.account("caller", AccountRole::SuperAdmin).await;
     let root = w.account("rootxx", AccountRole::SuperAdmin).await;
-    let sid = w
-        .state
-        .sessions
-        .create(&w.principal(caller, "caller", AccountRole::SuperAdmin));
-    sqlx::query("UPDATE accounts SET role = 'ADMIN' WHERE id = $1")
-        .bind(caller)
-        .execute(&w.db.pool)
-        .await
-        .unwrap();
-    let r = w
-        .send_session(
-            &sid,
-            Method::DELETE,
-            &format!("/api/admin/accounts/{root}"),
-            None,
-        )
-        .await;
-    assert_bad_request(
-        &r,
-        "This is the last super administrator; appoint another one before deleting this account",
-    );
+    let sid = w.state.sessions.create(&w.principal(caller, "caller", AccountRole::SuperAdmin));
+    sqlx::query("UPDATE accounts SET role = 'ADMIN' WHERE id = $1").bind(caller).execute(&w.db.pool).await.unwrap();
+    let r = w.send_session(&sid, Method::DELETE, &format!("/api/admin/accounts/{root}"), None).await;
+    assert_bad_request(&r, "This is the last super administrator; appoint another one before deleting this account");
     assert!(w.exists(root).await);
 
     // A disabled one does not count, so it may go.
-    sqlx::query("UPDATE accounts SET enabled = false WHERE id = $1")
-        .bind(root)
-        .execute(&w.db.pool)
-        .await
-        .unwrap();
-    let r = w
-        .send_session(
-            &sid,
-            Method::DELETE,
-            &format!("/api/admin/accounts/{root}"),
-            None,
-        )
-        .await;
+    sqlx::query("UPDATE accounts SET enabled = false WHERE id = $1").bind(root).execute(&w.db.pool).await.unwrap();
+    let r = w.send_session(&sid, Method::DELETE, &format!("/api/admin/accounts/{root}"), None).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.text);
     assert!(r.text.is_empty());
     assert!(!w.exists(root).await);
-    assert_eq!(
-        w.audit("ACCOUNT_DELETED").await,
-        [(Some("caller".into()), Some("rootxx".into()))]
-    );
+    assert_eq!(w.audit("ACCOUNT_DELETED").await, [(Some("caller".into()), Some("rootxx".into()))]);
     w.finish().await;
 }
 
@@ -545,14 +346,7 @@ async fn an_account_cannot_delete_itself() {
     let Some(w) = world().await else { return };
     let me = w.account("caller", AccountRole::SuperAdmin).await;
     w.account("rootxx", AccountRole::SuperAdmin).await;
-    let r = w
-        .send(
-            "caller",
-            Method::DELETE,
-            &format!("/api/admin/accounts/{me}"),
-            None,
-        )
-        .await;
+    let r = w.send("caller", Method::DELETE, &format!("/api/admin/accounts/{me}"), None).await;
     assert_bad_request(&r, "An account cannot delete itself");
     assert!(w.exists(me).await);
     w.finish().await;
@@ -564,12 +358,7 @@ async fn demoting_a_super_administrator_is_allowed_while_another_remains() {
     w.account("caller", AccountRole::SuperAdmin).await;
     let one = w.account("rootxx", AccountRole::SuperAdmin).await;
     let r = w
-        .send(
-            "caller",
-            Method::PUT,
-            &format!("/api/admin/accounts/{one}"),
-            Some(body("rootxx", "ADMIN", "", true)),
-        )
+        .send("caller", Method::PUT, &format!("/api/admin/accounts/{one}"), Some(body("rootxx", "ADMIN", "", true)))
         .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.text);
     assert_eq!(r.body["role"], "ADMIN");
@@ -603,23 +392,13 @@ async fn an_update_without_a_password_keeps_the_current_one_and_ignores_the_user
     let before = w.hash_of(bo).await;
     let mut edit = body("renamed", "USER", "  ", true);
     edit["displayName"] = json!("  Bobby Six ");
-    let r = w
-        .send(
-            "caller",
-            Method::PUT,
-            &format!("/api/admin/accounts/{bo}"),
-            Some(edit),
-        )
-        .await;
+    let r = w.send("caller", Method::PUT, &format!("/api/admin/accounts/{bo}"), Some(edit)).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.text);
     assert_eq!(r.body["username"], "bobby6");
     assert_eq!(r.body["displayName"], "Bobby Six");
     assert_eq!(r.body["email"], "renamed@example.com");
     assert_eq!(w.hash_of(bo).await, before);
-    assert_eq!(
-        w.audit("ACCOUNT_UPDATED").await,
-        [(Some("caller".into()), Some("bobby6".into()))]
-    );
+    assert_eq!(w.audit("ACCOUNT_UPDATED").await, [(Some("caller".into()), Some("bobby6".into()))]);
     assert!(w.audit("ACCOUNT_PASSWORD_CHANGED").await.is_empty());
     w.finish().await;
 }
@@ -651,14 +430,7 @@ async fn changing_your_own_password_requires_the_current_one() {
     let before = w.hash_of(me).await;
     let path = format!("/api/admin/accounts/{me}");
 
-    let r = w
-        .send(
-            "caller",
-            Method::PUT,
-            &path,
-            Some(body("caller", "SUPER_ADMIN", STRONG, true)),
-        )
-        .await;
+    let r = w.send("caller", Method::PUT, &path, Some(body("caller", "SUPER_ADMIN", STRONG, true))).await;
     assert_bad_request(&r, "The current password is required to change it");
     let mut wrong = body("caller", "SUPER_ADMIN", STRONG, true);
     wrong["currentPassword"] = json!("not-the-one");
@@ -681,24 +453,14 @@ async fn the_right_current_password_changes_it_and_ends_the_other_sessions() {
 
     let mut change = body("caller", "SUPER_ADMIN", STRONG, true);
     change["currentPassword"] = json!(KNOWN);
-    let r = w
-        .send_session(
-            &mine,
-            Method::PUT,
-            &format!("/api/admin/accounts/{me}"),
-            Some(change),
-        )
-        .await;
+    let r = w.send_session(&mine, Method::PUT, &format!("/api/admin/accounts/{me}"), Some(change)).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.text);
     let after = w.hash_of(me).await;
     assert_ne!(after, before);
     assert!(w.state.passwords.verify(STRONG, &after).await);
     assert!(w.state.sessions.get(&mine).is_some());
     assert!(w.state.sessions.get(&elsewhere).is_none());
-    assert_eq!(
-        w.audit("ACCOUNT_PASSWORD_CHANGED").await,
-        [(Some("caller".into()), Some("caller".into()))]
-    );
+    assert_eq!(w.audit("ACCOUNT_PASSWORD_CHANGED").await, [(Some("caller".into()), Some("caller".into()))]);
     w.finish().await;
 }
 
@@ -709,28 +471,15 @@ async fn an_administrator_resetting_another_account_needs_no_current_password() 
     w.account("caller", AccountRole::SuperAdmin).await;
     let bo = w.account("bobby6", AccountRole::User).await;
     let before = w.hash_of(bo).await;
-    let theirs = w
-        .state
-        .sessions
-        .create(&w.principal(bo, "bobby6", AccountRole::User));
+    let theirs = w.state.sessions.create(&w.principal(bo, "bobby6", AccountRole::User));
     let r = w
-        .send(
-            "caller",
-            Method::PUT,
-            &format!("/api/admin/accounts/{bo}"),
-            Some(body("bobby6", "USER", STRONG, true)),
-        )
+        .send("caller", Method::PUT, &format!("/api/admin/accounts/{bo}"), Some(body("bobby6", "USER", STRONG, true)))
         .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.text);
     assert_ne!(w.hash_of(bo).await, before);
     assert!(w.state.sessions.get(&theirs).is_none());
     let r = w
-        .send(
-            "caller",
-            Method::PUT,
-            &format!("/api/admin/accounts/{bo}"),
-            Some(body("bobby6", "USER", "bobby6", true)),
-        )
+        .send("caller", Method::PUT, &format!("/api/admin/accounts/{bo}"), Some(body("bobby6", "USER", "bobby6", true)))
         .await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
     w.finish().await;
@@ -752,15 +501,13 @@ async fn provider(w: &World, name: &str, slug: &str) -> Uuid {
 
 async fn application(w: &World, owner: Uuid, name: &str) -> Uuid {
     let id = Uuid::new_v4();
-    sqlx::query(
-        "INSERT INTO applications (id, name, api_key_hash, owner_id) VALUES ($1, $2, 'x', $3)",
-    )
-    .bind(id)
-    .bind(name)
-    .bind(owner)
-    .execute(&w.db.pool)
-    .await
-    .unwrap();
+    sqlx::query("INSERT INTO applications (id, name, api_key_hash, owner_id) VALUES ($1, $2, 'x', $3)")
+        .bind(id)
+        .bind(name)
+        .bind(owner)
+        .execute(&w.db.pool)
+        .await
+        .unwrap();
     id
 }
 
@@ -800,14 +547,7 @@ async fn an_account_holding_records_is_not_deleted() {
     w.account("caller", AccountRole::SuperAdmin).await;
     let bo = w.account("bobby6", AccountRole::User).await;
     application(&w, bo, "orders").await;
-    let r = w
-        .send(
-            "caller",
-            Method::DELETE,
-            &format!("/api/admin/accounts/{bo}"),
-            None,
-        )
-        .await;
+    let r = w.send("caller", Method::DELETE, &format!("/api/admin/accounts/{bo}"), None).await;
     assert_bad_request(
         &r,
         "This account still holds 1 service(s) and 0 API(s); hand them to another account first, or disable this one instead",
@@ -826,72 +566,24 @@ async fn records_are_handed_over_by_a_super_administrator_only() {
     let app = application(&w, bo, "orders").await;
     let cred = credential(&w, bo, api, "spotify").await;
 
-    let r = w
-        .send(
-            "admin1",
-            Method::POST,
-            &format!("/api/admin/accounts/{bo}/transfer?to={caller}"),
-            None,
-        )
-        .await;
-    assert_bad_request(
-        &r,
-        "Only a super administrator hands one account's records to another",
-    );
-    let r = w
-        .send(
-            "caller",
-            Method::POST,
-            &format!("/api/admin/accounts/{bo}/transfer"),
-            None,
-        )
-        .await;
+    let r = w.send("admin1", Method::POST, &format!("/api/admin/accounts/{bo}/transfer?to={caller}"), None).await;
+    assert_bad_request(&r, "Only a super administrator hands one account's records to another");
+    let r = w.send("caller", Method::POST, &format!("/api/admin/accounts/{bo}/transfer"), None).await;
     assert_eq!(r.body["code"], "validation_failed");
     assert_eq!(r.body["detail"], "Parameter 'to' is required");
-    let r = w
-        .send(
-            "caller",
-            Method::POST,
-            &format!("/api/admin/accounts/{bo}/transfer?to={bo}"),
-            None,
-        )
-        .await;
+    let r = w.send("caller", Method::POST, &format!("/api/admin/accounts/{bo}/transfer?to={bo}"), None).await;
     assert_bad_request(&r, "An account cannot be handed its own records");
-    let r = w
-        .send(
-            "caller",
-            Method::POST,
-            &format!("/api/admin/accounts/{bo}/transfer?to={}", Uuid::new_v4()),
-            None,
-        )
-        .await;
+    let r =
+        w.send("caller", Method::POST, &format!("/api/admin/accounts/{bo}/transfer?to={}", Uuid::new_v4()), None).await;
     assert_eq!(r.status, StatusCode::NOT_FOUND);
 
     // The destination already activated that API: nothing moves.
     let clash = credential(&w, caller, api, "mine").await;
-    let r = w
-        .send(
-            "caller",
-            Method::POST,
-            &format!("/api/admin/accounts/{bo}/transfer?to={caller}"),
-            None,
-        )
-        .await;
+    let r = w.send("caller", Method::POST, &format!("/api/admin/accounts/{bo}/transfer?to={caller}"), None).await;
     assert_bad_request(&r, "The destination account already activated Spotify");
-    sqlx::query("DELETE FROM credentials WHERE id = $1")
-        .bind(clash)
-        .execute(&w.db.pool)
-        .await
-        .unwrap();
+    sqlx::query("DELETE FROM credentials WHERE id = $1").bind(clash).execute(&w.db.pool).await.unwrap();
 
-    let r = w
-        .send(
-            "caller",
-            Method::POST,
-            &format!("/api/admin/accounts/{bo}/transfer?to={caller}"),
-            None,
-        )
-        .await;
+    let r = w.send("caller", Method::POST, &format!("/api/admin/accounts/{bo}/transfer?to={caller}"), None).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.text);
     assert_eq!(r.body, json!({"services": 1, "apis": 1}));
     let owner: Uuid = sqlx::query_scalar("SELECT owner_id FROM applications WHERE id = $1")
@@ -908,20 +600,10 @@ async fn records_are_handed_over_by_a_super_administrator_only() {
     assert_eq!(owner, caller);
     assert_eq!(
         w.audit("ACCOUNT_RECORDS_TRANSFERRED").await,
-        [(
-            Some("caller".into()),
-            Some("bobby6 -> caller: 1 service(s) and 1 API(s)".into())
-        )]
+        [(Some("caller".into()), Some("bobby6 -> caller: 1 service(s) and 1 API(s)".into()))]
     );
     // Now empty-handed, the account can go.
-    let r = w
-        .send(
-            "caller",
-            Method::DELETE,
-            &format!("/api/admin/accounts/{bo}"),
-            None,
-        )
-        .await;
+    let r = w.send("caller", Method::DELETE, &format!("/api/admin/accounts/{bo}"), None).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.text);
     assert!(r.text.is_empty());
     w.finish().await;
@@ -941,15 +623,19 @@ async fn a_service_handed_over_answers_as_its_new_owner_at_once() {
         .await
         .unwrap();
     let auth = || async {
-        janus_core::auth::applications::authenticate_application(&w.state.db, &w.state.passwords, &w.state.api_keys, app, key)
-            .await
-            .unwrap()
-            .unwrap()
+        janus_core::auth::applications::authenticate_application(
+            &w.state.db,
+            &w.state.passwords,
+            &w.state.api_keys,
+            app,
+            key,
+        )
+        .await
+        .unwrap()
+        .unwrap()
     };
     assert_eq!((auth().await.owner_id, auth().await.owner_username), (bo, "bobby6".to_string()));
-    let r = w
-        .send("caller", Method::POST, &format!("/api/admin/accounts/{bo}/transfer?to={caller}"), None)
-        .await;
+    let r = w.send("caller", Method::POST, &format!("/api/admin/accounts/{bo}/transfer?to={caller}"), None).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.text);
     assert_eq!((auth().await.owner_id, auth().await.owner_username), (caller, "caller".to_string()));
     w.finish().await;
@@ -972,17 +658,27 @@ async fn a_disabled_accounts_services_are_refused_at_once() {
         .await
         .unwrap();
     let auth = || async {
-        janus_core::auth::applications::authenticate_application(&w.state.db, &w.state.passwords, &w.state.api_keys, app, key)
-            .await
-            .unwrap()
+        janus_core::auth::applications::authenticate_application(
+            &w.state.db,
+            &w.state.passwords,
+            &w.state.api_keys,
+            app,
+            key,
+        )
+        .await
+        .unwrap()
     };
     assert!(auth().await.is_some());
     // Verified once more, so the next answer would come from memory if the event did not drop it.
     assert!(auth().await.is_some());
-    let r = w.send("caller", Method::PUT, &format!("/api/admin/accounts/{bo}"), Some(body("bobby6", "USER", "", false))).await;
+    let r = w
+        .send("caller", Method::PUT, &format!("/api/admin/accounts/{bo}"), Some(body("bobby6", "USER", "", false)))
+        .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.text);
     assert!(auth().await.is_none());
-    let r = w.send("caller", Method::PUT, &format!("/api/admin/accounts/{bo}"), Some(body("bobby6", "USER", "", true))).await;
+    let r = w
+        .send("caller", Method::PUT, &format!("/api/admin/accounts/{bo}"), Some(body("bobby6", "USER", "", true)))
+        .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.text);
     assert!(auth().await.is_some());
     w.finish().await;
@@ -995,76 +691,27 @@ async fn settings_answer_the_stored_rotation_age_and_journal_a_change() {
     let Some(w) = world().await else { return };
     w.account("caller", AccountRole::Admin).await;
     w.account("bobby6", AccountRole::User).await;
-    let r = w
-        .send("bobby6", Method::GET, "/api/admin/settings", None)
-        .await;
+    let r = w.send("bobby6", Method::GET, "/api/admin/settings", None).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.text);
     assert_eq!(r.body["keyRotationDays"], 90);
     assert!(r.body["updatedAt"].is_string());
 
-    let r = w
-        .send(
-            "caller",
-            Method::PUT,
-            "/api/admin/settings",
-            Some(json!({"keyRotationDays": 0})),
-        )
-        .await;
+    let r = w.send("caller", Method::PUT, "/api/admin/settings", Some(json!({"keyRotationDays": 0}))).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.text);
     assert_eq!(r.body["keyRotationDays"], 0);
-    assert_eq!(
-        w.audit("SETTINGS_UPDATED").await,
-        [(Some("caller".into()), Some("keyRotationDays=0".into()))]
-    );
+    assert_eq!(w.audit("SETTINGS_UPDATED").await, [(Some("caller".into()), Some("keyRotationDays=0".into()))]);
 
-    let r = w
-        .send(
-            "caller",
-            Method::PUT,
-            "/api/admin/settings",
-            Some(json!({"keyRotationDays": -1})),
-        )
-        .await;
+    let r = w.send("caller", Method::PUT, "/api/admin/settings", Some(json!({"keyRotationDays": -1}))).await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
-    assert_eq!(
-        r.body["errors"]["keyRotationDays"],
-        "must be greater than or equal to 0"
-    );
-    let r = w
-        .send(
-            "caller",
-            Method::PUT,
-            "/api/admin/settings",
-            Some(json!({"keyRotationDays": 3651})),
-        )
-        .await;
-    assert_eq!(
-        r.body["errors"]["keyRotationDays"],
-        "must be less than or equal to 3650"
-    );
-    let r = w
-        .send(
-            "caller",
-            Method::PUT,
-            "/api/admin/settings",
-            Some(json!({})),
-        )
-        .await;
+    assert_eq!(r.body["errors"]["keyRotationDays"], "must be greater than or equal to 0");
+    let r = w.send("caller", Method::PUT, "/api/admin/settings", Some(json!({"keyRotationDays": 3651}))).await;
+    assert_eq!(r.body["errors"]["keyRotationDays"], "must be less than or equal to 3650");
+    let r = w.send("caller", Method::PUT, "/api/admin/settings", Some(json!({}))).await;
     assert_eq!(r.body["errors"]["keyRotationDays"], "is required");
     // Only administrators write them.
-    let r = w
-        .send(
-            "bobby6",
-            Method::PUT,
-            "/api/admin/settings",
-            Some(json!({"keyRotationDays": 30})),
-        )
-        .await;
+    let r = w.send("bobby6", Method::PUT, "/api/admin/settings", Some(json!({"keyRotationDays": 30}))).await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
-    let days: i32 = sqlx::query_scalar("SELECT key_rotation_days FROM settings")
-        .fetch_one(&w.db.pool)
-        .await
-        .unwrap();
+    let days: i32 = sqlx::query_scalar("SELECT key_rotation_days FROM settings").fetch_one(&w.db.pool).await.unwrap();
     assert_eq!(days, 0);
     assert_eq!(w.audit("SETTINGS_UPDATED").await.len(), 1);
     w.finish().await;
@@ -1078,23 +725,14 @@ async fn the_agent_file_lists_only_what_the_gateway_would_forward() {
     let bo = w.account("bobby6", AccountRole::User).await;
     w.account("carla7", AccountRole::User).await;
 
-    let r = w
-        .send("bobby6", Method::GET, "/api/admin/agent-file", None)
-        .await;
+    let r = w.send("bobby6", Method::GET, "/api/admin/agent-file", None).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.text);
     assert_eq!(r.body["fileName"], "JANUS.md");
     assert_eq!(r.body["apiCount"], 0);
     let content = r.body["content"].as_str().unwrap();
     assert!(content.contains("JANUS_URL=http://localhost:8080\n"));
     assert!(content.contains("**Registry → Applications**: on this service,"));
-    let r = w
-        .send(
-            "bobby6",
-            Method::GET,
-            "/api/admin/agent-file?applicationId=",
-            None,
-        )
-        .await;
+    let r = w.send("bobby6", Method::GET, "/api/admin/agent-file?applicationId=", None).await;
     assert_eq!(r.body["apiCount"], 0);
 
     let app = application(&w, bo, "orders").await;
@@ -1107,62 +745,30 @@ async fn the_agent_file_lists_only_what_the_gateway_would_forward() {
     grant(&w, app, spotify, s).await;
     let narrowed = grant(&w, app, github, g).await;
     grant(&w, app, paused, p).await;
-    sqlx::query(
-        "UPDATE grants SET path_prefix = '/repos', allowed_methods = 'HEAD,GET' WHERE id = $1",
-    )
-    .bind(narrowed)
-    .execute(&w.db.pool)
-    .await
-    .unwrap();
-    sqlx::query("UPDATE credentials SET enabled = false WHERE id = $1")
-        .bind(p)
+    sqlx::query("UPDATE grants SET path_prefix = '/repos', allowed_methods = 'HEAD,GET' WHERE id = $1")
+        .bind(narrowed)
         .execute(&w.db.pool)
         .await
         .unwrap();
+    sqlx::query("UPDATE credentials SET enabled = false WHERE id = $1").bind(p).execute(&w.db.pool).await.unwrap();
 
-    let r = w
-        .send(
-            "bobby6",
-            Method::GET,
-            &format!("/api/admin/agent-file?applicationId={app}"),
-            None,
-        )
-        .await;
+    let r = w.send("bobby6", Method::GET, &format!("/api/admin/agent-file?applicationId={app}"), None).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.text);
     assert_eq!(r.body["apiCount"], 2);
     let content = r.body["content"].as_str().unwrap();
-    assert!(content.contains(&format!(
-        "JANUS_APPLICATION_ID={app}   # this service (orders)"
-    )));
+    assert!(content.contains(&format!("JANUS_APPLICATION_ID={app}   # this service (orders)")));
     assert!(content.contains(
         "- **GitHub**: `/gateway/github/…` (only `/repos` and under, only GET, HEAD)\n- **spotify**: `/gateway/spotify/…`\n"
     ));
     assert!(!content.contains("Paused"));
-    let today = chrono::Utc::now()
-        .date_naive()
-        .format("%Y-%m-%d")
-        .to_string();
+    let today = chrono::Utc::now().date_naive().format("%Y-%m-%d").to_string();
     assert!(content.contains(&format!("Written {today}, and true that day.")));
 
     // Somebody else's service is not found, whoever asks.
-    let r = w
-        .send(
-            "carla7",
-            Method::GET,
-            &format!("/api/admin/agent-file?applicationId={app}"),
-            None,
-        )
-        .await;
+    let r = w.send("carla7", Method::GET, &format!("/api/admin/agent-file?applicationId={app}"), None).await;
     assert_eq!(r.status, StatusCode::NOT_FOUND);
     assert_eq!(r.body["detail"], "Application not found");
-    let r = w
-        .send(
-            "bobby6",
-            Method::GET,
-            "/api/admin/agent-file?applicationId=nope",
-            None,
-        )
-        .await;
+    let r = w.send("bobby6", Method::GET, "/api/admin/agent-file?applicationId=nope", None).await;
     assert_eq!(r.body["code"], "validation_failed");
     w.finish().await;
 }

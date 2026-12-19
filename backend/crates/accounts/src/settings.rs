@@ -25,16 +25,11 @@ pub struct SettingsRequest {
     pub key_rotation_days: i32,
 }
 
-pub async fn current(
-    State(state): State<AppState>,
-    _user: ConsoleUser,
-) -> ApiResult<ApiJson<SettingsResponse>> {
-    let row = sqlx::query_as::<_, SettingsResponse>(
-        "SELECT key_rotation_days, updated_at FROM settings WHERE id = $1",
-    )
-    .bind(ID)
-    .fetch_optional(&state.db)
-    .await?;
+pub async fn current(State(state): State<AppState>, _user: ConsoleUser) -> ApiResult<ApiJson<SettingsResponse>> {
+    let row = sqlx::query_as::<_, SettingsResponse>("SELECT key_rotation_days, updated_at FROM settings WHERE id = $1")
+        .bind(ID)
+        .fetch_optional(&state.db)
+        .await?;
     Ok(ApiJson(row.ok_or_else(missing)?))
 }
 
@@ -45,8 +40,7 @@ pub async fn update(
 ) -> ApiResult<ApiJson<SettingsResponse>> {
     let days = i64::from(request.key_rotation_days);
     let mut v = Validator::new();
-    v.min("keyRotationDays", Some(days), 0)
-        .max("keyRotationDays", Some(days), 3650);
+    v.min("keyRotationDays", Some(days), 0).max("keyRotationDays", Some(days), 3650);
     v.finish()?;
 
     let mut tx = state.db.begin().await?;
@@ -75,7 +69,5 @@ pub async fn update(
 
 /// The migration writes the row, so its absence is a broken database rather than a missing record.
 fn missing() -> ApiError {
-    ApiError::internal(anyhow::anyhow!(
-        "The settings row is missing; migration V28 did not run"
-    ))
+    ApiError::internal(anyhow::anyhow!("The settings row is missing; migration V28 did not run"))
 }

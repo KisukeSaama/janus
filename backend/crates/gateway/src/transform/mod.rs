@@ -79,7 +79,8 @@ fn form(body: &[u8], t: &MediaType, arrays: &ArrayPaths) -> Result<Value, String
     let encoding = charset(t);
     let (text, _, _) = encoding.decode(body);
     let decode = |s: &str| -> Result<String, String> {
-        let bytes = form_decode_bytes(s).map_err(|_| "Form body holds an invalid percent-encoded sequence".to_string())?;
+        let bytes =
+            form_decode_bytes(s).map_err(|_| "Form body holds an invalid percent-encoded sequence".to_string())?;
         Ok(encoding.decode_without_bom_handling(&bytes).0.into_owned())
     };
     let mut content = Map::new();
@@ -308,7 +309,8 @@ mod tests {
 
     #[test]
     fn refuses_entities_and_malformed_documents_by_returning_the_original() {
-        let attack = "<?xml version=\"1.0\"?><!DOCTYPE root [<!ENTITY xxe SYSTEM \"file:///etc/passwd\">]><root>&xxe;</root>";
+        let attack =
+            "<?xml version=\"1.0\"?><!DOCTYPE root [<!ENTITY xxe SYSTEM \"file:///etc/passwd\">]><root>&xxe;</root>";
         let o = convert(attack, XML);
         assert!(!o.converted);
         assert_eq!(text(&o), attack);

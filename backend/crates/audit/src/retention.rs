@@ -183,7 +183,11 @@ mod tests {
 
     impl Fake {
         fn answering(matching: &[u64], fallback: u64) -> Self {
-            Self { matching: Mutex::new(matching.iter().copied().collect()), matching_fallback: fallback, ..Self::default() }
+            Self {
+                matching: Mutex::new(matching.iter().copied().collect()),
+                matching_fallback: fallback,
+                ..Self::default()
+            }
         }
         fn calls(&self, matching: bool) -> Vec<Call> {
             self.calls.lock().unwrap().iter().filter(|c| c.matching == matching).cloned().collect()
@@ -191,11 +195,21 @@ mod tests {
     }
 
     impl Purge for Fake {
-        async fn delete_before_matching(&self, before: DateTime<Utc>, actions: &[&'static str], batch: u32) -> Result<u64, sqlx::Error> {
+        async fn delete_before_matching(
+            &self,
+            before: DateTime<Utc>,
+            actions: &[&'static str],
+            batch: u32,
+        ) -> Result<u64, sqlx::Error> {
             self.calls.lock().unwrap().push(Call { matching: true, before, actions: actions.to_vec(), batch });
             Ok(self.matching.lock().unwrap().pop_front().unwrap_or(self.matching_fallback))
         }
-        async fn delete_before_except(&self, before: DateTime<Utc>, actions: &[&'static str], batch: u32) -> Result<u64, sqlx::Error> {
+        async fn delete_before_except(
+            &self,
+            before: DateTime<Utc>,
+            actions: &[&'static str],
+            batch: u32,
+        ) -> Result<u64, sqlx::Error> {
             self.calls.lock().unwrap().push(Call { matching: false, before, actions: actions.to_vec(), batch });
             Ok(self.except.lock().unwrap().pop_front().unwrap_or(0))
         }
@@ -225,7 +239,10 @@ mod tests {
         trim(&fake, keeping(30, 365, 5000), now()).await.unwrap();
         let mut actions = fake.calls(true)[0].actions.clone();
         actions.sort();
-        assert_eq!(actions, vec!["ADMIN_AUTHENTICATION", "GATEWAY_AUTHENTICATION", "GATEWAY_REQUEST", "OAUTH_TOKEN_ISSUED"]);
+        assert_eq!(
+            actions,
+            vec!["ADMIN_AUTHENTICATION", "GATEWAY_AUTHENTICATION", "GATEWAY_REQUEST", "OAUTH_TOKEN_ISSUED"]
+        );
     }
 
     #[tokio::test]
@@ -293,13 +310,20 @@ mod tests {
     fn refuses_batch_sizes_that_make_no_sense() {
         assert!(Retention::new(30, 365, 0).is_err());
         // Negative ages never reach here: the configuration refuses them.
-        assert!(janus_core::config::Config::load(&janus_core::config::Source::from_map([(
-            "JANUS_AUDIT_TRAFFIC_RETENTION_DAYS",
-            "-1"
-        )]))
-        .is_err());
-        assert!(janus_core::config::Config::load(&janus_core::config::Source::from_map([("JANUS_AUDIT_RETENTION_DAYS", "-1")]))
-            .is_err());
+        assert!(
+            janus_core::config::Config::load(&janus_core::config::Source::from_map([(
+                "JANUS_AUDIT_TRAFFIC_RETENTION_DAYS",
+                "-1"
+            )]))
+            .is_err()
+        );
+        assert!(
+            janus_core::config::Config::load(&janus_core::config::Source::from_map([(
+                "JANUS_AUDIT_RETENTION_DAYS",
+                "-1"
+            )]))
+            .is_err()
+        );
     }
 
     #[test]

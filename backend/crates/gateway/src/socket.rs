@@ -121,8 +121,14 @@ impl Audit {
 }
 
 /// Admits the handshake, then hands the connection to the relay.
-pub async fn handshake(state: AppState, gateway: Arc<Gateway>, principal: GatewayPrincipal, parts: &mut Parts) -> Response {
-    let audit = Audit { state: state.clone(), gateway: gateway.clone(), principal, correlation_id: context::correlation_id() };
+pub async fn handshake(
+    state: AppState,
+    gateway: Arc<Gateway>,
+    principal: GatewayPrincipal,
+    parts: &mut Parts,
+) -> Response {
+    let audit =
+        Audit { state: state.clone(), gateway: gateway.clone(), principal, correlation_id: context::correlation_id() };
     let mut provider_seen = None;
     let mut decoded = None;
     let admitted = admit(&gateway, &audit, parts, &mut provider_seen, &mut decoded).await;
@@ -143,14 +149,10 @@ pub async fn handshake(state: AppState, gateway: Arc<Gateway>, principal: Gatewa
     };
     let protocol = negotiated(&parts.headers);
     let limit = usize::try_from(gateway.settings.max_request_bytes).unwrap_or(usize::MAX).clamp(1, MAX_LINE_BYTES);
-    upgrade
-        .protocols(PROTOCOLS)
-        .max_message_size(limit)
-        .max_frame_size(limit)
-        .on_upgrade(move |client| async move {
-            let relay = Relay { audit, exchange, protocol, operations: HashSet::new(), secrets: Vec::new() };
-            relay.run(client, closed, registration).await;
-        })
+    upgrade.protocols(PROTOCOLS).max_message_size(limit).max_frame_size(limit).on_upgrade(move |client| async move {
+        let relay = Relay { audit, exchange, protocol, operations: HashSet::new(), secrets: Vec::new() };
+        relay.run(client, closed, registration).await;
+    })
 }
 
 async fn admit(
@@ -222,11 +224,12 @@ fn tls() -> Arc<rustls::ClientConfig> {
     CONFIG
         .get_or_init(|| {
             let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
-            let config = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-                .with_safe_default_protocol_versions()
-                .expect("TLS versions")
-                .with_root_certificates(roots)
-                .with_no_client_auth();
+            let config =
+                rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+                    .with_safe_default_protocol_versions()
+                    .expect("TLS versions")
+                    .with_root_certificates(roots)
+                    .with_no_client_auth();
             Arc::new(config)
         })
         .clone()
@@ -353,8 +356,13 @@ impl Relay {
                         (TRY_LATER.0, TRY_LATER.1.to_string())
                     }
                     Failure::Denied { status, detail, .. } => {
-                        self.record(AuditOutcome::Denied, status.as_u16(), format!("websocket refused, {detail}"), None)
-                            .await;
+                        self.record(
+                            AuditOutcome::Denied,
+                            status.as_u16(),
+                            format!("websocket refused, {detail}"),
+                            None,
+                        )
+                        .await;
                         (4400, truncate(detail))
                     }
                     other => {
@@ -369,7 +377,9 @@ impl Relay {
         };
         self.record(AuditOutcome::Success, 101, format!("websocket opened, {protocol}"), None).await;
         self.secrets = target.secrets.clone();
-        let upstream = match connect(&gateway, &target, protocol, self.exchange.provider.allow_private_destination).await {
+        let upstream = match connect(&gateway, &target, protocol, self.exchange.provider.allow_private_destination)
+            .await
+        {
             Ok(upstream) => upstream,
             Err(failure) => {
                 tracing::warn!(correlation_id = %self.exchange.correlation_id, ?failure, "Upstream WebSocket ended with a failure");
@@ -473,7 +483,10 @@ impl Relay {
         to_client: &mut ClientSink,
         to_upstream: &mut UpstreamSink,
     ) -> Step {
-        let Some(id) = node.get("id").and_then(Value::as_str).filter(|id| !id.is_empty() && id.chars().count() <= MAX_OPERATION_ID)
+        let Some(id) = node
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty() && id.chars().count() <= MAX_OPERATION_ID)
         else {
             return close(BAD_MESSAGE);
         };
@@ -545,7 +558,8 @@ impl Relay {
     }
 
     fn error(&self, id: &str, transport: bool, message: &str, code: &str) -> String {
-        let error = json!({"message": message, "extensions": {"code": code, "correlationId": self.exchange.correlation_id}});
+        let error =
+            json!({"message": message, "extensions": {"code": code, "correlationId": self.exchange.correlation_id}});
         let payload = if transport { json!([error]) } else { error };
         json!({"id": id, "type": "error", "payload": payload}).to_string()
     }
@@ -558,7 +572,8 @@ impl Relay {
     async fn on_upstream(&mut self, text: &str, to_client: &mut ClientSink) -> Step {
         if (text.contains("\"complete\"") || text.contains("\"error\""))
             && let Ok(node) = serde_json::from_str::<Value>(text)
-            && let (Some(kind), Some(id)) = (node.get("type").and_then(Value::as_str), node.get("id").and_then(Value::as_str))
+            && let (Some(kind), Some(id)) =
+                (node.get("type").and_then(Value::as_str), node.get("id").and_then(Value::as_str))
             && (kind == "complete" || kind == "error")
         {
             self.operations.remove(id);

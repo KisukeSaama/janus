@@ -512,7 +512,11 @@ impl Config {
         let database = DatabaseConfig {
             url: jdbc_to_postgres(&src.string("JANUS_DATABASE_URL", "jdbc:postgresql://localhost:5432/janus"))?,
             username: src.string("JANUS_DATABASE_USERNAME", "janus"),
-            password: if prod { required_secret("postgres_password")? } else { src.string("JANUS_DATABASE_PASSWORD", "janus") },
+            password: if prod {
+                required_secret("postgres_password")?
+            } else {
+                src.string("JANUS_DATABASE_PASSWORD", "janus")
+            },
             pool_size: src.parse("JANUS_DATABASE_POOL_SIZE", if lab { 5 } else { 10 })?,
             connect_timeout: Duration::from_secs(10),
         };
@@ -718,10 +722,7 @@ impl Config {
             mail,
             logging: LoggingConfig {
                 json: src.var("JANUS_LOG_FORMAT").is_some_and(|f| f.eq_ignore_ascii_case("json")),
-                filter: src
-                    .var("RUST_LOG")
-                    .or_else(|| src.var("JANUS_LOG_LEVEL"))
-                    .unwrap_or_else(|| "info".into()),
+                filter: src.var("RUST_LOG").or_else(|| src.var("JANUS_LOG_LEVEL")).unwrap_or_else(|| "info".into()),
             },
             profiles,
         };

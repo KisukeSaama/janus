@@ -167,11 +167,12 @@ impl Enrollment {
 /// than that the code was never real.
 pub async fn find(state: &AppState, owner: Uuid, user_code: &str) -> Result<Option<Enrollment>, sqlx::Error> {
     let Some(code) = normalise_user_code(user_code) else { return Ok(None) };
-    let found = sqlx::query_as::<_, Enrollment>(&format!("SELECT {COLUMNS} WHERE e.user_code_hash = $1 AND a.owner_id = $2"))
-        .bind(digest(&code))
-        .bind(owner)
-        .fetch_optional(&state.db)
-        .await?;
+    let found =
+        sqlx::query_as::<_, Enrollment>(&format!("SELECT {COLUMNS} WHERE e.user_code_hash = $1 AND a.owner_id = $2"))
+            .bind(digest(&code))
+            .bind(owner)
+            .fetch_optional(&state.db)
+            .await?;
     Ok(found)
 }
 
@@ -188,7 +189,12 @@ pub async fn others_pending(state: &AppState, enrollment: &Enrollment) -> Result
 }
 
 async fn contending<'e>(db: impl sqlx::PgExecutor<'e>, enrollment: &Enrollment) -> Result<i64, sqlx::Error> {
-    sqlx::query_scalar(CONTENDING).bind(enrollment.application_id).bind(enrollment.id).bind(Utc::now()).fetch_one(db).await
+    sqlx::query_scalar(CONTENDING)
+        .bind(enrollment.application_id)
+        .bind(enrollment.id)
+        .bind(Utc::now())
+        .fetch_one(db)
+        .await
 }
 
 /// Whether this service has an enrolment other than this one that a person or an assistant has
@@ -274,12 +280,8 @@ pub async fn authorize_device(
     .ok_or_else(OAuthError::invalid_client)?;
 
     let at = now();
-    let waiting: i64 = sqlx::query_scalar(CONTENDING)
-        .bind(application.id)
-        .bind(Uuid::nil())
-        .bind(at)
-        .fetch_one(&mut *tx)
-        .await?;
+    let waiting: i64 =
+        sqlx::query_scalar(CONTENDING).bind(application.id).bind(Uuid::nil()).bind(at).fetch_one(&mut *tx).await?;
     if waiting >= MAX_PENDING {
         return Err(OAuthError::invalid_request(
             "Too many enrolments are already waiting for this service; approve or deny them in the console",
@@ -333,8 +335,16 @@ pub async fn authorize_device(
     tx.commit().await?;
 
     let from = describe_requester(address.as_deref(), agent.as_deref());
-    journal(state, AuditAction::EnrollmentRequested, AuditOutcome::Success, (application.id, application.owner_id), AUTHORIZATION_PATH, 200, from.clone())
-        .await?;
+    journal(
+        state,
+        AuditAction::EnrollmentRequested,
+        AuditOutcome::Success,
+        (application.id, application.owner_id),
+        AUTHORIZATION_PATH,
+        200,
+        from.clone(),
+    )
+    .await?;
     if application.enrolled_at.is_some() {
         let alert = Alert::new(AlertKind::EnrollmentRequestedAgain, application.owner_id)
             .application(application.id, &application.name)
@@ -392,11 +402,12 @@ pub async fn redeem(
         .ok_or_else(|| OAuthError::invalid_request("A device_code is required for this grant type"))?;
     let application_id = parse_client_id(client_id)?;
     let mut tx = state.db.begin().await?;
-    let enrollment = sqlx::query_as::<_, Enrollment>(&format!("SELECT {COLUMNS} WHERE e.device_code_hash = $1 FOR UPDATE OF e"))
-        .bind(digest(device_code))
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(|| OAuthError::invalid_grant("The device code is unknown"))?;
+    let enrollment =
+        sqlx::query_as::<_, Enrollment>(&format!("SELECT {COLUMNS} WHERE e.device_code_hash = $1 FOR UPDATE OF e"))
+            .bind(digest(device_code))
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| OAuthError::invalid_grant("The device code is unknown"))?;
     if enrollment.application_id != application_id {
         return Err(OAuthError::invalid_grant("The device code was issued to another client").into());
     }
@@ -405,25 +416,37 @@ pub async fn redeem(
     // Answered already: whoever presents it now holds a copy.
     if enrollment.closed_at.is_some() {
         let first = enrollment.replay_alerted_at.is_none();
-        sqlx::query("UPDATE application_enrollments SET replay_alerted_at = COALESCE(replay_alerted_at, $2) WHERE id = $1")
-            .bind(enrollment.id)
-            .bind(at)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "UPDATE application_enrollments SET replay_alerted_at = COALESCE(replay_alerted_at, $2) WHERE id = $1",
+        )
+        .bind(enrollment.id)
+        .bind(at)
+        .execute(&mut *tx)
+        .await?;
         tx.commit().await?;
         let detail = format!("A device code already answered was presented again from {address}");
-        journal(state, AuditAction::EnrollmentReplayed, AuditOutcome::Denied, (enrollment.application_id, enrollment.owner_id), TOKEN_PATH, 400, detail.clone())
-            .await?;
+        journal(
+            state,
+            AuditAction::EnrollmentReplayed,
+            AuditOutcome::Denied,
+            (enrollment.application_id, enrollment.owner_id),
+            TOKEN_PATH,
+            400,
+            detail.clone(),
+        )
+        .await?;
         if first {
             let alert = Alert::new(AlertKind::EnrollmentReplayed, enrollment.owner_id)
                 .application(enrollment.application_id, &enrollment.application_name)
                 .detail(detail);
             alerts::raise_or_log(&state.db, &alert).await;
         }
-        tracing::warn!("A device code for application {} was presented after its final answer", enrollment.application_id);
+        tracing::warn!(
+            "A device code for application {} was presented after its final answer",
+            enrollment.application_id
+        );
         return Err(OAuthError::invalid_grant("This device code has already been answered").into());
     }
-
 
     if enrollment.expired_at(at) {
         close(&mut tx, enrollment.id, at).await?;
@@ -443,7 +466,10 @@ pub async fn redeem(
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
-        return Err(device_error("slow_down", "Polled faster than the interval; wait five seconds longer between polls"));
+        return Err(device_error(
+            "slow_down",
+            "Polled faster than the interval; wait five seconds longer between polls",
+        ));
     }
 
     match enrollment.status() {
@@ -502,10 +528,11 @@ async fn deliver(
     address: &str,
     at: DateTime<Utc>,
 ) -> Result<DeviceTokenResponse, Failure> {
-    let keyed_at: DateTime<Utc> = sqlx::query_scalar("SELECT api_key_rotated_at FROM applications WHERE id = $1 FOR UPDATE")
-        .bind(enrollment.application_id)
-        .fetch_one(&mut *tx)
-        .await?;
+    let keyed_at: DateTime<Utc> =
+        sqlx::query_scalar("SELECT api_key_rotated_at FROM applications WHERE id = $1 FOR UPDATE")
+            .bind(enrollment.application_id)
+            .fetch_one(&mut *tx)
+            .await?;
     if enrollment.decided_at.is_none_or(|decided| keyed_at > decided) {
         close(&mut tx, enrollment.id, at).await?;
         tx.commit().await?;
@@ -521,13 +548,19 @@ async fn deliver(
         )
         .await;
         if let Err(err) = journalled {
-            tracing::error!("Could not journal a contested delivery for application {}: {err}", enrollment.application_id);
+            tracing::error!(
+                "Could not journal a contested delivery for application {}: {err}",
+                enrollment.application_id
+            );
         }
         let alert = Alert::new(AlertKind::EnrollmentContested, enrollment.owner_id)
             .application(enrollment.application_id, &enrollment.application_name)
             .detail(detail);
         alerts::raise_or_log(&state.db, &alert).await;
-        return Err(device_error("access_denied", "The service received another key after this enrolment was approved"));
+        return Err(device_error(
+            "access_denied",
+            "The service received another key after this enrolment was approved",
+        ));
     }
     let claimed = sqlx::query(
         "UPDATE application_enrollments SET status = 'DELIVERED', closed_at = $2, last_polled_at = $2 WHERE id = $1 AND status = 'APPROVED'",
@@ -635,13 +668,17 @@ impl From<sqlx::Error> for Refusal {
 impl From<Refusal> for ApiError {
     fn from(r: Refusal) -> Self {
         match r {
-            Refusal::NotPending => {
-                ApiError::new(StatusCode::CONFLICT, janus_core::error::ErrorCode::Conflict, "This enrolment is no longer waiting for a decision")
-            }
+            Refusal::NotPending => ApiError::new(
+                StatusCode::CONFLICT,
+                janus_core::error::ErrorCode::Conflict,
+                "This enrolment is no longer waiting for a decision",
+            ),
             Refusal::Contested(n) => ApiError::new(
                 StatusCode::CONFLICT,
                 janus_core::error::ErrorCode::Conflict,
-                format!("{n} other enrolment(s) are waiting or approved for the same service; deny the ones you do not recognise first"),
+                format!(
+                    "{n} other enrolment(s) are waiting or approved for the same service; deny the ones you do not recognise first"
+                ),
             ),
             Refusal::Failed(e) => e,
         }
@@ -649,8 +686,18 @@ impl From<Refusal> for ApiError {
 }
 
 /// Records an approval refused, under the person (and assistant) who asked for it.
-async fn journal_refused(state: &AppState, user: &ConsoleUser, enrollment: &Enrollment, why: &str) -> Result<(), sqlx::Error> {
-    let mut record = AuditRecord::new(AuditActor::Admin, Some(user.id.to_string()), AuditAction::EnrollmentApproved, AuditOutcome::Denied);
+async fn journal_refused(
+    state: &AppState,
+    user: &ConsoleUser,
+    enrollment: &Enrollment,
+    why: &str,
+) -> Result<(), sqlx::Error> {
+    let mut record = AuditRecord::new(
+        AuditActor::Admin,
+        Some(user.id.to_string()),
+        AuditAction::EnrollmentApproved,
+        AuditOutcome::Denied,
+    );
     record.owner_id = Some(user.id);
     record.actor_label = truncate(Some(user.username.clone()), 120);
     record.detail = truncate(user.audit_detail(Some(&format!("{} refused: {why}", enrollment.application_id))), 500);
@@ -678,7 +725,10 @@ pub async fn approve(state: &AppState, user: &ConsoleUser, enrollment: &Enrollme
     if still.is_none() {
         return Err(Refusal::NotPending);
     }
-    sqlx::query("SELECT 1 FROM applications WHERE id = $1 FOR UPDATE").bind(enrollment.application_id).execute(&mut *tx).await?;
+    sqlx::query("SELECT 1 FROM applications WHERE id = $1 FOR UPDATE")
+        .bind(enrollment.application_id)
+        .execute(&mut *tx)
+        .await?;
     let others = contending(&mut *tx, enrollment).await?;
     if others > 0 {
         drop(tx);
@@ -711,7 +761,13 @@ pub async fn deny(state: &AppState, user: &ConsoleUser, enrollment: &Enrollment)
     Ok(())
 }
 
-async fn decide(conn: &mut sqlx::PgConnection, user: &ConsoleUser, enrollment: &Enrollment, status: &str, via: Via) -> Result<(), Refusal> {
+async fn decide(
+    conn: &mut sqlx::PgConnection,
+    user: &ConsoleUser,
+    enrollment: &Enrollment,
+    status: &str,
+    via: Via,
+) -> Result<(), Refusal> {
     let decided = sqlx::query(
         "UPDATE application_enrollments SET status = $2, decided_at = $3, decided_by = $4, decided_via = $5 \
          WHERE id = $1 AND status IN ('PENDING', 'APPROVED') AND closed_at IS NULL",

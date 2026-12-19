@@ -17,22 +17,10 @@ use janus_core::state::AppState;
 /// Every route this module answers.
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route(
-            "/api/admin/accounts",
-            get(accounts::list).post(accounts::create),
-        )
-        .route(
-            "/api/admin/accounts/{id}",
-            put(accounts::update).delete(accounts::delete),
-        )
-        .route(
-            "/api/admin/accounts/{id}/transfer",
-            post(accounts::transfer),
-        )
-        .route(
-            "/api/admin/settings",
-            get(settings::current).put(settings::update),
-        )
+        .route("/api/admin/accounts", get(accounts::list).post(accounts::create))
+        .route("/api/admin/accounts/{id}", put(accounts::update).delete(accounts::delete))
+        .route("/api/admin/accounts/{id}/transfer", post(accounts::transfer))
+        .route("/api/admin/settings", get(settings::current).put(settings::update))
         .route("/api/admin/agent-file", get(agents::render_handler))
 }
 

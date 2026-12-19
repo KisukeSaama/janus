@@ -204,7 +204,10 @@ mod tests {
             "https://api.example.com/base/v1/john%20doe?page=2&q=a%20b"
         );
         let p = parse("/gateway/example/movie/popular").unwrap();
-        assert_eq!(p.to_target("https://api.themoviedb.org/3/").unwrap().as_str(), "https://api.themoviedb.org/3/movie/popular");
+        assert_eq!(
+            p.to_target("https://api.themoviedb.org/3/").unwrap().as_str(),
+            "https://api.themoviedb.org/3/movie/popular"
+        );
         let p = parse("/gateway/example/v1/items").unwrap();
         assert_eq!(p.to_target("https://api.example.com").unwrap().as_str(), "https://api.example.com/v1/items");
     }

@@ -5,10 +5,10 @@
 //! entry (core), the issued access tokens (oauth) and whatever streams the identity holds open
 //! (gateway), so a rotation or a disabling is enforced on the next request.
 
+use axum::Router;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::{get, post, put};
-use axum::Router;
 use chrono::{DateTime, Utc};
 use janus_core::auth::applications::issue_api_key;
 use janus_core::prelude::*;
@@ -193,7 +193,11 @@ async fn rotate_key_route(
     Ok(ApiJson(rotate_key(&state, &user, id).await?))
 }
 
-async fn delete_route(State(state): State<AppState>, user: ConsoleUser, ApiPath(id): ApiPath<Uuid>) -> ApiResult<StatusCode> {
+async fn delete_route(
+    State(state): State<AppState>,
+    user: ConsoleUser,
+    ApiPath(id): ApiPath<Uuid>,
+) -> ApiResult<StatusCode> {
     delete(&state, &user, id).await?;
     Ok(StatusCode::OK)
 }
@@ -213,11 +217,12 @@ pub async fn create(state: &AppState, user: &ConsoleUser, request: ApplicationRe
     let request = request.validated()?;
     let owner = user.owner_filter();
     let name = request.name.clone().unwrap_or_default();
-    let taken: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM applications WHERE owner_id = $1 AND name = $2)")
-        .bind(owner)
-        .bind(&name)
-        .fetch_one(&state.db)
-        .await?;
+    let taken: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM applications WHERE owner_id = $1 AND name = $2)")
+            .bind(owner)
+            .bind(&name)
+            .fetch_one(&state.db)
+            .await?;
     if taken {
         return Err(ApiError::bad_request("You already have a service with that name"));
     }
@@ -267,7 +272,12 @@ pub async fn create(state: &AppState, user: &ConsoleUser, request: ApplicationRe
 }
 
 /// `ApplicationService.update`.
-pub async fn update(state: &AppState, user: &ConsoleUser, id: Uuid, request: ApplicationRequest) -> ApiResult<ApplicationResponse> {
+pub async fn update(
+    state: &AppState,
+    user: &ConsoleUser,
+    id: Uuid,
+    request: ApplicationRequest,
+) -> ApiResult<ApplicationResponse> {
     let request = request.validated()?;
     let mut tx = state.db.begin().await?;
     require(&mut tx, id, user.owner_filter()).await?;
@@ -317,7 +327,10 @@ pub async fn reissue_key(conn: &mut PgConnection, state: &AppState, id: Uuid) ->
         .await?;
     // A rotation is how a leaked key is taken back, so it takes back what the old key was
     // exchanged for as well.
-    sqlx::query("DELETE FROM application_refresh_tokens WHERE application_id = $1").bind(id).execute(&mut *conn).await?;
+    sqlx::query("DELETE FROM application_refresh_tokens WHERE application_id = $1")
+        .bind(id)
+        .execute(&mut *conn)
+        .await?;
     Ok(key.value)
 }
 
@@ -395,7 +408,12 @@ mod tests {
         assert_eq!(errors["name"], "must not be blank");
         assert_eq!(errors["description"], "size must be between 0 and 500");
         assert_eq!(errors["allowedOrigins[0]"], "size must be between 0 and 255");
-        let control = ApplicationRequest { name: Some("a\u{7}b".into()), description: None, enabled: true, allowed_origins: None };
+        let control = ApplicationRequest {
+            name: Some("a\u{7}b".into()),
+            description: None,
+            enabled: true,
+            allowed_origins: None,
+        };
         assert_eq!(control.validated().unwrap_err().errors().unwrap()["name"], "must not contain control characters");
     }
 }

@@ -239,7 +239,11 @@ async fn bean_validation_names_every_field() {
     assert_eq!(r.body["errors"]["authType"], "must not be null");
     assert_eq!(r.body["errors"]["cacheTtlSeconds"], "must be less than or equal to 86400");
     assert_eq!(r.body["errors"]["graphqlMaxDepth"], "must be greater than or equal to 0");
-    let r = h.create(json!({"name": "x", "slug": "abc", "baseUrl": "https://a.example", "enabled": true, "authType": "NOPE"})).await;
+    let r = h
+        .create(
+            json!({"name": "x", "slug": "abc", "baseUrl": "https://a.example", "enabled": true, "authType": "NOPE"}),
+        )
+        .await;
     assert_code(&r, 400, "validation_failed");
     assert_eq!(r.body["errors"]["authType"], "has an unusable value");
     h.finish().await;
@@ -370,7 +374,11 @@ async fn an_edit_drops_what_the_gateway_holds_for_that_destination() {
     let Some(h) = permissive().await else { return };
     let id = h.existing().await;
     let r = h
-        .send(Method::PUT, &format!("/api/admin/providers/{id}"), Some(body("Spotify", "spotify", "https://api.other.com")))
+        .send(
+            Method::PUT,
+            &format!("/api/admin/providers/{id}"),
+            Some(body("Spotify", "spotify", "https://api.other.com")),
+        )
         .await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
     assert_eq!(r.body["baseUrl"], "https://api.other.com");
@@ -385,7 +393,11 @@ async fn an_edit_that_keeps_the_same_slug_is_not_a_conflict_with_itself() {
     let Some(h) = permissive().await else { return };
     let id = h.existing().await;
     let r = h
-        .send(Method::PUT, &format!("/api/admin/providers/{id}"), Some(body("Spotify", "spotify", "https://api.spotify.com")))
+        .send(
+            Method::PUT,
+            &format!("/api/admin/providers/{id}"),
+            Some(body("Spotify", "spotify", "https://api.spotify.com")),
+        )
         .await;
     assert_eq!(r.status, StatusCode::OK);
     h.finish().await;
@@ -397,7 +409,11 @@ async fn refuses_to_rename_onto_a_slug_already_in_use() {
     let id = h.existing().await;
     h.create(body("Deezer", "deezer", "https://api.deezer.com")).await;
     let r = h
-        .send(Method::PUT, &format!("/api/admin/providers/{id}"), Some(body("Deezer", "deezer", "https://api.deezer.com")))
+        .send(
+            Method::PUT,
+            &format!("/api/admin/providers/{id}"),
+            Some(body("Deezer", "deezer", "https://api.deezer.com")),
+        )
         .await;
     assert_code(&r, 400, "bad_request");
     h.finish().await;
@@ -414,7 +430,13 @@ async fn a_changed_strategy_reaches_every_credential_held_for_it() {
     let (_, credential, _) = h.connect(id, "BEARER").await;
     h.events.lock().unwrap().clear();
 
-    let r = h.send(Method::PUT, &format!("/api/admin/providers/{id}"), Some(body("TMDB", "tmdb", "https://api.themoviedb.org"))).await;
+    let r = h
+        .send(
+            Method::PUT,
+            &format!("/api/admin/providers/{id}"),
+            Some(body("TMDB", "tmdb", "https://api.themoviedb.org")),
+        )
+        .await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
     let (auth_type, enabled, reprovision): (String, bool, bool) =
         sqlx::query_as("SELECT auth_type, enabled, requires_reprovision FROM credentials WHERE id = $1")
@@ -423,12 +445,12 @@ async fn a_changed_strategy_reaches_every_credential_held_for_it() {
             .await
             .unwrap();
     assert_eq!((auth_type.as_str(), enabled, reprovision), ("NONE", false, false));
-    let queued: Vec<String> = sqlx::query_scalar("SELECT secret_path FROM pending_secret_deletions")
-        .fetch_all(&h.state.db)
-        .await
-        .unwrap();
+    let queued: Vec<String> =
+        sqlx::query_scalar("SELECT secret_path FROM pending_secret_deletions").fetch_all(&h.state.db).await.unwrap();
     assert_eq!(queued, vec![format!("janus/{credential}/credential")]);
-    assert!(h.events().contains(&RegistryEvent::CredentialChanged { credential_id: credential, provider_id: Some(id) }));
+    assert!(
+        h.events().contains(&RegistryEvent::CredentialChanged { credential_id: credential, provider_id: Some(id) })
+    );
     h.finish().await;
 }
 
@@ -450,10 +472,8 @@ async fn withdrawing_a_connection_destroys_its_client_and_the_account_token() {
     b["connectionTokenUrl"] = Value::Null;
     let r = h.send(Method::PUT, &format!("/api/admin/providers/{id}"), Some(b)).await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
-    let mut queued: Vec<String> = sqlx::query_scalar("SELECT secret_path FROM pending_secret_deletions")
-        .fetch_all(&h.state.db)
-        .await
-        .unwrap();
+    let mut queued: Vec<String> =
+        sqlx::query_scalar("SELECT secret_path FROM pending_secret_deletions").fetch_all(&h.state.db).await.unwrap();
     queued.sort();
     let base = format!("janus/{credential}/credential");
     assert_eq!(queued, vec![format!("{base}/connection"), format!("{base}/refresh")]);
@@ -485,14 +505,16 @@ async fn removes_an_api_that_an_application_is_connected_to() {
     assert_eq!(h.count("providers", id).await, 0);
     assert_eq!(h.count("applications", application).await, 1);
     let events = h.events();
-    assert!(events.contains(&RegistryEvent::GrantChanged { grant_id: grant, application_id: application, provider_id: id }));
+    assert!(events.contains(&RegistryEvent::GrantChanged {
+        grant_id: grant,
+        application_id: application,
+        provider_id: id
+    }));
     assert!(events.contains(&RegistryEvent::CredentialChanged { credential_id: credential, provider_id: Some(id) }));
     // An open API stores no value, but its connection may have kept a client secret and the
     // account's refresh token beside the base path: all three go, so nothing outlives the record.
-    let mut queued: Vec<String> = sqlx::query_scalar("SELECT secret_path FROM pending_secret_deletions")
-        .fetch_all(&h.state.db)
-        .await
-        .unwrap();
+    let mut queued: Vec<String> =
+        sqlx::query_scalar("SELECT secret_path FROM pending_secret_deletions").fetch_all(&h.state.db).await.unwrap();
     queued.sort();
     let base = format!("janus/{credential}/credential");
     assert_eq!(queued, vec![base.clone(), format!("{base}/connection"), format!("{base}/refresh")]);
@@ -509,10 +531,8 @@ async fn queues_stored_values_for_destruction_when_removing_an_api() {
     assert_eq!(r.status, StatusCode::OK);
     // OpenBao is not running, so the queued rows stay for the retry job: the value, the
     // connection's own OAuth client and the connected account's refresh token.
-    let mut queued: Vec<String> = sqlx::query_scalar("SELECT secret_path FROM pending_secret_deletions")
-        .fetch_all(&h.state.db)
-        .await
-        .unwrap();
+    let mut queued: Vec<String> =
+        sqlx::query_scalar("SELECT secret_path FROM pending_secret_deletions").fetch_all(&h.state.db).await.unwrap();
     queued.sort();
     let base = format!("janus/{credential}/credential");
     assert_eq!(queued, vec![base.clone(), format!("{base}/connection"), format!("{base}/refresh")]);
@@ -636,7 +656,13 @@ async fn an_unknown_destination_is_not_found_rather_than_forbidden() {
     let Some(h) = permissive().await else { return };
     let id = Uuid::new_v4();
     assert_code(&h.send(Method::DELETE, &format!("/api/admin/providers/{id}"), None).await, 404, "not_found");
-    let r = h.send(Method::PUT, &format!("/api/admin/providers/{id}"), Some(body("Spotify", "spotify", "https://api.spotify.com"))).await;
+    let r = h
+        .send(
+            Method::PUT,
+            &format!("/api/admin/providers/{id}"),
+            Some(body("Spotify", "spotify", "https://api.spotify.com")),
+        )
+        .await;
     assert_code(&r, 404, "not_found");
     assert_code(&h.send(Method::DELETE, &format!("/api/admin/providers/{id}/cache"), None).await, 404, "not_found");
     assert_code(&h.send(Method::DELETE, "/api/admin/providers/not-a-uuid", None).await, 400, "validation_failed");
@@ -660,7 +686,12 @@ async fn an_ordinary_account_reads_the_catalogue_and_changes_nothing() {
     .unwrap();
     let as_reader = |method: Method, path: String| {
         let auth = base64::engine::general_purpose::STANDARD.encode(format!("reader:{PASSWORD}"));
-        Request::builder().method(method).uri(path).header("authorization", format!("Basic {auth}")).body(Body::empty()).unwrap()
+        Request::builder()
+            .method(method)
+            .uri(path)
+            .header("authorization", format!("Basic {auth}"))
+            .body(Body::empty())
+            .unwrap()
     };
     let r = h.app.clone().oneshot(as_reader(Method::GET, "/api/admin/providers".into())).await.unwrap();
     assert_eq!(r.status(), StatusCode::OK);

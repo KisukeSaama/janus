@@ -37,12 +37,14 @@ async fn harness(base_url: &str) -> Option<Db> {
         .await
         .unwrap();
     let (application, provider, credential, grant) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
-    sqlx::query("INSERT INTO providers (id, name, slug, base_url, auth_type) VALUES ($1, 'Billing', 'billing', $2, 'BEARER')")
-        .bind(provider)
-        .bind(base_url)
-        .execute(&state.db)
-        .await
-        .unwrap();
+    sqlx::query(
+        "INSERT INTO providers (id, name, slug, base_url, auth_type) VALUES ($1, 'Billing', 'billing', $2, 'BEARER')",
+    )
+    .bind(provider)
+    .bind(base_url)
+    .execute(&state.db)
+    .await
+    .unwrap();
     let hash = state.passwords.hash(KEY).await.unwrap();
     sqlx::query("INSERT INTO applications (id, name, api_key_hash, owner_id) VALUES ($1, 'billing-app', $2, $3)")
         .bind(application)
@@ -74,7 +76,10 @@ async fn harness(base_url: &str) -> Option<Db> {
     .unwrap();
     let secrets = Arc::new(MemorySecrets::default());
     secrets.values.insert(format!("janus/{credential}/credential"), SECRET.into());
-    janus_gateway::install(&state, Gateway::new(&state.config.gateway, Arc::new(PgRegistry(state.db.clone())), secrets));
+    janus_gateway::install(
+        &state,
+        Gateway::new(&state.config.gateway, Arc::new(PgRegistry(state.db.clone())), secrets),
+    );
     let app = janus_core::http::app(state.clone(), janus_gateway::routes(), None);
     Some(Db { db, state, app, application, provider, credential })
 }
@@ -96,7 +101,12 @@ impl Db {
 
     fn admin(&self, method: Method, path: &str) -> Request<Body> {
         let auth = base64::engine::general_purpose::STANDARD.encode(format!("kisuke:{PASSWORD}"));
-        Request::builder().method(method).uri(path).header("authorization", format!("Basic {auth}")).body(Body::empty()).unwrap()
+        Request::builder()
+            .method(method)
+            .uri(path)
+            .header("authorization", format!("Basic {auth}"))
+            .body(Body::empty())
+            .unwrap()
     }
 
     async fn journal(&self, action: &str) -> Vec<(Option<Uuid>, Option<String>, Option<i32>)> {
@@ -130,7 +140,10 @@ async fn reads_the_destination_and_grant_from_the_registry_and_journals_the_call
     let reply = h.call(h.keyed(Method::GET, "/gateway/billing/v2", KEY)).await;
     assert_eq!(reply.code(), "path_not_granted");
     let journal = h.journal("GATEWAY_REQUEST").await;
-    assert!(journal.iter().any(|(p, d, s)| *p == Some(h.provider) && d.as_deref() == Some("MISS") && *s == Some(200)), "{journal:?}");
+    assert!(
+        journal.iter().any(|(p, d, s)| *p == Some(h.provider) && d.as_deref() == Some("MISS") && *s == Some(200)),
+        "{journal:?}"
+    );
     let names = PgRegistry(h.state.db.clone()).names(vec![h.provider]).await.unwrap();
     assert_eq!(names[&h.provider], ("Billing".to_string(), "billing".to_string()));
     let _ = h.credential;

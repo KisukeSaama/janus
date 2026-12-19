@@ -39,9 +39,7 @@ pub fn current() -> Option<RequestContext> {
 /// The current request's correlation identifier, or a fresh one outside a request — the same rule
 /// as `CorrelationIdFilter.current()`.
 pub fn correlation_id() -> String {
-    CONTEXT
-        .try_with(|c| c.correlation_id.to_string())
-        .unwrap_or_else(|_| uuid::Uuid::new_v4().to_string())
+    CONTEXT.try_with(|c| c.correlation_id.to_string()).unwrap_or_else(|_| uuid::Uuid::new_v4().to_string())
 }
 
 /// The current request path, when there is a request.

@@ -201,10 +201,14 @@ pub async fn client_rate_limit(State(state): State<AppState>, req: Request, next
     let decision = state.client_limits.try_acquire(&format!("{surface}:{client}"), per_minute, burst);
     if !decision.allowed {
         tracing::trace!(surface, "janus.ratelimit.rejected");
-        return ApiError::new(StatusCode::TOO_MANY_REQUESTS, ErrorCode::RateLimitClient, "Too many requests from this client")
-            .retry_after(decision.retry_after_seconds())
-            .without_instance()
-            .into_response();
+        return ApiError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            ErrorCode::RateLimitClient,
+            "Too many requests from this client",
+        )
+        .retry_after(decision.retry_after_seconds())
+        .without_instance()
+        .into_response();
     }
     next.run(req).await
 }

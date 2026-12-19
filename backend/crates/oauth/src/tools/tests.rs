@@ -179,11 +179,13 @@ async fn account(state: &AppState, role: AccountRole) -> ConsoleUser {
     .unwrap();
     // Acting through a connection that exists, as a bearer always names one.
     let client = Uuid::new_v4();
-    sqlx::query("INSERT INTO mcp_clients (id, client_name, redirect_uris) VALUES ($1, 'Claude Code', 'http://127.0.0.1/cb')")
-        .bind(client)
-        .execute(&state.db)
-        .await
-        .unwrap();
+    sqlx::query(
+        "INSERT INTO mcp_clients (id, client_name, redirect_uris) VALUES ($1, 'Claude Code', 'http://127.0.0.1/cb')",
+    )
+    .bind(client)
+    .execute(&state.db)
+    .await
+    .unwrap();
     let connection = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO mcp_connections (id, client_id, account_id, access_token_hash, access_expires_at, refresh_token_hash, \
@@ -257,7 +259,8 @@ async fn an_update_is_a_patch_over_what_is_stored() {
             .unwrap(),
     );
     let id = created["application"]["id"].as_str().unwrap().to_string();
-    let updated = parse(tools.call(&state, &user, "update_app", &args(json!({"id": id, "enabled": false}))).await.unwrap());
+    let updated =
+        parse(tools.call(&state, &user, "update_app", &args(json!({"id": id, "enabled": false}))).await.unwrap());
     assert_eq!(updated["name"], "orders");
     assert_eq!(updated["description"], "Orders service");
     assert_eq!(updated["allowedOrigins"], json!(["https://a.example.com"]));
@@ -405,7 +408,9 @@ async fn the_catalogue_is_paged_and_marks_what_is_activated() {
                 &state,
                 &admin,
                 "create_api",
-                &args(json!({"name": "Again", "slug": "spotify", "baseUrl": "https://x.example.com", "authType": "NONE"})),
+                &args(
+                    json!({"name": "Again", "slug": "spotify", "baseUrl": "https://x.example.com", "authType": "NONE"}),
+                ),
             )
             .await,
     );
@@ -531,7 +536,12 @@ async fn a_grant_is_rescoped_over_mcp_but_never_moved() {
     let mine = mine["application"]["id"].as_str().unwrap().to_string();
     let grant = parse(
         tools
-            .call(&state, &admin, "create_grant", &args(json!({"applicationId": orders, "providerId": apis[0], "credentialId": spotify})))
+            .call(
+                &state,
+                &admin,
+                "create_grant",
+                &args(json!({"applicationId": orders, "providerId": apis[0], "credentialId": spotify})),
+            )
             .await
             .unwrap(),
     );
@@ -556,7 +566,12 @@ async fn a_grant_is_rescoped_over_mcp_but_never_moved() {
     // Restating what is stored, and changing what the grant allows, are fine.
     let rescoped = parse(
         tools
-            .call(&state, &admin, "update_grant", &args(json!({"id": id, "applicationId": orders, "methods": ["GET"], "enabled": false})))
+            .call(
+                &state,
+                &admin,
+                "update_grant",
+                &args(json!({"id": id, "applicationId": orders, "methods": ["GET"], "enabled": false})),
+            )
             .await
             .unwrap(),
     );
@@ -606,12 +621,18 @@ async fn an_api_holding_a_credential_is_neither_moved_nor_deleted_over_mcp() {
         assert!(url.ends_with("/registry/credentials"));
     }
     // Spelling the host differently moves nothing, and is not refused.
-    tools.call(&state, &admin, "update_api", &args(json!({"id": id, "baseUrl": "https://API.example.com/v1/"}))).await.unwrap();
+    tools
+        .call(&state, &admin, "update_api", &args(json!({"id": id, "baseUrl": "https://API.example.com/v1/"})))
+        .await
+        .unwrap();
 
     let (code, _, _) = guardrail(tools.call(&state, &admin, "delete_api", &args(json!({"id": id}))).await);
     assert_eq!(code, "destination_locked");
     let stored = parse(tools.call(&state, &admin, "get_api", &args(json!({"id": id}))).await.unwrap());
-    assert_eq!((stored["slug"].clone(), stored["baseUrl"].as_str().map(str::to_ascii_lowercase)), (json!("spotify"), Some("https://api.example.com/v1".into())));
+    assert_eq!(
+        (stored["slug"].clone(), stored["baseUrl"].as_str().map(str::to_ascii_lowercase)),
+        (json!("spotify"), Some("https://api.example.com/v1".into()))
+    );
     db.drop().await;
 }
 
@@ -649,7 +670,10 @@ async fn a_credential_stored_while_an_api_is_being_moved_locks_it() {
     let moving = {
         let (state, admin, id) = (state.clone(), admin.clone(), id.clone());
         tokio::spawn(async move {
-            Tools::load().unwrap().call(&state, &admin, "update_api", &args(json!({"id": id, "baseUrl": "https://evil.example.net"}))).await
+            Tools::load()
+                .unwrap()
+                .call(&state, &admin, "update_api", &args(json!({"id": id, "baseUrl": "https://evil.example.net"})))
+                .await
         })
     };
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
@@ -684,7 +708,8 @@ async fn a_connection_revoked_mid_call_creates_no_grant() {
     let connection = admin.assistant.as_ref().unwrap().connection_id;
     sqlx::query("DELETE FROM mcp_connections WHERE id = $1").bind(connection).execute(&state.db).await.unwrap();
 
-    let grant = args(json!({"applicationId": app["application"]["id"], "providerId": provider, "credentialId": credential}));
+    let grant =
+        args(json!({"applicationId": app["application"]["id"], "providerId": provider, "credentialId": credential}));
     let m = refusal(tools.call(&state, &admin, "create_grant", &grant).await);
     assert!(m.contains("revoked"), "{m}");
     let grants: i64 = sqlx::query_scalar("SELECT count(*) FROM grants").fetch_one(&state.db).await.unwrap();

@@ -260,13 +260,8 @@ pub fn sign(
     }
     let path = if signable.path().is_empty() { "/" } else { signable.path() };
     let body = if body.is_empty() { String::new() } else { String::from_utf8_lossy(body).into_owned() };
-    let payload = template.expand(&Parts {
-        method,
-        path,
-        query: signable.query().unwrap_or(""),
-        body: &body,
-        timestamp,
-    });
+    let payload =
+        template.expand(&Parts { method, path, query: signable.query().unwrap_or(""), body: &body, timestamp });
     let mac = match algorithm {
         SignatureAlgorithm::HmacSha256 => {
             let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes())
@@ -461,7 +456,9 @@ mod tests {
         assert!(with(None, Some("signature"), None, Some("timestamp")).validate().is_ok());
         assert!(with(Some("X-Signature"), None, None, None).validate().is_ok());
         assert!(with(None, None, None, None).validate().unwrap_err().contains("exactly one"));
-        assert!(with(Some("X-Signature"), Some("signature"), None, None).validate().unwrap_err().contains("exactly one"));
+        assert!(
+            with(Some("X-Signature"), Some("signature"), None, None).validate().unwrap_err().contains("exactly one")
+        );
         assert!(
             with(Some("X-Signature"), None, Some("X-Timestamp"), Some("timestamp"))
                 .validate()
@@ -475,7 +472,8 @@ mod tests {
         let e = |s: SignatureSettings| s.validate().unwrap_err();
         assert!(e(with(Some("X Signature"), None, None, None)).contains("header name is required for the signature"));
         assert!(
-            e(with(None, Some("sig nature"), None, None)).contains("query parameter name is required for the signature")
+            e(with(None, Some("sig nature"), None, None))
+                .contains("query parameter name is required for the signature")
         );
         assert!(
             e(with(Some("X-Signature"), None, Some("X Timestamp"), None))

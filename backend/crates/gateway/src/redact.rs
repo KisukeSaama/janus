@@ -117,11 +117,14 @@ mod tests {
         assert!(!run(&format!("token={s}"), &headers(Some("text/plain"), None)).contains(&s));
         let encoded = base64::engine::general_purpose::STANDARD.encode(s.as_bytes());
         assert!(!run(&format!("{{\"seen\":\"{encoded}\"}}"), &json).contains(&encoded));
-        let out = run(&format!("<error><message>invalid key {s}</message></error>"), &headers(Some("application/xml"), None));
+        let out =
+            run(&format!("<error><message>invalid key {s}</message></error>"), &headers(Some("application/xml"), None));
         assert!(!out.contains(&s) && out.contains(PLACEHOLDER));
         assert!(!run(&format!("<entry>{s}</entry>"), &headers(Some("application/atom+xml"), None)).contains(&s));
         assert!(!run(&format!("token={s}"), &headers(Some("application/x-www-form-urlencoded"), None)).contains(&s));
-        assert!(!run(&format!("{{\"k\":\"{s}\"}}"), &headers(Some("application/vnd.example.v1+json"), None)).contains(&s));
+        assert!(
+            !run(&format!("{{\"k\":\"{s}\"}}"), &headers(Some("application/vnd.example.v1+json"), None)).contains(&s)
+        );
         assert!(!run(&format!("leak {s}"), &headers(Some("application/json"), Some("identity"))).contains(&s));
     }
 

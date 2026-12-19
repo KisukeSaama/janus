@@ -114,17 +114,19 @@ impl GrantScope {
             return Ok(Self::everything());
         }
         let named: Vec<String> = split(methods).into_iter().map(|m| m.to_uppercase()).collect();
-        let operations = split(graphql_operations)
-            .into_iter()
-            .map(|o| OperationType::parse(&o))
-            .collect::<Result<Vec<_>, _>>()?;
+        let operations =
+            split(graphql_operations).into_iter().map(|o| OperationType::parse(&o)).collect::<Result<Vec<_>, _>>()?;
         // Case kept: GraphQL names are case-sensitive, and `Viewer` is not `viewer`.
         let fields = split(graphql_root_fields);
         Self::new(path_prefix, named, admits_account_identity, operations, fields)
     }
 
     /// For callers written before a grant could narrow a GraphQL API.
-    pub fn of_surface(path_prefix: Option<&str>, methods: Option<&str>, admits_account_identity: bool) -> Result<Self, String> {
+    pub fn of_surface(
+        path_prefix: Option<&str>,
+        methods: Option<&str>,
+        admits_account_identity: bool,
+    ) -> Result<Self, String> {
         Self::of(path_prefix, methods, admits_account_identity, None, None)
     }
 
@@ -138,7 +140,10 @@ impl GrantScope {
 
     /// Whether anything at all is narrowed.
     pub fn narrows(&self) -> bool {
-        self.path_prefix.is_some() || !self.methods.is_empty() || !self.admits_account_identity || self.narrows_graphql()
+        self.path_prefix.is_some()
+            || !self.methods.is_empty()
+            || !self.admits_account_identity
+            || self.narrows_graphql()
     }
 
     pub fn narrows_graphql(&self) -> bool {

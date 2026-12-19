@@ -55,9 +55,13 @@ async fn serve(req: Request) -> Response {
         };
     }
     let file = if relative.is_empty() { None } else { Dist::get(relative) };
-    let file = file.or_else(|| Dist::get(&format!("{}/index.html", relative.trim_end_matches('/'))).filter(|_| !relative.is_empty()));
+    let file = file.or_else(|| {
+        Dist::get(&format!("{}/index.html", relative.trim_end_matches('/'))).filter(|_| !relative.is_empty())
+    });
     match file.or_else(|| Dist::get("index.html")) {
-        Some(file) => with(StatusCode::OK, file.metadata.mimetype(), Some("no-store"), Body::from(file.data.into_owned())),
+        Some(file) => {
+            with(StatusCode::OK, file.metadata.mimetype(), Some("no-store"), Body::from(file.data.into_owned()))
+        }
         None => with(StatusCode::OK, "text/html", Some("no-store"), Body::from(PLACEHOLDER)),
     }
 }

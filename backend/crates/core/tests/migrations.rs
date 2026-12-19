@@ -30,10 +30,11 @@ async fn a_fresh_database_gets_every_migration_once() {
     assert_eq!(rows[28].get::<String, _>("version"), "29");
 
     // The bootstrap row V7 inserts, renamed by V24's successors only at startup.
-    let hash: String = sqlx::query_scalar("SELECT password_hash FROM accounts WHERE id = '00000000-0000-0000-0000-000000000001'")
-        .fetch_one(&db.pool)
-        .await
-        .unwrap();
+    let hash: String =
+        sqlx::query_scalar("SELECT password_hash FROM accounts WHERE id = '00000000-0000-0000-0000-000000000001'")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
     assert_eq!(hash, "!");
 
     let again = migrate::run(&db.pool).await.unwrap();
@@ -53,7 +54,8 @@ async fn a_database_flyway_migrated_is_left_alone() {
     let report = migrate::run(&db.pool).await.unwrap();
     assert!(report.applied.is_empty());
     assert_eq!(report.already_applied, 29);
-    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM flyway_schema_history").fetch_one(&db.pool).await.unwrap();
+    let count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM flyway_schema_history").fetch_one(&db.pool).await.unwrap();
     assert_eq!(count, 29);
     db.drop().await;
 }
@@ -67,10 +69,11 @@ async fn a_partly_migrated_database_is_brought_up_to_date() {
 
     let report = migrate::run(&db.pool).await.unwrap();
     assert_eq!(report.applied, (21..=29).collect::<Vec<i64>>());
-    let ranks: Vec<i32> = sqlx::query_scalar("SELECT installed_rank FROM flyway_schema_history ORDER BY installed_rank")
-        .fetch_all(&db.pool)
-        .await
-        .unwrap();
+    let ranks: Vec<i32> =
+        sqlx::query_scalar("SELECT installed_rank FROM flyway_schema_history ORDER BY installed_rank")
+            .fetch_all(&db.pool)
+            .await
+            .unwrap();
     assert_eq!(ranks, (1..=29).collect::<Vec<i32>>());
     db.drop().await;
 }
@@ -89,7 +92,10 @@ async fn a_failed_migration_stops_startup() {
     let Some(db) = TestDb::create_empty().await else { return };
     let all = embedded().unwrap();
     simulate_flyway(&db.pool, &all[..3]).await;
-    sqlx::query("UPDATE flyway_schema_history SET success = FALSE WHERE version = '3'").execute(&db.pool).await.unwrap();
+    sqlx::query("UPDATE flyway_schema_history SET success = FALSE WHERE version = '3'")
+        .execute(&db.pool)
+        .await
+        .unwrap();
     let err = migrate::run(&db.pool).await.unwrap_err().to_string();
     assert!(err.contains("failed migration"), "{err}");
     db.drop().await;
@@ -108,16 +114,14 @@ async fn simulate_flyway(pool: &sqlx::PgPool, migrations: &[migrate::Migration])
     .unwrap();
     for (rank, m) in migrations.iter().enumerate() {
         sqlx::raw_sql(&m.sql).execute(pool).await.unwrap();
-        sqlx::query(
-            "INSERT INTO flyway_schema_history VALUES ($1, $2, $3, 'SQL', $4, $5, 'janus', now(), 12, TRUE)",
-        )
-        .bind(rank as i32 + 1)
-        .bind(&m.version_text)
-        .bind(&m.description)
-        .bind(&m.script)
-        .bind(-123_456_i32)
-        .execute(pool)
-        .await
-        .unwrap();
+        sqlx::query("INSERT INTO flyway_schema_history VALUES ($1, $2, $3, 'SQL', $4, $5, 'janus', now(), 12, TRUE)")
+            .bind(rank as i32 + 1)
+            .bind(&m.version_text)
+            .bind(&m.description)
+            .bind(&m.script)
+            .bind(-123_456_i32)
+            .execute(pool)
+            .await
+            .unwrap();
     }
 }

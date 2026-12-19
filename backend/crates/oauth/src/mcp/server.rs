@@ -79,7 +79,12 @@ async fn not_offered() -> Response {
     (StatusCode::METHOD_NOT_ALLOWED, [(header::ALLOW, "POST")]).into_response()
 }
 
-async fn handle(State(state): State<AppState>, user: ConsoleUser, headers: HeaderMap, ApiJson(body): ApiJson<Value>) -> Response {
+async fn handle(
+    State(state): State<AppState>,
+    user: ConsoleUser,
+    headers: HeaderMap,
+    ApiJson(body): ApiJson<Value>,
+) -> Response {
     let tools = state.ext::<McpTools>();
     let version = headers.get("mcp-protocol-version").and_then(|v| v.to_str().ok());
     dispatch(&state, &user, tools.0.as_ref(), version, body).await
@@ -109,7 +114,10 @@ pub async fn dispatch(
         && name != "initialize"
         && !PROTOCOL_VERSIONS.contains(&v)
     {
-        return (StatusCode::BAD_REQUEST, axum::Json(error(id, -32600, &format!("Unsupported MCP-Protocol-Version {v}"))))
+        return (
+            StatusCode::BAD_REQUEST,
+            axum::Json(error(id, -32600, &format!("Unsupported MCP-Protocol-Version {v}"))),
+        )
             .into_response();
     }
     let empty = Map::new();
@@ -166,7 +174,13 @@ fn initialize(params: &Map<String, Value>) -> Value {
 
 /// Runs one tool. A refusal the model can act on is a tool result marked as an error; only a call
 /// that names no tool is a protocol error.
-async fn call(state: &AppState, user: &ConsoleUser, tools: &dyn ToolBox, id: Value, params: &Map<String, Value>) -> Value {
+async fn call(
+    state: &AppState,
+    user: &ConsoleUser,
+    tools: &dyn ToolBox,
+    id: Value,
+    params: &Map<String, Value>,
+) -> Value {
     let tool = match params.get("name") {
         Some(Value::String(t)) if tools.exists(t) => t.clone(),
         other => {
@@ -237,11 +251,19 @@ mod tests {
         fn exists(&self, name: &str) -> bool {
             matches!(name, "whoami" | "delete_api" | "explode" | "guarded" | "elicit")
         }
-        fn call<'a>(&'a self, _: &'a AppState, _: &'a ConsoleUser, name: &'a str, _: &'a Map<String, Value>) -> ToolFuture<'a> {
+        fn call<'a>(
+            &'a self,
+            _: &'a AppState,
+            _: &'a ConsoleUser,
+            name: &'a str,
+            _: &'a Map<String, Value>,
+        ) -> ToolFuture<'a> {
             Box::pin(async move {
                 match name {
                     "whoami" => Ok(vec![r#"{"role":"ADMIN"}"#.to_string()]),
-                    "delete_api" => Err(ToolFailure::Message("Not permitted for this account: Only administrators manage APIs".into())),
+                    "delete_api" => Err(ToolFailure::Message(
+                        "Not permitted for this account: Only administrators manage APIs".into(),
+                    )),
                     "guarded" => Err(ToolFailure::Refused {
                         code: "grant_ceiling",
                         message: "Enough for today".into(),
@@ -332,7 +354,8 @@ mod tests {
 
     #[tokio::test]
     async fn an_unknown_version_is_answered_with_the_newest() {
-        let (_, body) = rpc(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"1999-01-01"}}"#).await;
+        let (_, body) =
+            rpc(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"1999-01-01"}}"#).await;
         assert_eq!(body["result"]["protocolVersion"], PROTOCOL_VERSIONS[0]);
     }
 
@@ -352,7 +375,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_tool_answers_in_text_blocks() {
-        let (_, body) = rpc(r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"whoami","arguments":{}}}"#).await;
+        let (_, body) =
+            rpc(r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"whoami","arguments":{}}}"#).await;
         assert_eq!(body["result"]["isError"], false);
         assert_eq!(body["result"]["content"][0]["type"], "text");
         assert_eq!(body["result"]["content"][0]["text"], r#"{"role":"ADMIN"}"#);
@@ -360,8 +384,10 @@ mod tests {
 
     #[tokio::test]
     async fn a_refusal_is_a_tool_result_marked_as_an_error() {
-        let (status, body) =
-            rpc(r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"delete_api","arguments":{"id":"x"}}}"#).await;
+        let (status, body) = rpc(
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"delete_api","arguments":{"id":"x"}}}"#,
+        )
+        .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["result"]["isError"], true);
         assert!(body["result"]["content"][0]["text"].as_str().unwrap().contains("Only administrators"));
@@ -369,7 +395,8 @@ mod tests {
 
     #[tokio::test]
     async fn an_unexpected_failure_is_not_quoted() {
-        let (_, _, text) = rpc_with(None, r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"explode"}}"#).await;
+        let (_, _, text) =
+            rpc_with(None, r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"explode"}}"#).await;
         let body: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(body["result"]["isError"], true);
         assert!(!text.contains("secret"));

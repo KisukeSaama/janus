@@ -19,7 +19,12 @@ const VARS: &[(&str, &str)] =
     &[("JANUS_PUBLIC_URL", "https://janus.example.com/"), ("JANUS_CONSOLE_URL", "https://console.example.com")];
 
 fn service() -> McpOAuth {
-    McpOAuth::new("https://janus.example.com/", "https://console.example.com", Duration::from_secs(3600), Duration::from_secs(30 * 86400))
+    McpOAuth::new(
+        "https://janus.example.com/",
+        "https://console.example.com",
+        Duration::from_secs(3600),
+        Duration::from_secs(30 * 86400),
+    )
 }
 
 async fn register(w: &World) -> String {
@@ -65,17 +70,29 @@ fn error_of(r: Result<TokenResponse, oauth::Refusal>) -> String {
 #[tokio::test]
 async fn registration_accepts_loopback_https_and_native_schemes_and_refuses_the_rest() {
     let Some(w) = world(&[]).await else { return };
-    let uris = [REDIRECT, "https://claude.ai/api/mcp/auth_callback", "cursor://anysphere.cursor/oauth"].map(String::from);
+    let uris =
+        [REDIRECT, "https://claude.ai/api/mcp/auth_callback", "cursor://anysphere.cursor/oauth"].map(String::from);
     let registered = oauth::register(&w.state, Some("Claude Code"), Some(&uris)).await.unwrap();
     assert_eq!(registered.client_name, "Claude Code");
     assert_eq!(registered.redirect_uris.len(), 3);
-    for refused in ["http://attacker.example.com/callback", "javascript:alert(1)", "https://example.com/callback#fragment", "not a uri"] {
+    for refused in [
+        "http://attacker.example.com/callback",
+        "javascript:alert(1)",
+        "https://example.com/callback#fragment",
+        "not a uri",
+    ] {
         let r = oauth::register(&w.state, Some("x"), Some(&[refused.to_string()])).await;
         assert!(matches!(r, Err(oauth::Refusal::OAuth(ref e)) if e.error == "invalid_redirect_uri"), "{refused}");
     }
     assert!(oauth::register(&w.state, Some("x"), Some(&[])).await.is_err());
-    assert_eq!(oauth::register(&w.state, Some("evil\nname"), Some(&[REDIRECT.into()])).await.unwrap().client_name, "evilname");
-    assert_eq!(oauth::register(&w.state, None, Some(&[REDIRECT.into()])).await.unwrap().client_name, "Unnamed MCP client");
+    assert_eq!(
+        oauth::register(&w.state, Some("evil\nname"), Some(&[REDIRECT.into()])).await.unwrap().client_name,
+        "evilname"
+    );
+    assert_eq!(
+        oauth::register(&w.state, None, Some(&[REDIRECT.into()])).await.unwrap().client_name,
+        "Unnamed MCP client"
+    );
     w.done().await;
 }
 
@@ -89,17 +106,22 @@ async fn bad_requests_go_to_the_console_or_back_to_the_client_as_java_decides() 
     assert!(target.starts_with("https://console.example.com/mcp/authorize?error=invalid_client"), "{target}");
 
     let client = register(&w).await;
-    let target = oauth::authorize(&w.state, &s, &request_for(&client, "https://attacker.example.com/cb")).await.unwrap();
+    let target =
+        oauth::authorize(&w.state, &s, &request_for(&client, "https://attacker.example.com/cb")).await.unwrap();
     assert_eq!(target, "https://console.example.com/mcp/authorize?error=invalid_redirect_uri");
 
-    let target = oauth::authorize(&w.state, &s, &request_for(&client, "http://127.0.0.1:50123/callback")).await.unwrap();
+    let target =
+        oauth::authorize(&w.state, &s, &request_for(&client, "http://127.0.0.1:50123/callback")).await.unwrap();
     assert!(target.starts_with("https://console.example.com/mcp/authorize?request="), "{target}");
 
     let mut no_pkce = request_for(&client, REDIRECT);
     no_pkce.code_challenge = None;
     no_pkce.state = Some("xyz".into());
     let target = oauth::authorize(&w.state, &s, &no_pkce).await.unwrap();
-    assert!(target.starts_with(REDIRECT) && target.contains("error=invalid_request") && target.contains("state=xyz"), "{target}");
+    assert!(
+        target.starts_with(REDIRECT) && target.contains("error=invalid_request") && target.contains("state=xyz"),
+        "{target}"
+    );
 
     let mut other = request_for(&client, REDIRECT);
     other.resource = Some("https://other.example.com/mcp".into());
@@ -226,7 +248,11 @@ async fn a_disabled_account_or_a_changed_password_ends_its_assistants() {
     sqlx::query("UPDATE accounts SET enabled = true WHERE id = $1").bind(user.id).execute(&w.db.pool).await.unwrap();
     assert!(oauth::authenticate(&w.state, &tokens.access_token).await.unwrap().is_some());
     tokio::time::sleep(Duration::from_millis(5)).await;
-    sqlx::query("UPDATE accounts SET password_changed_at = now() WHERE id = $1").bind(user.id).execute(&w.db.pool).await.unwrap();
+    sqlx::query("UPDATE accounts SET password_changed_at = now() WHERE id = $1")
+        .bind(user.id)
+        .execute(&w.db.pool)
+        .await
+        .unwrap();
     assert!(oauth::authenticate(&w.state, &tokens.access_token).await.unwrap().is_none());
     let refused = oauth::refresh(&w.state, &service(), tokens.refresh_token.as_deref(), Some(&client), None).await;
     assert_eq!(error_of(refused), "invalid_grant");
@@ -259,7 +285,9 @@ async fn the_console_lists_and_disconnects_only_its_own_assistants() {
     assert_eq!(refused.status(), StatusCode::NOT_FOUND);
     oauth::disconnect(&w.state, &ana, mine[0].id).await.unwrap();
     assert!(oauth::list(&w.state, &ana).await.unwrap().is_empty());
-    let audited = w.count("SELECT count(*) FROM audit_events WHERE owner_id = $1 AND action = 'MCP_CLIENT_REVOKED'", ana.id).await;
+    let audited = w
+        .count("SELECT count(*) FROM audit_events WHERE owner_id = $1 AND action = 'MCP_CLIENT_REVOKED'", ana.id)
+        .await;
     assert_eq!(audited, 1);
     oauth::sweep(&w.db.pool).await.unwrap();
     w.done().await;
@@ -279,7 +307,8 @@ async fn an_mcp_client_finds_its_way_in_over_http() {
     assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
     assert!(reply.headers["www-authenticate"].to_str().unwrap().contains("/.well-known/oauth-protected-resource/mcp"));
 
-    let reply = w.send(request(Method::GET, "/.well-known/oauth-protected-resource/mcp").body("".into()).unwrap()).await;
+    let reply =
+        w.send(request(Method::GET, "/.well-known/oauth-protected-resource/mcp").body("".into()).unwrap()).await;
     assert_eq!(reply.body["resource"], "https://janus.example.com/mcp");
     assert_eq!(reply.body["authorization_servers"][0], "https://janus.example.com");
     let reply = w.send(request(Method::GET, "/.well-known/openid-configuration").body("".into()).unwrap()).await;
@@ -349,7 +378,10 @@ async fn an_mcp_client_finds_its_way_in_over_http() {
             request(Method::POST, "/mcp")
                 .header("content-type", "application/json")
                 .header("authorization", format!("Bearer {access}"))
-                .body(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#.into())
+                .body(
+                    r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#
+                        .into(),
+                )
                 .unwrap(),
         )
         .await;
@@ -398,11 +430,21 @@ async fn the_consent_offers_enroll_unticked_and_the_connection_remembers_what_wa
     let offered = w.console(&user, Method::GET, &format!("/api/admin/mcp/authorizations/{request_id}"), None).await;
     assert_eq!(offered.body["capabilities"], json!([{ "name": "enroll" }]), "{}", offered.text);
     let refused = w
-        .console(&user, Method::POST, &format!("/api/admin/mcp/authorizations/{request_id}/approve"), Some(json!({"capabilities": ["everything"]})))
+        .console(
+            &user,
+            Method::POST,
+            &format!("/api/admin/mcp/authorizations/{request_id}/approve"),
+            Some(json!({"capabilities": ["everything"]})),
+        )
         .await;
     assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.text);
     let approved = w
-        .console(&user, Method::POST, &format!("/api/admin/mcp/authorizations/{request_id}/approve"), Some(json!({"capabilities": ["enroll"]})))
+        .console(
+            &user,
+            Method::POST,
+            &format!("/api/admin/mcp/authorizations/{request_id}/approve"),
+            Some(json!({"capabilities": ["enroll"]})),
+        )
         .await;
     assert_eq!(approved.status, StatusCode::OK, "{}", approved.text);
     let code = query_param(approved.body["redirectUrl"].as_str().unwrap(), "code").unwrap();
@@ -410,7 +452,8 @@ async fn the_consent_offers_enroll_unticked_and_the_connection_remembers_what_wa
 
     // Without a body nothing is granted.
     let plain_request = pending_request(&w, &client).await;
-    let plain = w.console(&user, Method::POST, &format!("/api/admin/mcp/authorizations/{plain_request}/approve"), None).await;
+    let plain =
+        w.console(&user, Method::POST, &format!("/api/admin/mcp/authorizations/{plain_request}/approve"), None).await;
     assert_eq!(plain.status, StatusCode::OK, "{}", plain.text);
     let plain_code = query_param(plain.body["redirectUrl"].as_str().unwrap(), "code").unwrap();
     exchange(&w, &plain_code, &client, VERIFIER).await.unwrap();
@@ -432,7 +475,8 @@ async fn the_consent_offers_enroll_unticked_and_the_connection_remembers_what_wa
     let listed = w.console(&user, Method::GET, "/api/admin/mcp/connections", None).await;
     let connections = listed.body.as_array().unwrap();
     assert_eq!(connections.len(), 2, "{}", listed.text);
-    let granted: Vec<&Value> = connections.iter().filter(|c| c["capabilities"] == json!([{ "name": "enroll" }])).collect();
+    let granted: Vec<&Value> =
+        connections.iter().filter(|c| c["capabilities"] == json!([{ "name": "enroll" }])).collect();
     assert_eq!(granted.len(), 1);
     assert_eq!(granted[0]["urlElicitation"], true);
     let other = connections.iter().find(|c| c["capabilities"] == json!([])).unwrap();

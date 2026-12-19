@@ -10,8 +10,8 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header}
 use base64::Engine;
 use bytes::Bytes;
 use dashmap::DashMap;
-use futures::stream::BoxStream;
 use futures::StreamExt;
+use futures::stream::BoxStream;
 use janus_core::config::GatewayConfig;
 use janus_core::error::ErrorCode;
 use janus_core::http::rate_limit::{Decision, RateLimiter};
@@ -25,7 +25,10 @@ use crate::cache_policy::{self, Storability};
 use crate::cooldown::{IdentityMemory, UpstreamCooldown};
 use crate::failure::{Failure, Transport};
 use crate::graphql::{self, GraphQlCall, Inspector, PersistedQueries};
-use crate::headers::{self as policy, ATTEMPTS_HEADER, CACHE_HEADER, CORRELATION_REQUEST_HEADER, GRAPHQL_ERRORS_HEADER, IDENTITY_HEADER, LIMIT_HEADER, REMAINING_HEADER, RESET_HEADER, TRANSFORM_HEADER};
+use crate::headers::{
+    self as policy, ATTEMPTS_HEADER, CACHE_HEADER, CORRELATION_REQUEST_HEADER, GRAPHQL_ERRORS_HEADER, IDENTITY_HEADER,
+    LIMIT_HEADER, REMAINING_HEADER, RESET_HEADER, TRANSFORM_HEADER,
+};
 use crate::metrics::GatewayMetrics;
 use crate::model::{AuthType, Credential, Grant, Identity, Provider};
 use crate::outbound::{self, Outbound};
@@ -304,8 +307,7 @@ fn same_representation(delivery: &Delivery, leader: &HeaderMap, follower: &Heade
 }
 
 fn available(exchange: &Exchange, identity: Identity) -> bool {
-    identity != Identity::Account
-        || (exchange.credential().connected() && exchange.grant.scope.admits_account_identity)
+    identity != Identity::Account || (exchange.credential().connected() && exchange.grant.scope.admits_account_identity)
 }
 
 fn exchanges(credential: &Credential, identity: Identity) -> bool {
@@ -461,13 +463,16 @@ impl Gateway {
     }
 
     pub async fn grant(&self, application_id: Uuid, provider: &Provider) -> Result<Arc<Grant>, Failure> {
-        let grant = self
-            .authorizations
-            .grant(application_id, provider.id, self.registry.as_ref())
-            .await?
-            .ok_or_else(|| Failure::denied(StatusCode::FORBIDDEN, ErrorCode::GrantMissing, "No active grant for this provider"))?;
+        let grant =
+            self.authorizations.grant(application_id, provider.id, self.registry.as_ref()).await?.ok_or_else(|| {
+                Failure::denied(StatusCode::FORBIDDEN, ErrorCode::GrantMissing, "No active grant for this provider")
+            })?;
         if !grant.credential.enabled {
-            return Err(Failure::denied(StatusCode::FORBIDDEN, ErrorCode::CredentialDisabled, "Credential is disabled"));
+            return Err(Failure::denied(
+                StatusCode::FORBIDDEN,
+                ErrorCode::CredentialDisabled,
+                "Credential is disabled",
+            ));
         }
         // Requested by an assistant and not yet answered by its owner: there is nothing to read in
         // OpenBao, and an anonymous call in its place would be a different request from the one
@@ -500,10 +505,7 @@ impl Gateway {
         Err(Failure::denied(
             StatusCode::FORBIDDEN,
             ErrorCode::PathNotGranted,
-            format!(
-                "This grant admits only {} and what is under it",
-                scope.path_prefix.as_deref().unwrap_or("/")
-            ),
+            format!("This grant admits only {} and what is under it", scope.path_prefix.as_deref().unwrap_or("/")),
         ))
     }
 
@@ -588,7 +590,10 @@ impl Gateway {
             let now = now_millis();
             if let Some(entry) = stored.as_ref().filter(|e| e.fresh(now)) {
                 let unchanged = revalidating_caller
-                    && cache_policy::matches_etag(policy::first(&exchange.headers, "if-none-match"), entry.etag.as_deref());
+                    && cache_policy::matches_etag(
+                        policy::first(&exchange.headers, "if-none-match"),
+                        entry.etag.as_deref(),
+                    );
                 self.cache.record(CacheStatus::Hit);
                 let delivery = Delivery {
                     status: if unchanged { 304 } else { entry.status },
@@ -854,7 +859,8 @@ impl Gateway {
         let mut upstream: Option<Upstream>;
         loop {
             attempts += 1;
-            match self.send(exchange, identity, &presentation, if revalidating { stored.as_ref() } else { None }).await {
+            match self.send(exchange, identity, &presentation, if revalidating { stored.as_ref() } else { None }).await
+            {
                 Ok(answer) => {
                     upstream = Some(answer);
                     transport_failure = None;
@@ -875,7 +881,15 @@ impl Gateway {
             let answer = upstream.as_ref().expect("an answer");
             if answer.status == 304 && revalidating {
                 let answer = upstream.take().expect("an answer");
-                return Ok(self.revalidated(key, stored.expect("revalidating"), answer, exchange, identity, attempts, &presentation));
+                return Ok(self.revalidated(
+                    key,
+                    stored.expect("revalidating"),
+                    answer,
+                    exchange,
+                    identity,
+                    attempts,
+                    &presentation,
+                ));
             }
             if !TRANSIENT.contains(&answer.status) {
                 break;
@@ -943,7 +957,11 @@ impl Gateway {
         let presented = presentation.presented.as_deref();
         let mut url = exchange.route.to_target(&exchange.provider.base_url)?;
         if kind.in_query() {
-            with_query_parameter(&mut url, credential.query_parameter.as_deref().unwrap_or(""), presented.unwrap_or(""));
+            with_query_parameter(
+                &mut url,
+                credential.query_parameter.as_deref().unwrap_or(""),
+                presented.unwrap_or(""),
+            );
         }
         let mut signed_headers = Vec::new();
         if kind.signs() {
@@ -1048,7 +1066,17 @@ impl Gateway {
         let outcome = if key.is_none() { CacheStatus::Bypass } else { CacheStatus::Miss };
         self.cache.record(outcome);
         let note = (errors > 0).then(|| format!("{errors} GraphQL error(s)"));
-        Delivery { status, headers, body, attempts, cache_status: outcome, age_seconds: None, fresh_seconds, note, identity }
+        Delivery {
+            status,
+            headers,
+            body,
+            attempts,
+            cache_status: outcome,
+            age_seconds: None,
+            fresh_seconds,
+            note,
+            identity,
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1220,7 +1248,8 @@ impl Gateway {
 
     fn backoff_millis(&self, attempt: u32) -> u64 {
         let shift = (attempt.saturating_sub(1)).min(16);
-        let base = self.settings.initial_backoff_millis.saturating_mul(1u64 << shift).min(self.settings.max_backoff_millis);
+        let base =
+            self.settings.initial_backoff_millis.saturating_mul(1u64 << shift).min(self.settings.max_backoff_millis);
         if base <= 1 { 1 } else { base / 2 + rand::thread_rng().gen_range(0..=base / 2) }
     }
 

@@ -71,11 +71,8 @@ pub fn resolve(peer: IpAddr, headers: &HeaderMap, trusted: &TrustedProxies) -> R
 /// Puts [`ClientIp`] and [`RequestSecure`] in the request extensions. Without connection info
 /// (tests driving the router directly) the peer is 127.0.0.1.
 pub async fn resolve_client(State(state): State<AppState>, mut req: Request, next: Next) -> Response {
-    let peer = req
-        .extensions()
-        .get::<ConnectInfo<SocketAddr>>()
-        .map(|c| c.0.ip())
-        .unwrap_or(IpAddr::from([127, 0, 0, 1]));
+    let peer =
+        req.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip()).unwrap_or(IpAddr::from([127, 0, 0, 1]));
     let resolved = resolve(peer, req.headers(), &state.config.trusted_proxies);
     req.extensions_mut().insert(ClientIp(resolved.client));
     req.extensions_mut().insert(RequestSecure(resolved.secure.unwrap_or(false)));
@@ -153,7 +150,8 @@ mod tests {
 
     #[test]
     fn only_trusted_hops_leave_the_leftmost() {
-        let r = resolve("10.0.0.9".parse().unwrap(), &headers(&[("x-forwarded-for", "192.168.1.5, 10.0.0.2")]), &trusted());
+        let r =
+            resolve("10.0.0.9".parse().unwrap(), &headers(&[("x-forwarded-for", "192.168.1.5, 10.0.0.2")]), &trusted());
         assert_eq!(r.client, "192.168.1.5");
     }
 

@@ -265,13 +265,24 @@ fn respond(status: StatusCode, headers: HeaderMap, body: Body) -> Response {
     response
 }
 
-async fn proxy(state: &AppState, gateway: &Gateway, principal: &GatewayPrincipal, parts: &Parts, body: bytes::Bytes) -> Response {
+async fn proxy(
+    state: &AppState,
+    gateway: &Gateway,
+    principal: &GatewayPrincipal,
+    parts: &Parts,
+    body: bytes::Bytes,
+) -> Response {
     let mut call = Call::new(state, gateway, principal, parts.method.as_str());
     match admit(gateway, principal, parts, body, &mut call).await {
         Ok(Admitted::Forward(exchange)) => match gateway.forward(&exchange).await {
             Ok(outcome) => {
-                call.finish(AuditOutcome::Success, outcome.status.as_u16(), &outcome.audit_detail, Some(outcome.cache_status))
-                    .await;
+                call.finish(
+                    AuditOutcome::Success,
+                    outcome.status.as_u16(),
+                    &outcome.audit_detail,
+                    Some(outcome.cache_status),
+                )
+                .await;
                 respond(outcome.status, outcome.headers, Body::from(outcome.body))
             }
             Err(failure) => call.refuse(failure).await,
@@ -371,7 +382,8 @@ async fn admit(
 }
 
 fn persisted_query_not_found(entries: usize, batch: bool) -> Response {
-    let answer = json!({"errors": [{"message": "PersistedQueryNotFound", "extensions": {"code": "PERSISTED_QUERY_NOT_FOUND"}}]});
+    let answer =
+        json!({"errors": [{"message": "PersistedQueryNotFound", "extensions": {"code": "PERSISTED_QUERY_NOT_FOUND"}}]});
     let payload = if batch { serde_json::Value::Array(vec![answer; entries]) } else { answer };
     let mut headers = HeaderMap::new();
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));

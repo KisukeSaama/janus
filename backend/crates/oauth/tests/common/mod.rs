@@ -105,12 +105,14 @@ impl World {
     pub async fn console_account(&self, role: AccountRole) -> ConsoleUser {
         let user = self.account(role).await;
         let hash = self.state.passwords.hash(PASSWORD).await.unwrap();
-        sqlx::query("UPDATE accounts SET password_hash = $2, password_changed_at = now() - interval '1 hour' WHERE id = $1")
-            .bind(user.id)
-            .bind(hash)
-            .execute(&self.db.pool)
-            .await
-            .unwrap();
+        sqlx::query(
+            "UPDATE accounts SET password_hash = $2, password_changed_at = now() - interval '1 hour' WHERE id = $1",
+        )
+        .bind(user.id)
+        .bind(hash)
+        .execute(&self.db.pool)
+        .await
+        .unwrap();
         user
     }
 

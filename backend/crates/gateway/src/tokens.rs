@@ -112,13 +112,23 @@ fn exchange_failed(message: impl Into<String>) -> Failure {
 }
 
 impl UpstreamTokenProvider {
-    pub fn new(client: reqwest::Client, cache: Arc<UpstreamTokenCache>, secrets: Arc<dyn SecretStore>, timeout: Duration) -> Self {
+    pub fn new(
+        client: reqwest::Client,
+        cache: Arc<UpstreamTokenCache>,
+        secrets: Arc<dyn SecretStore>,
+        timeout: Duration,
+    ) -> Self {
         Self { client, cache, secrets, in_flight: DashMap::new(), timeout }
     }
 
     /// The token to present for `credential` as `identity`, exchanging `stored_secret` for one when
     /// none is held. Fails closed: no token, no request.
-    pub async fn token_for(self: &Arc<Self>, credential: &Credential, identity: Identity, stored_secret: Option<&str>) -> Result<String, Failure> {
+    pub async fn token_for(
+        self: &Arc<Self>,
+        credential: &Credential,
+        identity: Identity,
+        stored_secret: Option<&str>,
+    ) -> Result<String, Failure> {
         if let Some(held) = self.cache.lookup(credential.id, identity) {
             return Ok(held);
         }
@@ -163,7 +173,12 @@ impl UpstreamTokenProvider {
         self.cache.invalidate_identity(credential_id, identity);
     }
 
-    async fn exchange(&self, credential: &Credential, identity: Identity, stored_secret: Option<&str>) -> Result<String, Failure> {
+    async fn exchange(
+        &self,
+        credential: &Credential,
+        identity: Identity,
+        stored_secret: Option<&str>,
+    ) -> Result<String, Failure> {
         let (client_id, client_secret) = stored_secret
             .and_then(|s| s.split_once(':'))
             .ok_or_else(|| exchange_failed("The stored secret is not in the form client_id:client_secret"))?;
@@ -197,7 +212,8 @@ impl UpstreamTokenProvider {
             form.push(("client_id", client_id.to_string()));
             form.push(("client_secret", client_secret.to_string()));
         }
-        let body = form.iter().map(|(n, v)| format!("{}={}", form_encode(n), form_encode(v))).collect::<Vec<_>>().join("&");
+        let body =
+            form.iter().map(|(n, v)| format!("{}={}", form_encode(n), form_encode(v))).collect::<Vec<_>>().join("&");
         let mut request = self
             .client
             .post(&token_url)
@@ -282,8 +298,8 @@ mod tests {
                         let mut answers = seen.answers.lock().unwrap();
                         if answers.is_empty() { None } else { Some(answers.remove(0)) }
                     };
-                    let (status, content_type, body) = answer
-                        .unwrap_or((StatusCode::OK, "application/json", "{\"access_token\":\"token-1\"}".into()));
+                    let (status, content_type, body) =
+                        answer.unwrap_or((StatusCode::OK, "application/json", "{\"access_token\":\"token-1\"}".into()));
                     (status, [(axum::http::header::CONTENT_TYPE, content_type)], body)
                 }
             }),
@@ -355,12 +371,21 @@ mod tests {
     async fn reports_refusals_without_their_body_and_does_not_repeat_them() {
         let seen = Seen::default();
         let url = server(seen.clone()).await;
-        answer(&seen, StatusCode::UNAUTHORIZED, "application/json", "{\"error\":\"invalid_client\",\"description\":\"client-secret is wrong\"}");
+        answer(
+            &seen,
+            StatusCode::UNAUTHORIZED,
+            "application/json",
+            "{\"error\":\"invalid_client\",\"description\":\"client-secret is wrong\"}",
+        );
         let tokens = provider();
         let c = credential(&url, TokenClientAuth::Basic);
-        let Failure::TokenExchange(message) = tokens.token_for(&c, Identity::App, PAIR).await.unwrap_err() else { panic!() };
+        let Failure::TokenExchange(message) = tokens.token_for(&c, Identity::App, PAIR).await.unwrap_err() else {
+            panic!()
+        };
         assert!(message.contains("status 401") && !message.contains("client-secret"));
-        let Failure::TokenExchange(again) = tokens.token_for(&c, Identity::App, PAIR).await.unwrap_err() else { panic!() };
+        let Failure::TokenExchange(again) = tokens.token_for(&c, Identity::App, PAIR).await.unwrap_err() else {
+            panic!()
+        };
         assert!(again.contains("moments ago"));
         assert_eq!(seen.count.load(Ordering::SeqCst), 1);
     }
@@ -370,8 +395,10 @@ mod tests {
         let seen = Seen::default();
         let url = server(seen.clone()).await;
         let tokens = provider();
-        let Failure::TokenExchange(m) =
-            tokens.token_for(&credential(&url, TokenClientAuth::Basic), Identity::App, Some("just-a-key")).await.unwrap_err()
+        let Failure::TokenExchange(m) = tokens
+            .token_for(&credential(&url, TokenClientAuth::Basic), Identity::App, Some("just-a-key"))
+            .await
+            .unwrap_err()
         else {
             panic!()
         };

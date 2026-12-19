@@ -357,8 +357,7 @@ static NO_CONTROL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[^\x00-\x1F\
 static SLUG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z0-9][a-z0-9-]{1,78}[a-z0-9]$").unwrap());
 static ARRAY_PATHS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[\p{L}\p{N}_.:, -]*$").unwrap());
 pub(crate) static HEADER_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9-]{1,100}$").unwrap());
-pub(crate) static PARAMETER_NAME: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[A-Za-z0-9._~-]{1,100}$").unwrap());
+pub(crate) static PARAMETER_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9._~-]{1,100}$").unwrap());
 static PLACEHOLDER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{[a-z_]+\}").unwrap());
 const KNOWN_PLACEHOLDERS: [&str; 6] = ["{method}", "{path}", "{query}", "{body}", "{timestamp}", "{timestamp_ms}"];
 
@@ -486,7 +485,8 @@ fn signature_template(pattern: &str) -> Result<String, String> {
     if pattern.encode_utf16().count() > SIGNATURE_TEMPLATE_MAX {
         return Err(format!("A signing recipe may not exceed {SIGNATURE_TEMPLATE_MAX} characters"));
     }
-    if let Some(unknown) = PLACEHOLDER.find_iter(pattern).map(|m| m.as_str()).find(|p| !KNOWN_PLACEHOLDERS.contains(p)) {
+    if let Some(unknown) = PLACEHOLDER.find_iter(pattern).map(|m| m.as_str()).find(|p| !KNOWN_PLACEHOLDERS.contains(p))
+    {
         return Err(format!(
             "Unknown placeholder {unknown} in the signing recipe; [{}] are understood",
             KNOWN_PLACEHOLDERS.join(", ")

@@ -343,7 +343,9 @@ impl Credential {
             self.requires_reprovision = !provider.auth_type.anonymous();
         }
         let current = provider.connection();
-        if previous_connection.authorization_url != current.authorization_url || previous_connection.token_url != current.token_url {
+        if previous_connection.authorization_url != current.authorization_url
+            || previous_connection.token_url != current.token_url
+        {
             self.forget_authorization();
         }
         Ok(())
@@ -447,7 +449,11 @@ impl Credential {
             if self.request_expires_at.is_some_and(|deadline| now >= deadline) {
                 return CredentialStatus::Expired;
             }
-            return if self.auth_type.anonymous() { CredentialStatus::AwaitingConnection } else { CredentialStatus::AwaitingSecret };
+            return if self.auth_type.anonymous() {
+                CredentialStatus::AwaitingConnection
+            } else {
+                CredentialStatus::AwaitingSecret
+            };
         }
         // An open API reached only through somebody's account is not usable until they connect it.
         if self.auth_type.anonymous() && self.awaiting_authorization() {
@@ -767,7 +773,14 @@ mod tests {
         assert_eq!(open.status(), CredentialStatus::AwaitingConnection);
         open.authorized(Some("me"));
         assert_eq!(open.status(), CredentialStatus::Ready);
-        let plain = Credential::new(Uuid::new_v4(), &ProviderContract::bare("Poke", "poke", AuthType::None), "poke", Strategy::of(AuthType::None), None, true);
+        let plain = Credential::new(
+            Uuid::new_v4(),
+            &ProviderContract::bare("Poke", "poke", AuthType::None),
+            "poke",
+            Strategy::of(AuthType::None),
+            None,
+            true,
+        );
         assert!(!plain.needs_provision());
     }
 
