@@ -234,6 +234,7 @@ pub struct Config {
     pub console_url: String,
     pub oauth: OAuthConfig,
     pub mcp: McpConfig,
+    pub onboarding: OnboardingConfig,
     pub audit: AuditConfig,
     pub openbao: OpenBaoConfig,
     pub security: SecurityConfig,
@@ -315,6 +316,23 @@ pub struct McpConfig {
     pub refresh_token_ttl: Duration,
     /// `janus.mcp.sweep-millis` (15 min).
     pub sweep: Duration,
+}
+
+/// How a service is brought onto Janus without a secret passing through an assistant: credentials
+/// requested before their value exists, keys fetched by the service itself (RFC 8628), and the
+/// ceilings on what one MCP connection may do on its own.
+#[derive(Debug, Clone)]
+pub struct OnboardingConfig {
+    /// `JANUS_CREDENTIAL_REQUEST_TTL` (7d): how long a requested credential waits for its value
+    /// before it is swept and its owner told.
+    pub credential_request_ttl: Duration,
+    /// `JANUS_ENROLLMENT_TTL` (15m): how long a device authorization waits for somebody to approve it.
+    pub enrollment_ttl: Duration,
+    /// `JANUS_MCP_ENROLLMENT_WINDOW` (24h): how recently an assistant must have registered a service
+    /// to approve that service's enrolment itself.
+    pub mcp_enrollment_window: Duration,
+    /// `JANUS_MCP_MAX_GRANTS_PER_DAY` (10): grants one MCP connection may create in a rolling day.
+    pub mcp_max_grants_per_day: u32,
 }
 
 #[derive(Debug, Clone)]
@@ -643,6 +661,16 @@ impl Config {
             }),
         };
 
+        let onboarding = OnboardingConfig {
+            credential_request_ttl: src.duration("JANUS_CREDENTIAL_REQUEST_TTL", "7d", Unit::Millis)?,
+            enrollment_ttl: src.duration("JANUS_ENROLLMENT_TTL", "15m", Unit::Millis)?,
+            mcp_enrollment_window: src.duration("JANUS_MCP_ENROLLMENT_WINDOW", "24h", Unit::Millis)?,
+            mcp_max_grants_per_day: src.parse("JANUS_MCP_MAX_GRANTS_PER_DAY", 10)?,
+        };
+        if onboarding.credential_request_ttl.is_zero() || onboarding.enrollment_ttl.is_zero() {
+            bail!("janus.credential-request-ttl and janus.enrollment-ttl must be positive");
+        }
+
         let config = Config {
             server: ServerConfig {
                 bind: SocketAddr::new(address, port),
@@ -667,6 +695,7 @@ impl Config {
                 refresh_token_ttl: src.duration("JANUS_MCP_REFRESH_TOKEN_TTL", "30d", Unit::Millis)?,
                 sweep: src.millis("JANUS_MCP_SWEEP_MILLIS", 900_000)?,
             },
+            onboarding,
             audit,
             openbao,
             security: SecurityConfig {
@@ -750,6 +779,10 @@ mod tests {
         assert!(c.mail.is_none());
         assert!(c.trusted_proxies.contains("172.18.0.5"));
         assert!(!c.trusted_proxies.contains("100.64.0.1"));
+        assert_eq!(c.onboarding.credential_request_ttl, Duration::from_secs(7 * 86400));
+        assert_eq!(c.onboarding.enrollment_ttl, Duration::from_secs(15 * 60));
+        assert_eq!(c.onboarding.mcp_enrollment_window, Duration::from_secs(86400));
+        assert_eq!(c.onboarding.mcp_max_grants_per_day, 10);
     }
 
     #[test]

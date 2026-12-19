@@ -248,9 +248,9 @@ mod tests {
     #[test]
     fn every_shipped_migration_is_embedded_in_order() {
         let all = embedded().unwrap();
-        assert_eq!(all.len(), 28);
+        assert_eq!(all.len(), 29);
         assert_eq!(all.first().unwrap().script, "V1__initial_schema.sql");
-        assert_eq!(all.last().unwrap().version, 28);
+        assert_eq!(all.last().unwrap().version, 29);
         assert!(all.windows(2).all(|w| w[0].version < w[1].version));
         assert_eq!(all[6].description, "accounts");
         assert_eq!(all[0].description, "initial schema");

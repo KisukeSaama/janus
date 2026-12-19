@@ -85,6 +85,14 @@ text_enum!(
         SettingsUpdated = "SETTINGS_UPDATED",
         McpClientAuthorized = "MCP_CLIENT_AUTHORIZED",
         McpClientRevoked = "MCP_CLIENT_REVOKED",
+        CredentialRequested = "CREDENTIAL_REQUESTED",
+        CredentialProvided = "CREDENTIAL_PROVIDED",
+        CredentialRequestExpired = "CREDENTIAL_REQUEST_EXPIRED",
+        EnrollmentRequested = "ENROLLMENT_REQUESTED",
+        EnrollmentApproved = "ENROLLMENT_APPROVED",
+        EnrollmentDenied = "ENROLLMENT_DENIED",
+        EnrollmentDelivered = "ENROLLMENT_DELIVERED",
+        EnrollmentReplayed = "ENROLLMENT_REPLAYED",
         AdminAuthentication = "ADMIN_AUTHENTICATION",
     }
 );
@@ -351,6 +359,6 @@ mod tests {
         assert_eq!(AuditAction::AdminAuthentication.as_str(), "ADMIN_AUTHENTICATION");
         assert_eq!("GATEWAY_REQUEST".parse::<AuditAction>().unwrap(), AuditAction::GatewayRequest);
         assert_eq!(serde_json::to_string(&AuditOutcome::Throttled).unwrap(), "\"THROTTLED\"");
-        assert_eq!(AuditAction::ALL.len(), 36);
+        assert_eq!(AuditAction::ALL.len(), 44);
     }
 }
