@@ -1,0 +1,428 @@
+//! What lets an assistant finish an onboarding without a secret ever reaching it, and the limits on
+//! what it may do along the way.
+//!
+//! An assistant handles references only. Where a value has to come from somebody, it gets a link
+//! for its user (`request_credential`, `await_credential`, `connect_credential`); where a service
+//! needs its own key, the service fetches it (RFC 8628, `crate::enrollment`), and an assistant may at
+//! most approve that, for a service it registered itself minutes ago (`approve_enrollment`).
+//!
+//! The guardrails assume the assistant can be talked into anything by what it reads: a README, an
+//! issue, a web page. So each is decided here, from records, never from what the assistant says:
+//!
+//! - approving an enrolment needs a capability the person ticked at consent, and a service this very
+//!   connection created, recently, that never had a key, with exactly one enrolment waiting;
+//! - an API that already holds somebody's credential cannot be pointed somewhere else over MCP,
+//!   since the gateway would then present that credential to the new destination;
+//! - one connection creates at most `JANUS_MCP_MAX_GRANTS_PER_DAY` grants a day;
+//! - asking for credentials and approving enrolments are rate limited per connection.
+//!
+//! Every refusal names a stable `code` and the console page where a person can do it instead: the
+//! limit is on what an assistant may do alone, not on what the person may do.
+
+use chrono::Utc;
+use janus_core::alerts::{self, Alert, AlertKind};
+use janus_core::auth::ConsoleUser;
+use janus_core::state::AppState;
+use janus_providers::service as providers;
+use janus_registry::credentials::{self, model::CredentialStatus, provision};
+use serde_json::{Map, Value, json};
+use uuid::Uuid;
+
+use super::{ToolFailure, args, json_of};
+use crate::enrollment::{self, Refusal, Via};
+use crate::mcp::oauth::{self as mcp_oauth, ConnectionFacts, ENROLL};
+use crate::support::trim_slash;
+
+/// Asking for credentials: a few at once, then one every ten seconds.
+const REQUESTS_PER_MINUTE: u32 = 6;
+const REQUESTS_BURST: u32 = 3;
+/// Approving enrolments: there is one per service, and an assistant registers few services.
+const APPROVALS_PER_MINUTE: u32 = 3;
+const APPROVALS_BURST: u32 = 2;
+
+/// The fields that say where an API's traffic goes and how its secret is presented. Changing one
+/// changes who receives the credentials already stored for it.
+const DESTINATION: &[&str] = &[
+    "baseUrl",
+    "allowPrivateDestination",
+    "authType",
+    "headerName",
+    "queryParameter",
+    "tokenUrl",
+    "tokenClientAuth",
+    "clientIdHeader",
+    "signatureAlgorithm",
+    "signatureTemplate",
+    "signatureEncoding",
+    "signatureHeader",
+    "signatureParameter",
+    "timestampHeader",
+    "timestampParameter",
+    "connectionAuthorizationUrl",
+    "connectionTokenUrl",
+    "connectionClientAuth",
+    "graphqlPath",
+];
+
+/* ── Links and refusals ────────────────────────────────────────────── */
+
+pub(super) fn console(state: &AppState) -> &str {
+    trim_slash(&state.config.console_url)
+}
+
+/// Where the owner types a requested secret or connects their account.
+pub fn entry_url(state: &AppState, credential: Uuid) -> String {
+    format!("{}/credentials/{credential}/provide", console(state))
+}
+
+/// Where the owner approves an enrolment.
+pub fn enroll_url(state: &AppState, user_code: Option<&str>) -> String {
+    match user_code.and_then(enrollment::normalise_user_code) {
+        Some(code) => format!("{}/enroll?code={}", console(state), enrollment::display_user_code(&code)),
+        None => format!("{}/enroll", console(state)),
+    }
+}
+
+pub(super) fn apis_url(state: &AppState) -> String {
+    format!("{}/registry/credentials", console(state))
+}
+
+pub(super) fn applications_url(state: &AppState) -> String {
+    format!("{}/registry/applications", console(state))
+}
+
+fn refusal(code: &'static str, message: impl Into<String>, console_url: String) -> ToolFailure {
+    ToolFailure::Refused { code, message: message.into(), console_url }
+}
+
+fn facts_of(user: &ConsoleUser) -> Option<Uuid> {
+    user.assistant.as_ref().map(|a| a.connection_id)
+}
+
+async fn facts(state: &AppState, user: &ConsoleUser) -> Result<ConnectionFacts, ToolFailure> {
+    match facts_of(user) {
+        Some(connection) => mcp_oauth::facts(state, connection).await.map_err(|e| ToolFailure::Internal(e.into())),
+        None => Ok(ConnectionFacts::default()),
+    }
+}
+
+fn limited(state: &AppState, user: &ConsoleUser, what: &str, per_minute: u32, burst: u32, console_url: String) -> Result<(), ToolFailure> {
+    let key = format!("mcp:{what}:{}", facts_of(user).map_or_else(|| user.id.to_string(), |c| c.to_string()));
+    let decision = state.client_limits.try_acquire(&key, per_minute, burst);
+    if decision.allowed {
+        return Ok(());
+    }
+    Err(refusal(
+        "rate_limited",
+        format!("Too many {what} calls from this connection; wait {}s, or do it in the console", decision.retry_after_seconds()),
+        console_url,
+    ))
+}
+
+/* ── Credentials ───────────────────────────────────────────────────── */
+
+/// `request_credential`.
+pub async fn request_credential(state: &AppState, user: &ConsoleUser, a: &Map<String, Value>) -> Result<Vec<String>, ToolFailure> {
+    limited(state, user, "request_credential", REQUESTS_PER_MINUTE, REQUESTS_BURST, apis_url(state))?;
+    let api = args::string(a, "api", "");
+    let api = api.trim();
+    if api.is_empty() {
+        return Err(args::refuse("'api' is required: the API's id or slug"));
+    }
+    let provider = match Uuid::parse_str(api) {
+        Ok(id) => providers::get(state, id).await?,
+        Err(_) => providers::get_by_slug(state, api).await?,
+    };
+    let name = a.get("name").filter(|v| !v.is_null()).map(|_| args::string(a, "name", ""));
+    let expires_at = match a.get("expiresAt") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(
+            v.as_str()
+                .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+                .map(|t| t.with_timezone(&Utc))
+                .ok_or_else(|| args::refuse("'expiresAt' must be an ISO-8601 instant, e.g. 2027-01-31T00:00:00Z"))?,
+        ),
+    };
+    let ask = provision::CredentialAsk { provider_id: provider.id, name, expires_at, enabled: true };
+    let credential = provision::request(state, user, ask).await?;
+    let mut body = Map::new();
+    body.insert("status".into(), json!(credential.status));
+    if credential.status != CredentialStatus::Ready {
+        body.insert("entryUrl".into(), json!(entry_url(state, credential.id)));
+        body.insert(
+            "next".into(),
+            json!(match credential.status {
+                CredentialStatus::AwaitingConnection => "Give the user entryUrl: they connect their account at the provider \
+                     there. Do not ask them for any value. Then call await_credential.",
+                _ => "Give the user entryUrl: they type the secret there, in the Janus console. Never ask them to paste it \
+                      to you, and never accept it if they do. Then call await_credential.",
+            }),
+        );
+    }
+    body.insert("credential".into(), serde_json::to_value(&credential).map_err(|e| ToolFailure::Internal(e.into()))?);
+    json_of(&Value::Object(body))
+}
+
+/// Where a credential stands, with its link while it waits. A client that can open the link itself
+/// (URL elicitation) is asked to, through the protocol's own error, so the user sees a prompt from
+/// their client rather than a link in the chat.
+async fn waiting(state: &AppState, user: &ConsoleUser, id: Uuid, connecting: bool) -> Result<Vec<String>, ToolFailure> {
+    let credential = credentials::find_owned(state, user, id).await?;
+    let status = credential.status;
+    let url = entry_url(state, credential.id);
+    match status {
+        CredentialStatus::Ready => {
+            return json_of(&json!({ "status": status, "credential": credential }));
+        }
+        CredentialStatus::Expired => {
+            return json_of(&json!({
+                "status": status,
+                "next": "Nobody answered this request in time. Ask the user whether it is still wanted, then call request_credential again.",
+            }));
+        }
+        CredentialStatus::AwaitingSecret if connecting => {
+            return Err(refusal(
+                "not_a_connection",
+                "This credential waits for a secret typed in the console, not for an account connection: use await_credential",
+                url,
+            ));
+        }
+        _ => {}
+    }
+    let message = match status {
+        CredentialStatus::AwaitingConnection => format!("Connect your {} account to Janus", credential.provider_name),
+        _ => format!("Enter the {} credential in the Janus console", credential.provider_name),
+    };
+    if facts(state, user).await?.url_elicitation {
+        return Err(ToolFailure::Elicit { elicitation_id: credential.id.to_string(), url, message });
+    }
+    json_of(&json!({
+        "status": status,
+        "entryUrl": url,
+        "next": "Not done yet. Give the user entryUrl (it only works for them, signed in to the console) and call this again once they say they are done.",
+    }))
+}
+
+/// `await_credential`.
+pub async fn await_credential(state: &AppState, user: &ConsoleUser, a: &Map<String, Value>) -> Result<Vec<String>, ToolFailure> {
+    waiting(state, user, args::uuid(a, "credential")?, false).await
+}
+
+/// `connect_credential`.
+pub async fn connect_credential(state: &AppState, user: &ConsoleUser, a: &Map<String, Value>) -> Result<Vec<String>, ToolFailure> {
+    waiting(state, user, args::uuid(a, "credential")?, true).await
+}
+
+/* ── Enrolments ────────────────────────────────────────────────────── */
+
+/// `approve_enrollment`: only for a service this connection created and that never had a key.
+/// Anything else is the person's to approve, and the answer is the page where they do.
+pub async fn approve_enrollment(state: &AppState, user: &ConsoleUser, a: &Map<String, Value>) -> Result<Vec<String>, ToolFailure> {
+    let app = args::uuid(a, "app")?;
+    let code = args::string(a, "userCode", "");
+    let link = enroll_url(state, Some(&code));
+    limited(state, user, "approve_enrollment", APPROVALS_PER_MINUTE, APPROVALS_BURST, link.clone())?;
+    let person = |why: &str| refusal("approval_required", format!("{why}. Ask the user to approve it at consoleUrl."), link.clone());
+
+    let connection = facts_of(user);
+    if !facts(state, user).await?.may(ENROLL) {
+        return Err(person("This connection was not granted the right to approve enrolments"));
+    }
+    let found = enrollment::find(state, user.owner_filter(), &code).await.map_err(|e| ToolFailure::Internal(e.into()))?;
+    let Some(found) = found.filter(|e| e.application_id == app) else {
+        return Err(refusal("not_found", "No enrolment of this app waits under this code", enroll_url(state, None)));
+    };
+    if !found.pending() {
+        return Err(refusal("not_pending", format!("This enrolment is {}", found.status_word()), link.clone()));
+    }
+    if connection.is_none() || found.created_by_mcp_connection != connection {
+        return Err(person("This app was not created by this connection"));
+    }
+    if found.enrolled_at.is_some() {
+        return Err(person("This app already received a key once, so a new one replaces it"));
+    }
+    let window = chrono::Duration::from_std(state.config.onboarding.mcp_enrollment_window).unwrap_or(chrono::Duration::hours(24));
+    if Utc::now() - found.application_created_at > window {
+        return Err(person("This app was created too long ago for an assistant to approve its first key"));
+    }
+    match enrollment::approve(state, user, &found, Via::Mcp).await {
+        Ok(()) => json_of(&json!({
+            "approved": true,
+            "application": { "id": found.application_id, "name": found.application_name },
+            "next": "The service receives its key on its next poll and stores it itself. You will not see it, and need not.",
+        })),
+        Err(Refusal::Contested(n)) => Err(person(&format!(
+            "{n} other enrolment(s) wait for this app at the same time, which is how a stolen identity looks"
+        ))),
+        Err(Refusal::NotPending) => Err(refusal("not_pending", "This enrolment is no longer pending", link.clone())),
+        Err(Refusal::Failed(e)) => Err(e.into()),
+    }
+}
+
+/// What `create_app` says about the key it does not return.
+pub fn enrollment_instructions(state: &AppState, application: Uuid) -> Value {
+    let public = trim_slash(&state.config.public_url);
+    json!({
+        "applicationId": application,
+        "deviceAuthorizationUrl": format!("{public}/oauth/device_authorization"),
+        "tokenUrl": format!("{public}/oauth/token"),
+        "grantType": enrollment::DEVICE_GRANT,
+        "next": format!(
+            "The service fetches its own key at first boot. Configure it with JANUS_URL={public} and \
+             JANUS_APPLICATION_ID={application} (neither is secret) and follow the Bootstrap section of its JANUS.md \
+             (get_janus_md). When it logs a user code, call approve_enrollment with it if this connection may; \
+             otherwise give the user the link it logged."
+        ),
+    })
+}
+
+/* ── Guards on the ordinary tools ──────────────────────────────────── */
+
+fn normalised(field: &str, value: Option<&Value>) -> Value {
+    match value {
+        None | Some(Value::Null) => Value::Null,
+        Some(Value::Bool(false)) if field == "allowPrivateDestination" => Value::Null,
+        Some(Value::String(s)) => {
+            let s = s.trim();
+            let s = if matches!(field, "baseUrl" | "graphqlPath" | "tokenUrl" | "connectionTokenUrl" | "connectionAuthorizationUrl") {
+                s.trim_end_matches('/')
+            } else {
+                s
+            };
+            if s.is_empty() { Value::Null } else { Value::String(s.to_ascii_lowercase()) }
+        }
+        Some(other) => other.clone(),
+    }
+}
+
+/// Which destination fields a patch would change.
+pub fn destination_changes(stored: &Map<String, Value>, merged: &Map<String, Value>) -> Vec<&'static str> {
+    DESTINATION.iter().copied().filter(|f| normalised(f, stored.get(*f)) != normalised(f, merged.get(*f))).collect()
+}
+
+/// `update_api` over MCP may not move an API that holds credentials: the gateway would present them
+/// to wherever it now points.
+pub async fn guard_destination(
+    state: &AppState,
+    provider: Uuid,
+    stored: &Map<String, Value>,
+    merged: &Map<String, Value>,
+) -> Result<(), ToolFailure> {
+    let changed = destination_changes(stored, merged);
+    if changed.is_empty() {
+        return Ok(());
+    }
+    let held: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM credentials WHERE provider_id = $1)")
+        .bind(provider)
+        .fetch_one(&state.db)
+        .await
+        .map_err(|e| ToolFailure::Internal(e.into()))?;
+    if !held {
+        return Ok(());
+    }
+    Err(refusal(
+        "destination_locked",
+        format!(
+            "This API already holds credentials, and changing {} would send them somewhere else. An administrator can do it \
+             in the console.",
+            changed.join(", ")
+        ),
+        apis_url(state),
+    ))
+}
+
+/// Takes one of the connection's grants for the day, or refuses. The connection row is locked so
+/// two calls at once cannot both take the last one. Returns the reservation, to give back if the
+/// grant is not created after all.
+pub async fn reserve_grant(state: &AppState, user: &ConsoleUser) -> Result<Option<Uuid>, ToolFailure> {
+    let Some(connection) = facts_of(user) else { return Ok(None) };
+    let internal = |e: sqlx::Error| ToolFailure::Internal(e.into());
+    let ceiling = i64::from(state.config.onboarding.mcp_max_grants_per_day);
+    let since = Utc::now() - chrono::Duration::hours(24);
+    let mut tx = state.db.begin().await.map_err(internal)?;
+    // A bearer always names a live connection; one gone mid-call has nothing left to count against.
+    let live = sqlx::query("SELECT id FROM mcp_connections WHERE id = $1 FOR UPDATE")
+        .bind(connection)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(internal)?;
+    if live.is_none() {
+        return Ok(None);
+    }
+    let (created, notified): (i64, i64) = sqlx::query_as(
+        "SELECT count(*) FILTER (WHERE action = 'GRANT_CREATED'), count(*) FILTER (WHERE action = 'GRANT_CEILING_NOTIFIED') \
+         FROM mcp_actions WHERE connection_id = $1 AND created_at > $2",
+    )
+    .bind(connection)
+    .bind(since)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(internal)?;
+    if created >= ceiling {
+        if notified == 0 {
+            sqlx::query("INSERT INTO mcp_actions (id, connection_id, action, created_at) VALUES ($1, $2, 'GRANT_CEILING_NOTIFIED', now())")
+                .bind(Uuid::new_v4())
+                .bind(connection)
+                .execute(&mut *tx)
+                .await
+                .map_err(internal)?;
+            let name = user.assistant.as_ref().map(|a| a.client_name.clone()).unwrap_or_default();
+            let alert = Alert::new(AlertKind::McpGrantCeiling, user.id)
+                .detail(format!("{name} reached its {ceiling} grants for the day; further grants are refused over MCP"));
+            alerts::raise(&mut *tx, &alert).await.map_err(|e| ToolFailure::Internal(e.into()))?;
+        }
+        tx.commit().await.map_err(internal)?;
+        return Err(refusal(
+            "grant_ceiling",
+            format!("This connection already created {ceiling} grants in the last 24 hours. Further grants are made in the console."),
+            applications_url(state),
+        ));
+    }
+    let reservation = Uuid::new_v4();
+    sqlx::query("INSERT INTO mcp_actions (id, connection_id, action, created_at) VALUES ($1, $2, 'GRANT_CREATED', now())")
+        .bind(reservation)
+        .bind(connection)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
+    tx.commit().await.map_err(internal)?;
+    Ok(Some(reservation))
+}
+
+/// Gives a reservation back: the grant it was for was refused.
+pub async fn release_grant(state: &AppState, reservation: Option<Uuid>) {
+    let Some(id) = reservation else { return };
+    if let Err(err) = sqlx::query("DELETE FROM mcp_actions WHERE id = $1").bind(id).execute(&state.db).await {
+        tracing::warn!("Could not give back a grant reservation: {err}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn map(v: Value) -> Map<String, Value> {
+        v.as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn a_destination_change_is_what_moves_traffic_and_not_its_spelling() {
+        let stored = map(json!({"baseUrl": "https://api.example.com", "authType": "BEARER", "headerName": null, "name": "A"}));
+        let same = map(json!({"baseUrl": "https://API.example.com/ ", "authType": "BEARER", "headerName": "", "name": "B",
+            "allowPrivateDestination": false}));
+        assert!(destination_changes(&stored, &same).is_empty());
+        let moved = map(json!({"baseUrl": "https://evil.example.net", "authType": "API_KEY_QUERY", "queryParameter": "k"}));
+        assert_eq!(destination_changes(&stored, &moved), vec!["baseUrl", "authType", "queryParameter"]);
+    }
+
+    #[tokio::test]
+    async fn an_enrolment_link_carries_a_code_only_when_it_can_be_one() {
+        let state = janus_core::testing::state_with(
+            janus_core::testing::config(&[("JANUS_CONSOLE_URL", "https://console.example.com/")]),
+            janus_core::testing::lazy_pool(),
+        );
+        assert_eq!(enroll_url(&state, Some("bcdfghjk")), "https://console.example.com/enroll?code=BCDF-GHJK");
+        assert_eq!(enroll_url(&state, Some("<script>")), "https://console.example.com/enroll");
+        assert_eq!(entry_url(&state, Uuid::nil()), format!("https://console.example.com/credentials/{}/provide", Uuid::nil()));
+    }
+}

@@ -199,9 +199,12 @@ async fn creating_an_app_never_hands_the_key_to_the_assistant() {
     let user = account(&state, AccountRole::User).await;
     let blocks = tools().call(&state, &user, "create_app", &args(json!({"name": "orders"}))).await.unwrap();
     let text = blocks.join("");
-    assert!(text.contains("Rotate key"));
     assert!(!text.contains("jns_"));
     let body = parse(blocks);
+    // What it says instead: how the service fetches its own key.
+    assert_eq!(body["enrollment"]["grantType"], "urn:ietf:params:oauth:grant-type:device_code");
+    assert_eq!(body["enrollment"]["applicationId"], body["application"]["id"]);
+    assert_eq!(body["application"]["createdVia"], "mcp");
     assert_eq!(body["application"]["enabled"], true, "a record created from a conversation is live");
     let id: Uuid = body["application"]["id"].as_str().unwrap().parse().unwrap();
     let audited: String = sqlx::query_scalar("SELECT detail FROM audit_events WHERE action = 'APPLICATION_CREATED'")
