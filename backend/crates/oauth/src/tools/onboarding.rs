@@ -36,9 +36,9 @@ use crate::support::trim_slash;
 /// Asking for credentials: a few at once, then one every ten seconds.
 const REQUESTS_PER_MINUTE: u32 = 6;
 const REQUESTS_BURST: u32 = 3;
-/// Approving enrolments: there is one per service, and an assistant registers few services.
-const APPROVALS_PER_MINUTE: u32 = 3;
-const APPROVALS_BURST: u32 = 2;
+/// Approving enrolments: one per service, and an assistant registers a handful at a time.
+const APPROVALS_PER_MINUTE: u32 = 5;
+const APPROVALS_BURST: u32 = 5;
 
 /// The fields that say where an API's traffic goes and how its secret is presented. Changing one
 /// changes who receives the credentials already stored for it.
