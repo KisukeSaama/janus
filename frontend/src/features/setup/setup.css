@@ -1,0 +1,77 @@
+/* The setup flow: one column of form, and the list an API is picked from. Tokens only. */
+@layer components {
+  .setup {
+    max-width: 640px;
+    display: flex;
+    flex-direction: column;
+    gap: var(--s5);
+  }
+  .setup-foot {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--s2);
+  }
+  .setup-foot > :first-child {
+    margin-right: auto;
+  }
+
+  .pick {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    max-height: 296px;
+    overflow-y: auto;
+  }
+  .pick-row {
+    display: flex;
+    align-items: center;
+    gap: var(--s3);
+    min-height: var(--s7);
+    padding: var(--s1) var(--s3);
+    cursor: pointer;
+    transition: background-color var(--ease);
+  }
+  .pick-row + .pick-row {
+    border-top: 1px solid var(--border);
+  }
+  .pick-row:hover,
+  .pick-row:has(input:checked) {
+    background: var(--surface-muted);
+  }
+  .pick-row input {
+    appearance: none;
+    flex-shrink: 0;
+    width: var(--s4);
+    height: var(--s4);
+    border: 1px solid var(--border-strong);
+    border-radius: 50%;
+    background: var(--surface);
+    display: grid;
+    place-content: center;
+    transition: border-color var(--ease);
+  }
+  .pick-row input::after {
+    content: '';
+    width: var(--s2);
+    height: var(--s2);
+    border-radius: 50%;
+    background: var(--accent);
+    opacity: 0;
+  }
+  .pick-row input:checked {
+    border-color: var(--accent);
+  }
+  .pick-row input:checked::after {
+    opacity: 1;
+  }
+  .pick-text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    flex: 1;
+  }
+  .pick-text > * {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
