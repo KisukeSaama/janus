@@ -54,7 +54,7 @@ export function ReadyStep({ connected }: { connected: Connected }) {
 
   return (
     <>
-      <p ref={sentence} tabIndex={-1} className="t-strong">
+      <p ref={sentence} tabIndex={-1} className="t-strong outline-none">
         {t('setup.ready.done', { service: service.name, api: api.name })}
       </p>
 

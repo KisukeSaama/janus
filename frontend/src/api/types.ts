@@ -67,7 +67,8 @@ export type Application = {
   enrolledAt?: string | null;
   /**
    * Its latest call through the gateway. Null when it never made one, which is what "never seen"
-   * means; absent from a server that does not say, and then nothing is claimed either way.
+   * means. Only the list states it: the answer to a write leaves it out, and then nothing is
+   * claimed either way until the list is read again.
    */
   lastCallAt?: string | null;
   /** Where it was registered: in this console, which showed its key once, or by an assistant over MCP. */
