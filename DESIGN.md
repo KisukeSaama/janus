@@ -139,3 +139,32 @@ Transitions: 120-150ms ease-out, color and opacity only.
 - Four states implemented.
 - Text contrast >= 4.5:1, visible keyboard focus.
 - Readable at 1280px; table scrolls horizontally below.
+
+## Console map
+
+Two nouns: **Service** (what calls) and **API** (what is called). Everything else is said in their
+terms and done on the page of one of them.
+
+| To do this | Go here |
+|---|---|
+| See what needs somebody | Overview: the "To do" list, each row a verb that leads to the exact place |
+| Connect a service to an API from nothing | Connect a service (`/setup`): API, service, then the key and a test call |
+| Add, replace or date a **secret**; sign in at an API; test or edit its destination | The API's page |
+| Rotate or approve a **key**; pause, rename or delete a service; set its origins | The service's page |
+| Let a service call an API, limit, pause or remove that **access** | The service's page ("APIs it can call") or the API's page ("Services allowed"): the same panel |
+| Read calls, search them, export them; read who changed what | Activity: Calls, Journal |
+| Accounts, assistants (MCP), key rotation age, cached answers | Settings: Accounts, Assistants, Deployment |
+| What a caller sends; wiring a repository or an assistant | Documentation, AI coding |
+
+Navigation: Overview, Services, APIs, Activity, Settings, Documentation. The notifications bell sits
+in every page header. Sign-in, an assistant's consent, a secret an assistant asked for and a key a
+service asked for are standalone pages outside the shell.
+
+- One primary action per screen: Overview "Connect a service", lists "New service" / "Add an API",
+  a service "Add an API", an API "Allow a service" (or "Add secret" while it has none).
+- A cell that names a service or an API links to it. A state that asks for something carries the
+  verb that does it.
+- A secret lives on its API and is never shown again. A key lives on its service, is shown once, and
+  a pending key is approved with the code the service printed: the console never displays a code.
+- Words shown to the reader: API, Service, Access, Secret, Key. Never activation, connection, grant,
+  credential, provider, registry, in any language (a test enforces it).
