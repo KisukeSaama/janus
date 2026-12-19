@@ -351,6 +351,9 @@ pub struct OpenBaoConfig {
     pub secret_deletion_retry: Duration,
     pub token_renewal_initial_delay: Duration,
     pub token_renewal_interval: Duration,
+    /// How long a secret read for the gateway is kept in memory (`JANUS_SECRET_CACHE_TTL_SECONDS`,
+    /// 60). Zero turns the cache off.
+    pub secret_cache_ttl: Duration,
 }
 
 #[derive(Debug, Clone)]
@@ -567,6 +570,7 @@ impl Config {
             secret_deletion_retry: src.millis("JANUS_OPENBAO_SECRET_DELETION_RETRY_MILLIS", 60_000)?,
             token_renewal_initial_delay: src.millis("JANUS_OPENBAO_TOKEN_RENEWAL_INITIAL_DELAY_MILLIS", 30_000)?,
             token_renewal_interval: src.millis("JANUS_OPENBAO_TOKEN_RENEWAL_MILLIS", 43_200_000)?,
+            secret_cache_ttl: src.seconds("JANUS_SECRET_CACHE_TTL_SECONDS", 60)?,
         };
         if openbao.address.trim().is_empty() {
             bail!("janus.openbao.address must be configured");

@@ -337,6 +337,49 @@ async fn a_service_belonging_to_somebody_else_reads_as_not_found() {
 }
 
 #[tokio::test]
+async fn a_change_to_a_service_reaches_a_key_already_verified() {
+    let Some(e) = env().await else { return };
+    let r = e
+        .post("ana", "/api/admin/applications", json!({"name": "orders", "enabled": true, "allowedOrigins": ["https://a.example.com"]}))
+        .await;
+    let id: Uuid = r.body["application"]["id"].as_str().unwrap().parse().unwrap();
+    let key = r.body["apiKey"].as_str().unwrap().to_string();
+    let auth = || {
+        let (state, key) = (e.state.clone(), key.clone());
+        async move {
+            janus_core::auth::applications::authenticate_application(&state.db, &state.passwords, &state.api_keys, id, &key)
+                .await
+                .unwrap()
+        }
+    };
+    let origins = |p: &janus_core::auth::applications::GatewayPrincipal| p.allowed_origins.iter().cloned().collect::<Vec<_>>();
+    // Verified once, then answered from memory.
+    assert_eq!(origins(&auth().await.unwrap()), vec!["https://a.example.com"]);
+    assert!(auth().await.is_some());
+
+    let path = format!("/api/admin/applications/{id}");
+    let r = e.put("ana", &path, json!({"name": "orders", "enabled": true, "allowedOrigins": ["https://b.example.com"]})).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    assert_eq!(origins(&auth().await.unwrap()), vec!["https://b.example.com"]);
+
+    let r = e.put("ana", &path, json!({"name": "renamed", "enabled": true, "allowedOrigins": []})).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    let principal = auth().await.unwrap();
+    assert_eq!(principal.application_name, "renamed");
+    assert!(principal.allowed_origins.is_empty());
+
+    let r = e.put("ana", &path, json!({"name": "renamed", "enabled": false})).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    assert!(auth().await.is_none(), "a disabled service is refused on the next call");
+
+    e.put("ana", &path, json!({"name": "renamed", "enabled": true})).await;
+    assert!(auth().await.is_some());
+    assert_eq!(e.delete("ana", &path).await.status, StatusCode::OK);
+    assert!(auth().await.is_none(), "a deleted service is refused on the next call");
+    e.db.drop().await;
+}
+
+#[tokio::test]
 async fn rotating_a_key_issues_a_new_one_and_takes_back_the_old() {
     let Some(e) = env().await else { return };
     let r = e.post("ana", "/api/admin/applications", json!({"name": "orders", "enabled": true})).await;

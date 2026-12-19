@@ -145,7 +145,7 @@ Hooks that other modules need:
 - **`state.passwords.hash(raw).await`** and **`verify(raw, hash).await`**: BCrypt cost 12, written as `$2a$`. A `{bcrypt}` prefix is tolerated on read.
 - **`janus_core::auth::policy::require_acceptable(username, password)?`**: the `PasswordPolicy` check.
 - **`state.api_keys.invalidate(application_id)`** and **`clear()`**: these are also reached through `RegistryEvent`.
-- **`janus_core::auth::applications::authenticate_application(db, passwords, cache, application_id, presented_key) -> Result<Option<GatewayPrincipal>, sqlx::Error>`**: the gateway's API-key check, with a decoy hash for unknown or disabled applications.
+- **`janus_core::auth::applications::authenticate_application(db, passwords, cache, application_id, presented_key) -> Result<Option<GatewayPrincipal>, sqlx::Error>`**: the gateway's API-key check, with a decoy hash for unknown or disabled applications. A key verified in the last five minutes is answered from `ApiKeyCache` without reading the application row, so any change to an application's name, enabled flag, key, owner or origins must call `state.api_keys.invalidate(id)` and publish `ApplicationChanged` (account and transfer events clear the cache).
 - **`issue_api_key(&passwords) -> IssuedKey { value, hash }`**: issues a new key.
 - **MCP bearer**: the oauth crate implements this trait and installs it in `init` with `state.set_bearer_authenticator(Arc::new(...))`. The `/mcp` chain then calls it; a `ConsoleUser` with `assistant` set becomes the request principal.
 
@@ -185,15 +185,16 @@ The enum is `non_exhaustive`, so add a variant when you need one. Core subscribe
 state.audit.record_admin(Some(&user), AuditAction::ProviderCreated, Some(provider_id), Some(&stated)).await?;
 state.audit.record_system(AuditAction::CredentialExpired, provider_id, Some(detail)).await?;
 state.audit.record_authentication_denied(actor, action, method, path, status, detail).await?;
-state.audit.record_gateway(GatewayEvent { .. }).await;   // async bounded queue (2048), inline write when full
+state.audit.record_gateway(GatewayEvent { .. }).await;   // bounded queue (2048), batched writer; waits for room when full
 state.audit.write(&AuditRecord::new(..)).await?;         // anything else
 ```
 
-Admin, system and sign-in records are written synchronously, as the Java code did. Gateway records go through a bounded queue, which is drained on shutdown. Text columns are truncated to the Java limits, counted in UTF-16 units. The correlation id comes from the request context.
+Admin, system and sign-in records are written synchronously, as the Java code did. Gateway records go through a bounded queue (2048). One writer takes up to 256 records, or what arrived within 20 ms of the first, and writes them with one `INSERT ... SELECT * FROM UNNEST(...)`; a failed batch is written again row by row, and a row that still fails is logged. A full queue makes the request wait for room, so no record is dropped. Once the shutdown token is cancelled the writer stops waiting for batches to fill, and the queue is drained on shutdown. Text columns are truncated to the Java limits, counted in UTF-16 units. The correlation id comes from the request context.
 
 ### OpenBao (`openbao.rs`)
 
 - **KV v2 calls:** `state.openbao.write(path, value)`, `read(path) -> String`, `delete(path)`. A failure is `OpenBaoError::Unavailable`, which answers 503 `secret_store_unavailable`.
+- **Secret cache:** `read_cached(path)` is the gateway's read. It keeps a successful read for `JANUS_SECRET_CACHE_TTL_SECONDS` (60, `0` off), at most 4096 paths, in a zeroize-on-drop buffer. `write` and `delete` forget the path, `destroy_after_commit` forgets the queued paths before reaching the vault, and core forgets everything on `CredentialChanged` and `ProviderChanged`. A new path that stores a secret must go through `write`, never around the client.
 - **Deleting secrets with a DB change**, as `PendingSecretDeletions` did:
   1. Inside the transaction: `let pending = state.secret_deletions.enqueue(&mut tx, &paths).await?;`
   2. Commit.

@@ -49,9 +49,12 @@ struct CachedKey {
     expires: Instant,
 }
 
-/// Verified API keys, remembered five minutes so a proxied request does not pay a BCrypt
-/// comparison each time. Keyed by application and a digest of the presented key; an entry is only
-/// honoured while the stored hash is still the one it was verified against.
+/// Verified API keys, remembered five minutes so a proxied request pays neither a BCrypt
+/// comparison nor a database read each time. Keyed by application and a digest of the presented
+/// key. The entry holds everything the gateway reads about the application (name, owner, origins),
+/// so it must be dropped whenever any of those change: every mutation publishes
+/// `ApplicationChanged` (update, disable, rotation, deletion, transfer), and `AccountChanged` /
+/// `RecordsTransferred` clear the lot.
 pub struct ApiKeyCache {
     entries: Mutex<LruCache<(Uuid, [u8; 32]), CachedKey>>,
 }
@@ -70,6 +73,19 @@ impl ApiKeyCache {
         let fresh = Instant::now() < entry.expires;
         let same: bool = entry.stored_hash.as_bytes().ct_eq(stored_hash.as_bytes()).into();
         if fresh && same {
+            return Some(entry.principal.clone());
+        }
+        entries.pop(&key);
+        None
+    }
+
+    /// The principal a key was verified as, without consulting the stored hash: invalidation, not
+    /// a fresh read, is what keeps the entry true.
+    pub fn verified(&self, application_id: Uuid, presented_key: &str) -> Option<GatewayPrincipal> {
+        let key = (application_id, digest(presented_key));
+        let mut entries = self.entries.lock().unwrap();
+        let entry = entries.get(&key)?;
+        if Instant::now() < entry.expires {
             return Some(entry.principal.clone());
         }
         entries.pop(&key);
@@ -128,9 +144,10 @@ struct ApplicationRow {
 }
 
 /// `ApplicationAuthenticator.authenticate`: the principal for a valid, enabled application and
-/// key, else `None`. An unknown or disabled application still costs a comparison, so timing does
-/// not disclose which identifiers exist. Throttling is the caller's (key `gateway:<ip>` or
-/// `oauth:<ip>`).
+/// key, else `None`. A key verified within the last five minutes, and not invalidated since, is
+/// answered from memory without reading the application. Otherwise the row is read; an unknown or
+/// disabled application still costs a comparison, so timing does not disclose which identifiers
+/// exist. Throttling is the caller's (key `gateway:<ip>` or `oauth:<ip>`).
 pub async fn authenticate_application(
     db: &sqlx::PgPool,
     passwords: &Passwords,
@@ -140,6 +157,9 @@ pub async fn authenticate_application(
 ) -> Result<Option<GatewayPrincipal>, sqlx::Error> {
     if presented_key.is_empty() {
         return Ok(None);
+    }
+    if let Some(principal) = cache.verified(application_id, presented_key) {
+        return Ok(Some(principal));
     }
     let row = sqlx::query_as::<_, ApplicationRow>(
         "SELECT a.id, a.name, a.api_key_hash, a.enabled, a.owner_id, o.username AS owner_username, \
@@ -153,9 +173,6 @@ pub async fn authenticate_application(
         passwords.verify_decoy(presented_key).await;
         return Ok(None);
     };
-    if let Some(principal) = cache.lookup(application_id, presented_key, &app.api_key_hash) {
-        return Ok(Some(principal));
-    }
     if !passwords.verify(presented_key, &app.api_key_hash).await {
         return Ok(None);
     }
@@ -197,6 +214,21 @@ mod tests {
         cache.store(id, "jns_key", "$2a$hash1", principal(id));
         cache.invalidate(id);
         assert!(cache.lookup(id, "jns_key", "$2a$hash1").is_none());
+    }
+
+    #[test]
+    fn a_verified_key_is_answered_until_invalidated() {
+        let cache = ApiKeyCache::default();
+        let (id, other) = (Uuid::new_v4(), Uuid::new_v4());
+        cache.store(id, "jns_key", "$2a$hash1", principal(id));
+        cache.store(other, "jns_key", "$2a$hash1", principal(other));
+        assert_eq!(cache.verified(id, "jns_key"), Some(principal(id)));
+        assert!(cache.verified(id, "jns_other").is_none());
+        cache.invalidate(id);
+        assert!(cache.verified(id, "jns_key").is_none());
+        assert!(cache.verified(other, "jns_key").is_some());
+        cache.clear();
+        assert!(cache.verified(other, "jns_key").is_none());
     }
 
     #[test]

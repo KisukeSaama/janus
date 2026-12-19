@@ -204,15 +204,27 @@ pub struct AuthorizationStats {
     pub misses: u64,
 }
 
+/// How long a slug that named no enabled destination is answered as unknown without asking again.
+const UNKNOWN_SLUG_TTL: Duration = Duration::from_secs(5);
+/// The most unknown slugs remembered at once.
+const UNKNOWN_SLUG_ENTRIES: usize = 1024;
+
 /// Destinations and grants, held for seconds so the database is off the request path. Sharded
 /// maps rather than one locked LRU: a hit takes a shard read lock and nothing else. At the cap an
 /// expired entry is dropped, else the one closest to expiry among a few sampled (Caffeine's
 /// `maximumSize` evicted approximately too).
+///
+/// A slug that resolved to nothing is remembered too, for [`UNKNOWN_SLUG_TTL`], so a caller
+/// knocking on an API that does not exist does not cost a query per call. Any destination change
+/// (creation included) forgets every such slug, so a new or re-enabled API answers at once.
 pub struct AuthorizationCache {
     enabled: bool,
     ttl: Duration,
     max_entries: usize,
     providers: DashMap<String, Held<Provider>>,
+    unknown: DashMap<String, Instant>,
+    /// Moves on every forgetting of unknown slugs; see [`Self::remember_unknown`].
+    unknown_generation: AtomicU64,
     grants: DashMap<(Uuid, Uuid), Held<Grant>>,
     hits: AtomicU64,
     misses: AtomicU64,
@@ -255,6 +267,8 @@ impl AuthorizationCache {
             ttl,
             max_entries: max_entries.max(1) as usize,
             providers: DashMap::new(),
+            unknown: DashMap::new(),
+            unknown_generation: AtomicU64::new(0),
             grants: DashMap::new(),
             hits: AtomicU64::new(0),
             misses: AtomicU64::new(0),
@@ -273,11 +287,20 @@ impl AuthorizationCache {
             self.hits.fetch_add(1, Ordering::Relaxed);
             return Ok(Some(held));
         }
+        if self.known_unknown(slug) {
+            self.hits.fetch_add(1, Ordering::Relaxed);
+            return Ok(None);
+        }
         self.misses.fetch_add(1, Ordering::Relaxed);
+        // Read before asking, so a change published while the query runs is not undone by it.
+        let generation = self.unknown_generation.load(Ordering::Acquire);
         let resolved = registry.provider(slug).await?.map(Arc::new);
-        if let Some(p) = &resolved {
-            let held = Held { value: p.clone(), expires: Instant::now() + self.ttl };
-            bounded_insert(&self.providers, self.max_entries, slug.to_string(), held);
+        match &resolved {
+            Some(p) => {
+                let held = Held { value: p.clone(), expires: Instant::now() + self.ttl };
+                bounded_insert(&self.providers, self.max_entries, slug.to_string(), held);
+            }
+            None => self.remember_unknown(slug, generation),
         }
         Ok(resolved)
     }
@@ -300,7 +323,40 @@ impl AuthorizationCache {
         Ok(resolved)
     }
 
+    fn known_unknown(&self, slug: &str) -> bool {
+        let Some(until) = self.unknown.get(slug).map(|e| *e.value()) else { return false };
+        if Instant::now() < until {
+            return true;
+        }
+        self.unknown.remove_if(slug, |_, until| Instant::now() >= *until);
+        false
+    }
+
+    fn remember_unknown(&self, slug: &str, generation: u64) {
+        if self.unknown.len() >= UNKNOWN_SLUG_ENTRIES {
+            let now = Instant::now();
+            self.unknown.retain(|_, until| *until > now);
+            if self.unknown.len() >= UNKNOWN_SLUG_ENTRIES {
+                // Somebody is spraying names: forgetting them all costs a query each, nothing more.
+                self.unknown.clear();
+            }
+        }
+        self.unknown.insert(slug.to_string(), Instant::now() + UNKNOWN_SLUG_TTL);
+        // A destination created while the query ran must not stay hidden behind this entry.
+        if self.unknown_generation.load(Ordering::Acquire) != generation {
+            self.unknown.remove(slug);
+        }
+    }
+
+    fn forget_unknown(&self) {
+        self.unknown_generation.fetch_add(1, Ordering::AcqRel);
+        self.unknown.clear();
+    }
+
+    /// A destination was created, changed or removed: what was held for it, and every slug
+    /// remembered as unknown (its slug may be one of them).
     pub fn forget_provider(&self, provider_id: Uuid) {
+        self.forget_unknown();
         self.providers.retain(|_, h| h.value.id != provider_id);
         self.grants.retain(|(_, p), _| *p != provider_id);
     }
@@ -320,6 +376,7 @@ impl AuthorizationCache {
     }
 
     pub fn clear(&self) {
+        self.forget_unknown();
         self.providers.clear();
         self.grants.clear();
     }
@@ -376,13 +433,41 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn remembers_nothing_about_what_did_not_resolve() {
+    async fn an_unknown_slug_is_asked_about_once_until_a_destination_changes() {
+        let (registry, _, _) = fixture();
+        let cache = AuthorizationCache::new(true, Duration::from_secs(10), 100);
+        assert!(cache.provider("invented", &registry).await.unwrap().is_none());
+        assert!(cache.provider("invented", &registry).await.unwrap().is_none());
+        assert_eq!(reads(&registry), 1);
+        assert_eq!(cache.stats().providers, 0);
+        // The API is created: its creation is announced, and it answers on the next call.
+        let created = Provider::new("invented", "https://invented.example");
+        registry.providers.lock().unwrap().push(created.clone());
+        cache.forget_provider(created.id);
+        assert_eq!(cache.provider("invented", &registry).await.unwrap().unwrap().id, created.id);
+        assert_eq!(reads(&registry), 2);
+    }
+
+    #[tokio::test]
+    async fn an_unknown_slug_is_asked_about_again_after_a_few_seconds() {
         let (registry, _, _) = fixture();
         let cache = AuthorizationCache::new(true, Duration::from_secs(10), 100);
         cache.provider("invented", &registry).await.unwrap();
+        cache.unknown.insert("invented".into(), Instant::now());
         cache.provider("invented", &registry).await.unwrap();
         assert_eq!(reads(&registry), 2);
-        assert_eq!(cache.stats().providers, 0);
+    }
+
+    #[tokio::test]
+    async fn unknown_slugs_are_bounded() {
+        let registry = MemoryRegistry::default();
+        let cache = AuthorizationCache::new(true, Duration::from_secs(10), 100);
+        for i in 0..(UNKNOWN_SLUG_ENTRIES + 10) {
+            cache.provider(&format!("nothing-{i}"), &registry).await.unwrap();
+        }
+        assert!(cache.unknown.len() <= UNKNOWN_SLUG_ENTRIES);
+        cache.clear();
+        assert!(cache.unknown.is_empty());
     }
 
     #[tokio::test]

@@ -22,7 +22,7 @@ pub struct OpenBaoSecrets(pub OpenBaoClient);
 
 impl SecretStore for OpenBaoSecrets {
     fn read<'a>(&'a self, path: &'a str) -> BoxFuture<'a, Result<String, Failure>> {
-        Box::pin(async move { self.0.read(path).await.map_err(failure) })
+        Box::pin(async move { self.0.read_cached(path).await.map_err(failure) })
     }
 
     fn write<'a>(&'a self, path: &'a str, value: &'a str) -> BoxFuture<'a, Result<(), Failure>> {

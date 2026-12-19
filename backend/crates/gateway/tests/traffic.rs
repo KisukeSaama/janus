@@ -97,6 +97,21 @@ async fn an_unknown_destination_is_not_available() {
 }
 
 #[tokio::test]
+async fn an_api_created_after_a_refusal_answers_at_once() {
+    let janus = Janus::start(&[]);
+    let up = upstream(|_, _| ok_json("{}")).await;
+    assert_eq!(janus.get("/gateway/billing/v1").await.code(), "provider_unavailable");
+    assert_eq!(janus.get("/gateway/billing/v1").await.code(), "provider_unavailable");
+    let fixture = janus.billing(&up);
+    // Still remembered as unknown until the creation is announced.
+    assert_eq!(janus.get("/gateway/billing/v1").await.code(), "provider_unavailable");
+    janus.state.events.publish(janus_core::events::RegistryEvent::ProviderChanged { provider_id: fixture.provider.id });
+    let reply = janus.get("/gateway/billing/v1").await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert_eq!(up.hits(), 1);
+}
+
+#[tokio::test]
 async fn a_destination_without_a_grant_is_refused() {
     let janus = Janus::start(&[]);
     let up = upstream(|_, _| ok_json("{}")).await;

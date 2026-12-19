@@ -3,6 +3,12 @@
 //! The client does not share the gateway's HTTP client: OpenBao lives on the internal network,
 //! which the gateway client refuses. No redirects, 5 s to connect, 10 s per response, 256 KiB.
 //!
+//! [`OpenBaoClient::read_cached`] (the gateway's read) keeps what it read in memory for
+//! `JANUS_SECRET_CACHE_TTL_SECONDS` (60; 0 turns it off), at most [`SECRET_CACHE_ENTRIES`] paths,
+//! in a buffer wiped when the entry goes. Every write or delete through this client forgets the
+//! path, and [`OpenBaoClient::forget_secrets`] (called on credential and API changes) forgets all
+//! of them; a value changed in OpenBao behind Janus's back is seen within the TTL.
+//!
 //! ```ignore
 //! state.openbao.write(&path, &secret).await?;          // OpenBaoError → 503 secret_store_unavailable
 //! let secret = state.openbao.read(&path).await?;
@@ -12,19 +18,24 @@
 //! state.secret_deletions.destroy_after_commit(pending);
 //! ```
 
-use std::sync::Arc;
-use std::time::Duration;
+use std::num::NonZeroUsize;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
 use chrono::Utc;
 use futures::StreamExt;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 use crate::config::OpenBaoConfig;
 use crate::error::ApiError;
 
 const MAX_RESPONSE_BYTES: usize = 256 * 1024;
+/// The most secret paths held in memory at once; the least recently read goes first.
+pub const SECRET_CACHE_ENTRIES: usize = 4096;
 
 /// Why the vault could not be used.
 #[derive(Debug, thiserror::Error)]
@@ -57,6 +68,60 @@ pub struct OpenBaoClient {
     address: String,
     token: String,
     mount: String,
+    /// Shared by every clone; `None` when the TTL is zero.
+    cache: Option<Arc<SecretCache>>,
+}
+
+/// A secret's value, wiped from memory when dropped. Deliberately neither `Debug` nor `Display`.
+struct SecretValue(Zeroizing<String>);
+
+struct Cached {
+    value: SecretValue,
+    read_at: Instant,
+}
+
+/// What [`OpenBaoClient::read_cached`] has read recently. `generation` moves on every
+/// invalidation, so a read that was in flight when a path was rewritten does not put the old value
+/// back.
+struct SecretCache {
+    ttl: Duration,
+    entries: Mutex<lru::LruCache<String, Cached>>,
+    generation: AtomicU64,
+}
+
+impl SecretCache {
+    fn get(&self, path: &str) -> Option<String> {
+        let mut entries = self.entries.lock().unwrap();
+        match entries.get(path) {
+            Some(cached) if cached.read_at.elapsed() < self.ttl => Some(cached.value.0.as_str().to_owned()),
+            Some(_) => {
+                entries.pop(path);
+                None
+            }
+            None => None,
+        }
+    }
+
+    fn put(&self, path: &str, value: &str, generation: u64) {
+        let mut entries = self.entries.lock().unwrap();
+        // Checked under the lock that invalidation also takes, so nothing slips in between.
+        if self.generation.load(Ordering::Acquire) == generation {
+            let cached = Cached { value: SecretValue(Zeroizing::new(value.to_owned())), read_at: Instant::now() };
+            entries.put(path.to_owned(), cached);
+        }
+    }
+
+    fn forget(&self, path: &str) {
+        let mut entries = self.entries.lock().unwrap();
+        self.generation.fetch_add(1, Ordering::AcqRel);
+        entries.pop(path);
+    }
+
+    fn clear(&self) {
+        let mut entries = self.entries.lock().unwrap();
+        self.generation.fetch_add(1, Ordering::AcqRel);
+        entries.clear();
+    }
 }
 
 impl OpenBaoClient {
@@ -67,20 +132,58 @@ impl OpenBaoClient {
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(10))
             .build()?;
+        let cache = (!config.secret_cache_ttl.is_zero()).then(|| {
+            Arc::new(SecretCache {
+                ttl: config.secret_cache_ttl,
+                entries: Mutex::new(lru::LruCache::new(NonZeroUsize::new(SECRET_CACHE_ENTRIES).expect("non-zero"))),
+                generation: AtomicU64::new(0),
+            })
+        });
         Ok(Self {
             http,
             address: config.address.trim_end_matches('/').to_string(),
             token: config.token.clone(),
             mount: config.kv_mount.clone(),
+            cache,
         })
     }
 
-    /// `POST /v1/{mount}/data/{path}` with `{"data":{"value":…}}`.
+    /// `POST /v1/{mount}/data/{path}` with `{"data":{"value":…}}`. The path is forgotten by the
+    /// cache whatever the outcome: a write that failed may still have landed.
     pub async fn write(&self, path: &str, value: &str) -> Result<(), OpenBaoError> {
         self.require_configured()?;
         let url = format!("{}/v1/{}/data/{}", self.address, self.mount, safe(path)?);
         let request = self.http.post(url).json(&serde_json::json!({"data": {"value": value}}));
-        self.exchange(request, "store the secret").await
+        let result = self.exchange(request, "store the secret").await;
+        self.forget_secret(path);
+        result
+    }
+
+    /// [`read`](Self::read), answered from memory when the same path was read within the TTL.
+    /// Only successful reads are kept.
+    pub async fn read_cached(&self, path: &str) -> Result<String, OpenBaoError> {
+        let Some(cache) = &self.cache else { return self.read(path).await };
+        if let Some(value) = cache.get(path) {
+            return Ok(value);
+        }
+        let generation = cache.generation.load(Ordering::Acquire);
+        let value = self.read(path).await?;
+        cache.put(path, &value, generation);
+        Ok(value)
+    }
+
+    /// Drops one path from the cache.
+    pub fn forget_secret(&self, path: &str) {
+        if let Some(cache) = &self.cache {
+            cache.forget(path);
+        }
+    }
+
+    /// Drops every cached secret (a credential or an API changed).
+    pub fn forget_secrets(&self) {
+        if let Some(cache) = &self.cache {
+            cache.clear();
+        }
     }
 
     /// The `value` stored at `path`.
@@ -111,7 +214,9 @@ impl OpenBaoClient {
     pub async fn delete(&self, path: &str) -> Result<(), OpenBaoError> {
         self.require_configured()?;
         let url = format!("{}/v1/{}/metadata/{}", self.address, self.mount, safe(path)?);
-        self.exchange(self.http.delete(url), "delete the secret").await
+        let result = self.exchange(self.http.delete(url), "delete the secret").await;
+        self.forget_secret(path);
+        result
     }
 
     /// `POST /v1/auth/token/renew-self`.
@@ -221,9 +326,13 @@ impl SecretDeletionQueue {
     }
 
     /// Destroys what [`enqueue`](Self::enqueue) recorded, in the background. Call after commit.
+    /// The paths leave the secret cache at once, before the vault is reached.
     pub fn destroy_after_commit(self: &Arc<Self>, pending: PendingDeletions) {
         if pending.0.is_empty() {
             return;
+        }
+        for (_, path) in &pending.0 {
+            self.openbao.forget_secret(path);
         }
         let queue = self.clone();
         tokio::spawn(async move { queue.destroy(pending.0).await });
@@ -299,6 +408,7 @@ mod tests {
             secret_deletion_retry: Duration::from_secs(60),
             token_renewal_initial_delay: Duration::from_secs(30),
             token_renewal_interval: Duration::from_secs(60),
+            secret_cache_ttl: Duration::from_secs(60),
         })
         .unwrap();
         let err = client.read("janus/x").await.unwrap_err();
