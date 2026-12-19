@@ -236,6 +236,20 @@ pub(crate) async fn require(conn: &mut PgConnection, id: Uuid, owner: Uuid) -> A
     .ok_or_else(|| ApiError::not_found("Credential not found"))
 }
 
+/// [`require`], with the credential's row locked until the transaction ends: what a change decided
+/// on its status needs, so the request sweep (which skips locked rows) cannot remove it meanwhile.
+pub(crate) async fn require_locked(conn: &mut PgConnection, id: Uuid, owner: Uuid) -> ApiResult<Credential> {
+    sqlx::query_as(&format!(
+        "SELECT {CREDENTIAL_COLUMNS} FROM credentials c JOIN providers p ON p.id = c.provider_id \
+         WHERE c.id = $1 AND c.owner_id = $2 FOR UPDATE OF c"
+    ))
+    .bind(id)
+    .bind(owner)
+    .fetch_optional(conn)
+    .await?
+    .ok_or_else(|| ApiError::not_found("Credential not found"))
+}
+
 /// Unscoped: the callback has no signed-in person, and is trusted on the state it quotes.
 pub(crate) async fn find(conn: &mut PgConnection, id: Uuid) -> ApiResult<Credential> {
     sqlx::query_as(&format!(
@@ -305,7 +319,8 @@ pub(crate) async fn insert(conn: &mut PgConnection, credential: &Credential) -> 
 }
 
 /// Writes every column back, as a flush of the entity would.
-pub(crate) async fn save(conn: &mut PgConnection, credential: &Credential) -> Result<(), sqlx::Error> {
+/// Writes the record back: how many rows that touched, which is none when it was removed meanwhile.
+pub(crate) async fn save(conn: &mut PgConnection, credential: &Credential) -> Result<u64, sqlx::Error> {
     let assignments = WRITABLE
         .split(',')
         .map(str::trim)
@@ -314,6 +329,5 @@ pub(crate) async fn save(conn: &mut PgConnection, credential: &Credential) -> Re
         .collect::<Vec<_>>()
         .join(", ");
     let sql = format!("UPDATE credentials SET {assignments} WHERE id = $1");
-    bind_all(sqlx::query(&sql), credential).execute(conn).await?;
-    Ok(())
+    Ok(bind_all(sqlx::query(&sql), credential).execute(conn).await?.rows_affected())
 }

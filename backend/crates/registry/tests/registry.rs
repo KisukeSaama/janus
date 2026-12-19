@@ -952,6 +952,36 @@ async fn a_requested_credential_waits_for_its_owner_and_is_answered_in_the_conso
 }
 
 #[tokio::test]
+async fn a_value_typed_while_its_request_is_swept_goes_nowhere() {
+    use janus_registry::credentials::provision::{self, CredentialAsk};
+    let Some(e) = env().await else { return };
+    let provider = e.provider("billing", "BASIC", false, false).await;
+    let ana = e.user(e.ana, "ana");
+    let asked = provision::request(&e.state, &ana, CredentialAsk { provider_id: provider, enabled: true, ..Default::default() })
+        .await
+        .unwrap();
+    // The sweep has taken the row (FOR UPDATE SKIP LOCKED) and is about to delete it when the owner
+    // presses save.
+    let mut sweeping = e.db.pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM credentials WHERE id = $1 FOR UPDATE").bind(asked.id).execute(&mut *sweeping).await.unwrap();
+    let path = format!("/api/admin/credentials/{}/secret", asked.id);
+    let typed = e.post("ana", &path, json!({"secret": "user:typed-during-sweep"}));
+    let sweep = async {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        sqlx::query("DELETE FROM credentials WHERE id = $1").bind(asked.id).execute(&mut *sweeping).await.unwrap();
+        sweeping.commit().await.unwrap();
+    };
+    let (r, ()) = tokio::join!(typed, sweep);
+    assert_problem(&r, 404, "not_found");
+    assert!(
+        !e.vault.writes.lock().unwrap().iter().any(|(_, v)| v == "user:typed-during-sweep"),
+        "a value for a request that is gone must not reach OpenBao"
+    );
+    assert!(e.audit("CREDENTIAL_PROVIDED").await.is_empty());
+    e.db.drop().await;
+}
+
+#[tokio::test]
 async fn an_open_api_needs_nothing_and_a_connection_is_answered_by_consent() {
     use janus_registry::credentials::provision::{self, CredentialAsk};
     let Some(e) = env().await else { return };

@@ -125,7 +125,9 @@ pub async fn provide(state: &AppState, user: &ConsoleUser, id: Uuid, body: Provi
         return Err(ApiError::forbidden());
     }
     let mut tx = state.db.begin().await?;
-    let mut credential = super::require(&mut tx, id, user.owner_filter()).await?;
+    // Locked, and its status read once the lock is held: a request swept in the meantime is gone by
+    // then (and answered not found), and one locked here is skipped by the sweep until this ends.
+    let mut credential = super::require_locked(&mut tx, id, user.owner_filter()).await?;
     if credential.status() != CredentialStatus::AwaitingSecret {
         return Err(ApiError::new(
             axum::http::StatusCode::CONFLICT,
@@ -156,7 +158,17 @@ pub async fn provide(state: &AppState, user: &ConsoleUser, id: Uuid, body: Provi
     credential.provided();
     credential.requires_reprovision = false;
     credential.updated_at = now();
-    super::save(&mut tx, &credential).await?;
+    if super::save(&mut tx, &credential).await? != 1 {
+        // The row went away after the value reached OpenBao, which the lock should make impossible:
+        // the value is not left behind with nothing pointing at it.
+        drop(tx);
+        let paths = janus_core::openbao::credential_secret_paths(&credential.secret_path);
+        let mut cleanup = state.db.begin().await?;
+        let pending = state.secret_deletions.enqueue(&mut cleanup, &paths).await?;
+        cleanup.commit().await?;
+        state.secret_deletions.destroy_after_commit(pending);
+        return Err(ApiError::not_found("Credential not found"));
+    }
     state
         .audit
         .record_admin(Some(user), AuditAction::CredentialProvided, Some(credential.provider_id), Some(&credential.id.to_string()))
