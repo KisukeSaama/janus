@@ -138,10 +138,13 @@ impl ConsoleUser {
         self.acting.as_ref().map_or(self.id, |a| a.owner_id)
     }
 
-    /// The role that applies to this request. Acting for somebody is acting as a member of their
-    /// workspace: whatever the person's own role, it does not travel there.
+    /// The role that applies to this request: the person's own, wherever they act. A delegation
+    /// opens somebody's workspace (their services, secrets and grants) and takes nothing away: an
+    /// administrator acting for a colleague still manages the API catalogue, the accounts and the
+    /// deployment, which belong to no workspace. What the delegation itself allows is
+    /// [`delegation::permits`]'s to decide.
     pub fn effective_role(&self) -> AccountRole {
-        if self.acting.is_some() { AccountRole::User } else { self.role }
+        self.role
     }
 
     pub fn administers(&self) -> bool {

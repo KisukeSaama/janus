@@ -3,9 +3,10 @@
 //! A delegation (`delegations`, V31) lets a delegate *act for* an owner. While they do, every query
 //! a handler scopes with [`ConsoleUser::owner_filter`] is scoped to the owner, every record they
 //! create belongs to the owner, and the journal records the delegate as the actor in the owner's
-//! journal. Nothing about the delegate's own role travels with them: acting for somebody is acting
-//! as an ordinary member of that workspace, so an administrator who acts for a colleague does not
-//! manage accounts or the API catalogue from there.
+//! journal. The delegate's own role travels with them: what belongs to no workspace (the API
+//! catalogue, the accounts, the deployment's settings) stays theirs to manage exactly as their role
+//! allows, so an administrator acting for a colleague can check that colleague's grants against the
+//! catalogue entry and fix either without switching back.
 //!
 //! What a level allows is decided here, by method and path, before any handler runs
 //! ([`permits`]), and denies by default: a route added later is out of reach of every delegate
@@ -151,25 +152,28 @@ const WORKSPACE: &[&str] = &[
     "/api/admin/notifications",
 ];
 
-/// What a delegate may read and never change from here: the catalogue (an administrator's), the
-/// journal, the deployment's settings, and the files and addresses the console shows.
+/// What a delegate may read and never change from here: the owner's journal, and the files and
+/// addresses the console shows.
 const READ_ONLY: &[&str] = &[
-    "/api/admin/providers",
     "/api/admin/audit-events",
     "/api/admin/gateway/traffic",
-    "/api/admin/settings",
     "/api/admin/agent-file",
     "/api/admin/oauth/callback",
     "/api/admin/mcp/server",
 ];
 
+/// What belongs to no workspace and is decided by the caller's own role alone: reachable under any
+/// standing delegation, then held by the role table and the handlers to what that role allows.
+const ROLE_GRANTED: &[&str] =
+    &["/api/admin/providers", "/api/admin/settings", "/api/admin/accounts", "/api/admin/gateway/cache"];
+
 /// The delegated route table: whether a request acting for somebody at `level` may reach
 /// `method path`. `None` (a delegation that ended) reaches only the session, which is how the
 /// console leaves it.
 ///
-/// Never reachable while acting: accounts, delegations (the owner's to give, from their own
-/// workspace), assistants' connections (each belongs to the person who let it in), and everything
-/// a role grants.
+/// Never reachable while acting: delegations (the owner's to give, from their own workspace) and
+/// assistants' connections (each belongs to the person who let it in). What a role grants is not
+/// this table's to refuse ([`ROLE_GRANTED`]).
 pub fn permits(level: Option<DelegationLevel>, method: &Method, path: &str) -> bool {
     if under(path, "/api/admin/session") {
         return true;
@@ -177,6 +181,9 @@ pub fn permits(level: Option<DelegationLevel>, method: &Method, path: &str) -> b
     let Some(level) = level else { return false };
     // Consenting to an assistant lets it in as the person consenting, never as the owner.
     if under(path, "/api/admin/mcp/authorizations") {
+        return true;
+    }
+    if ROLE_GRANTED.iter().any(|p| under(path, p)) {
         return true;
     }
     let reading = method == Method::GET || method == Method::HEAD;
@@ -236,15 +243,20 @@ mod tests {
         assert!(!p(Editor, &delete, "/api/admin/applications/x"));
         assert!(p(Manager, &delete, "/api/admin/applications/x"));
         assert!(p(Manager, &delete, "/api/admin/credentials/x/authorization"));
+        // What a role grants is left to the role, whatever the level.
+        for l in DelegationLevel::ALL {
+            assert!(p(l, &get, "/api/admin/accounts"));
+            assert!(p(l, &post, "/api/admin/accounts/x/transfer"));
+            assert!(p(l, &post, "/api/admin/providers"));
+            assert!(p(l, &delete, "/api/admin/providers/x"));
+            assert!(p(l, &put, "/api/admin/settings"));
+            assert!(p(l, &delete, "/api/admin/gateway/cache"));
+        }
+        assert!(!permits(None, &post, "/api/admin/providers"));
         // Never from here, whatever the level.
         for l in DelegationLevel::ALL {
-            assert!(!p(l, &get, "/api/admin/accounts"));
-            assert!(!p(l, &post, "/api/admin/accounts/x/transfer"));
             assert!(!p(l, &get, "/api/admin/delegations"));
             assert!(!p(l, &post, "/api/admin/delegations"));
-            assert!(!p(l, &post, "/api/admin/providers"));
-            assert!(!p(l, &put, "/api/admin/settings"));
-            assert!(!p(l, &delete, "/api/admin/gateway/cache"));
             assert!(!p(l, &get, "/api/admin/mcp/connections"));
             assert!(!p(l, &delete, "/api/admin/mcp/connections/x"));
             assert!(!p(l, &get, "/api/admin/unknown"));

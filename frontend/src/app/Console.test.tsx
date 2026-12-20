@@ -113,7 +113,7 @@ describe('Console', () => {
     expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute('href', '/settings/delegations');
   });
 
-  it('says whose workspace it shows while acting for somebody, and leaves the person’s own powers behind', async () => {
+  it('says whose workspace it shows while acting for somebody, and keeps the person’s own role', async () => {
     at('/apis');
     const user = userEvent.setup();
     const acting = { ...ADMIN, actingFor: { id: 'owner-1', username: 'grace', displayName: 'Grace Hopper', level: 'EDITOR' as const } };
@@ -129,10 +129,10 @@ describe('Console', () => {
 
     expect(screen.getByText(/You are acting for Grace Hopper \(Editor\)/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Workspace: Grace Hopper. Switch workspace' })).toBeInTheDocument();
-    // Settings is the person's own business, and nothing an administrator may do travels with them.
-    expect(screen.queryByRole('link', { name: 'Settings' })).toBeNull();
-    expect(await screen.findByText('No API yet. An administrator adds them; they then appear here.')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Add an API' })).toBeNull();
+    // An administrator still manages the catalogue, the accounts and the deployment from here; who
+    // may enter a workspace and which assistants act for somebody stay each person's own.
+    expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute('href', '/settings/accounts');
+    expect((await screen.findAllByRole('button', { name: 'Add an API' })).length).toBeGreaterThan(0);
 
     await user.click(screen.getByRole('button', { name: 'Back to my workspace' }));
     await waitFor(() =>

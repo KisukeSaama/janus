@@ -67,7 +67,7 @@
     {
       "name": "whoami",
       "title": "Who am I",
-      "description": "The Janus account this assistant acts as, its role (only SUPER_ADMIN and ADMIN may create, change or delete APIs; everyone manages their own apps and grants), and what this deployment allows. When it acts for somebody who delegated access to this account, 'actingFor' names them and the level, and every other tool reads and changes their apps, credentials and grants instead. Call this first.",
+      "description": "The Janus account this assistant acts as, its role (only SUPER_ADMIN and ADMIN may create, change or delete APIs; everyone manages their own apps and grants), and what this deployment allows. When it acts for somebody who delegated access to this account, 'actingFor' names them and the level, and every other tool reads and changes their apps, credentials and grants instead, while the API catalogue stays yours to manage with your own role. Apps, credentials and grants belong to one account each: if what the user asks about is not in yours, call list_delegations. Call this first.",
       "readOnly": true,
       "delegated": "always",
       "inputSchema": { "type": "object", "properties": {} }
@@ -99,6 +99,7 @@
       "title": "List APIs",
       "description": "Search the API catalogue (the upstream destinations Janus proxies to, shared by the whole deployment). 'activated' says whether you hold a credential for it.",
       "readOnly": true,
+      "delegated": "role",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -113,6 +114,7 @@
       "title": "Get an API",
       "description": "One API's full configuration, by id or by slug.",
       "readOnly": true,
+      "delegated": "role",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -140,6 +142,9 @@
       "title": "Delete an API",
       "description": "Delete an API nobody holds a credential for, with the grants attached to it (administrators only). One that holds a credential is deleted in the console. Irreversible: confirm with the user first.",
       "destructive": true,
+      "delegated": "role",
+      "delegated": "role",
+      "delegated": "role",
       "inputSchema": {
         "type": "object",
         "required": ["id"],
@@ -152,6 +157,7 @@
       "description": "Check whether an API's base address answers right now (administrators only). Makes one outbound request.",
       "readOnly": true,
       "openWorld": true,
+      "delegated": "role",
       "inputSchema": {
         "type": "object",
         "required": ["id"],
@@ -161,7 +167,7 @@
     {
       "name": "list_apps",
       "title": "List apps",
-      "description": "Your apps: the calling services that present an application id and API key to the gateway.",
+      "description": "Your apps: the calling services that present an application id and API key to the gateway. After act_as, the apps of the account you act for. An app you expect but do not see may belong to another account: list_delegations says which ones you can act for.",
       "readOnly": true,
       "inputSchema": { "type": "object", "properties": {} }
     },
@@ -200,7 +206,7 @@
     {
       "name": "list_grants",
       "title": "List grants",
-      "description": "Your grants: which app may call which API, with which credential, and within which limits.",
+      "description": "Your grants: which app may call which API, with which credential, and within which limits. After act_as, the grants of the account you act for; list_delegations says which accounts you can act for.",
       "readOnly": true,
       "inputSchema": { "type": "object", "properties": {} }
     },
