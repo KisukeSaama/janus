@@ -182,7 +182,7 @@ is fixed.
 
 ## Residual risks
 
-These are known, accepted for this milestone, and listed in the README's next steps.
+These are known, accepted for this milestone, and listed under [Known limitations](docs/deployment.md#known-limitations).
 
 - **Secrets are not wiped from every buffer they pass through.** The gateway's secret cache keeps
   each value in a buffer zeroed when the entry goes, but the copy a request uses travels as an
