@@ -279,6 +279,16 @@ async fn act_for(
         }
     }
     if !delegation::permits(acting.level, method, path) {
+        // Out of every delegate's reach, not only this one's: saying which level would mislead.
+        if !acting.ended() && !delegation::permits(Some(delegation::DelegationLevel::Manager), method, path) {
+            let who = if acting.display_name.is_empty() { "somebody" } else { acting.display_name.as_str() };
+            return Err(ApiError::new(
+                StatusCode::FORBIDDEN,
+                ErrorCode::DelegationInsufficient,
+                format!("This is not available while acting for {who}; return to your own workspace first"),
+            )
+            .without_instance());
+        }
         return Err(delegation_refusal(&acting).without_instance());
     }
     user.acting = Some(acting);

@@ -233,6 +233,7 @@ async fn a_delegate_works_in_the_owners_workspace_within_the_level_until_it_ends
     ] {
         let refused = w.session(&bob_sid, method.clone(), path, Some(json!({}))).await;
         assert_eq!(refused.status, StatusCode::FORBIDDEN, "{method} {path}: {}", refused.text);
+        assert!(refused.text.contains("not available while acting for Ana-Owner"), "{method} {path}: {}", refused.text);
     }
     let handing_on = w
         .session(
