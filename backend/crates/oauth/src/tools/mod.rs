@@ -156,8 +156,10 @@ const HANDLERS: &[&str] = &[
 pub struct Tools {
     definitions: Vec<Value>,
     /// What each tool needs of a delegation, while acting for somebody: a reading tool a viewer, a
-    /// destructive one a manager, any other an editor; `None` for the few that work whatever the
-    /// delegation (`"delegated": "always"`), which are how an assistant finds and leaves one.
+    /// destructive one a manager, any other an editor; only a standing delegation for the catalogue's
+    /// (`"delegated": "role"`), which the caller's own role then decides; `None` for the few that
+    /// work whatever the delegation (`"delegated": "always"`), which are how an assistant finds and
+    /// leaves one.
     levels: HashMap<String, Option<DelegationLevel>>,
 }
 
@@ -337,8 +339,11 @@ impl Tools {
 
 /// What a tool asks of a delegation, read from its catalogue entry.
 fn needs(tool: &Value) -> Option<DelegationLevel> {
-    if tool.get("delegated").and_then(Value::as_str) == Some("always") {
-        return None;
+    match tool.get("delegated").and_then(Value::as_str) {
+        Some("always") => return None,
+        // The catalogue belongs to no workspace: any standing delegation, then the caller's own role.
+        Some("role") => return Some(DelegationLevel::Viewer),
+        _ => {}
     }
     let flag = |k: &str| tool.get(k).and_then(Value::as_bool).unwrap_or(false);
     Some(if flag("destructive") {

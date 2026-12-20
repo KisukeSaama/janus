@@ -848,7 +848,7 @@ async fn no_mcp_answer_ever_carries_a_secret() {
     assert_eq!(refused["result"]["isError"], true, "{refused}");
     let me = s.ok(&a, "act_as", json!({"account": "bob"})).await;
     assert_eq!(me["actingFor"]["username"], "bob", "{me}");
-    assert_eq!(me["managesApiCatalogue"], false, "an administrator's role does not travel: {me}");
+    assert_eq!(me["managesApiCatalogue"], true, "an administrator's role travels with them: {me}");
     assert_eq!(s.ok(&a, "list_apps", json!({})).await["apps"], json!([]), "bob's workspace, not ana's");
     let made = s.ok(&a, "create_app", json!({"name": "bobs-orders"})).await;
     let owner: Uuid = sqlx::query_scalar("SELECT owner_id FROM applications WHERE id = $1")

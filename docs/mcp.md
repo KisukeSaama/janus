@@ -29,7 +29,9 @@ An assistant acts in its person's own workspace until told otherwise. `list_dele
 accounts that delegated access to that person, and `act_as` switches the connection to one of them
 (or back with `self`); the choice is stored on the connection and checked against the delegation on
 every call. Each tool then needs the level its catalogue entry implies — a reading tool `VIEWER`, a
-destructive one `MANAGER`, any other `EDITOR` — the switch is journalled in the owner's activity, and
+destructive one `MANAGER`, any other `EDITOR` — except the catalogue's (`list_apis` to `ping_api`),
+which need only a standing delegation and are then decided by the person's own role, so an
+administrator acting for somebody still manages the APIs. The switch is journalled in the owner's activity, and
 console links it hands out carry `?as=<owner>` so the console opens the right workspace. A delegation
 that ends while an assistant acts under it makes every tool refuse, saying so, until it calls
 `act_as` again.

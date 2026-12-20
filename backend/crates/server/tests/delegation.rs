@@ -221,16 +221,13 @@ async fn a_delegate_works_in_the_owners_workspace_within_the_level_until_it_ends
         w.session(&bob_sid, Method::POST, &format!("/api/admin/applications/{made_id}/rotate-key"), None).await;
     assert_eq!(rotated.status, StatusCode::OK, "{}", rotated.text);
 
-    // Within the level, and none of Bob's own powers: no deleting, no accounts, no catalogue, no
-    // handing Ana's workspace on.
+    // Within the level in Ana's workspace, and Bob's own role everywhere else: an administrator
+    // still manages accounts and the catalogue from here, but does not hand Ana's workspace on.
     let deleting = w.session(&bob_sid, Method::DELETE, &format!("/api/admin/applications/{made_id}"), None).await;
     assert_eq!((deleting.status, deleting.code.as_deref()), (StatusCode::FORBIDDEN, Some("delegation_insufficient")));
-    for (method, path) in [
-        (Method::GET, "/api/admin/accounts"),
-        (Method::GET, "/api/admin/delegations"),
-        (Method::GET, "/api/admin/mcp/connections"),
-        (Method::PUT, "/api/admin/settings"),
-    ] {
+    let accounts = w.session(&bob_sid, Method::GET, "/api/admin/accounts", None).await;
+    assert_eq!(accounts.status, StatusCode::OK, "{}", accounts.text);
+    for (method, path) in [(Method::GET, "/api/admin/delegations"), (Method::GET, "/api/admin/mcp/connections")] {
         let refused = w.session(&bob_sid, method.clone(), path, Some(json!({}))).await;
         assert_eq!(refused.status, StatusCode::FORBIDDEN, "{method} {path}: {}", refused.text);
         assert!(refused.text.contains("not available while acting for Ana-Owner"), "{method} {path}: {}", refused.text);

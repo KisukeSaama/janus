@@ -194,11 +194,12 @@ export function useRoute(): Route | null {
 }
 
 /**
- * The Settings tabs an account may open: Accounts and Deployment are an administrator's. None while
- * acting for somebody: who may enter a workspace and which assistants act for a person are each
- * person's own decisions, made from their own workspace.
+ * The Settings tabs an account may open: Accounts and Deployment are an administrator's, and stay
+ * so while acting for somebody. Delegated access and Assistants do not: who may enter a workspace
+ * and which assistants act for a person are each person's own decisions, made from their own.
  */
 export function settingsTabsFor(identity: { role: 'SUPER_ADMIN' | 'ADMIN' | 'USER'; actingFor?: unknown }): SettingsTab[] {
-  if (identity.actingFor) return [];
-  return identity.role === 'USER' ? ['delegations', 'assistants'] : [...SETTINGS_TABS];
+  const own: SettingsTab[] = identity.actingFor ? [] : ['delegations', 'assistants'];
+  if (identity.role === 'USER') return own;
+  return SETTINGS_TABS.filter((tab) => tab === 'accounts' || tab === 'deployment' || own.includes(tab));
 }
