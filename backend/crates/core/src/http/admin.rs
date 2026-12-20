@@ -16,12 +16,16 @@ use base64::Engine;
 use super::cors::{self, CorsOutcome, CorsPolicy};
 use crate::audit::{AuditAction, AuditActor};
 use crate::auth::session::{self, read_cookie};
-use crate::auth::{AccountRole, ConsoleUser, accounts, csrf};
+use crate::auth::{AccountRole, ConsoleUser, accounts, csrf, delegation, delegation_refusal};
 use crate::error::{ApiError, ErrorCode};
 use crate::http::client_ip::{ClientIp, RequestSecure};
 use crate::state::AppState;
 
 const CHALLENGE: &str = "Basic realm=\"Janus\", charset=\"UTF-8\"";
+
+/// Names, on a request made with HTTP Basic, the account (identifier or login) it acts for. A
+/// console session chooses once instead, with `PUT /api/admin/session/acting-as`.
+pub const ACT_AS_HEADER: &str = "x-janus-act-as";
 
 /// `AdminAuthenticationEntryPoint`: 401 `not_signed_in`, with the Basic challenge only for callers
 /// that are not a page.
@@ -89,7 +93,7 @@ fn allows(rule: Rule, user: Option<&ConsoleUser>) -> bool {
     match rule {
         Rule::Permit => true,
         Rule::Authenticated => user.is_some(),
-        Rule::Roles(roles) => user.is_some_and(|u| roles.contains(&u.role)),
+        Rule::Roles(roles) => user.is_some_and(|u| roles.contains(&u.effective_role())),
         Rule::Deny => false,
     }
 }
@@ -197,18 +201,28 @@ pub async fn admin_chain(State(state): State<AppState>, mut req: Request, next: 
 
     let response = match response {
         Some(r) => r,
-        None => {
-            write_csrf_cookie = true;
-            let rule = rule(&method, &path);
-            if !allows(rule, principal.as_ref()) {
-                if principal.is_none() { not_signed_in(&headers).into_response() } else { forbidden().into_response() }
-            } else {
-                if let Some(user) = principal {
-                    req.extensions_mut().insert(user);
-                }
-                next.run(req).await
+        None => match act_for(&state, principal.as_mut(), &headers, presented_authorization, &method, &path).await {
+            Err(refusal) => {
+                write_csrf_cookie = true;
+                refusal.into_response()
             }
-        }
+            Ok(()) => {
+                write_csrf_cookie = true;
+                let rule = rule(&method, &path);
+                if !allows(rule, principal.as_ref()) {
+                    if principal.is_none() {
+                        not_signed_in(&headers).into_response()
+                    } else {
+                        forbidden().into_response()
+                    }
+                } else {
+                    if let Some(user) = principal {
+                        req.extensions_mut().insert(user);
+                    }
+                    next.run(req).await
+                }
+            }
+        },
     };
 
     // Only requests that carried credentials count: most 401s are expired sessions.
@@ -234,6 +248,41 @@ pub async fn admin_chain(State(state): State<AppState>, mut req: Request, next: 
         }
     }
     finish(response, write_csrf_cookie)
+}
+
+/// Puts the workspace this request acts in on `principal`, and holds the request to what the
+/// delegation allows there ([`delegation::permits`]). A session whose delegation ended is returned to
+/// its own person; the request that found out is refused rather than carried out in the wrong
+/// workspace, unless it was only asking about the session itself.
+async fn act_for(
+    state: &AppState,
+    principal: Option<&mut ConsoleUser>,
+    headers: &HeaderMap,
+    basic: bool,
+    method: &Method,
+    path: &str,
+) -> Result<(), ApiError> {
+    let Some(user) = principal else { return Ok(()) };
+    let named = headers.get(ACT_AS_HEADER).filter(|_| basic).map(|v| v.to_str().unwrap_or_default().to_string());
+    let owner = match named {
+        Some(named) => Some(delegation::owner_named(&state.db, &named).await?.unwrap_or(uuid::Uuid::nil())),
+        None => user.session_id.as_deref().and_then(|id| state.sessions.acting_for(id)),
+    };
+    let Some(owner) = owner else { return Ok(()) };
+    let acting = delegation::resolve(&state.db, user.id, owner).await?;
+    if acting.ended()
+        && let Some(id) = user.session_id.as_deref()
+    {
+        state.sessions.set_acting_for(id, None);
+        if under(path, "/api/admin/session") {
+            return Ok(());
+        }
+    }
+    if !delegation::permits(acting.level, method, path) {
+        return Err(delegation_refusal(&acting).without_instance());
+    }
+    user.acting = Some(acting);
+    Ok(())
 }
 
 #[cfg(test)]

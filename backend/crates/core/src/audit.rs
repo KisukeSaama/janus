@@ -102,6 +102,10 @@ text_enum!(
         EnrollmentDelivered = "ENROLLMENT_DELIVERED",
         EnrollmentReplayed = "ENROLLMENT_REPLAYED",
         AdminAuthentication = "ADMIN_AUTHENTICATION",
+        DelegationGranted = "DELEGATION_GRANTED",
+        DelegationUpdated = "DELEGATION_UPDATED",
+        DelegationRevoked = "DELEGATION_REVOKED",
+        DelegationAssumed = "DELEGATION_ASSUMED",
     }
 );
 
@@ -233,7 +237,9 @@ impl AuditService {
                     AuditRecord::new(AuditActor::Admin, Some(user.id.to_string()), action, AuditOutcome::Success);
                 r.detail = truncate(user.audit_detail(stated), DETAIL_LIMIT);
                 r.actor_label = truncate(Some(user.username.clone()), LABEL_LIMIT);
-                r.owner_id = Some(user.id);
+                // In the journal of whoever owns what changed: a delegate's change is the owner's to
+                // read, under the delegate's name.
+                r.owner_id = Some(user.owner_filter());
                 r
             }
         };
@@ -451,6 +457,6 @@ mod tests {
         assert_eq!(AuditAction::AdminAuthentication.as_str(), "ADMIN_AUTHENTICATION");
         assert_eq!("GATEWAY_REQUEST".parse::<AuditAction>().unwrap(), AuditAction::GatewayRequest);
         assert_eq!(serde_json::to_string(&AuditOutcome::Throttled).unwrap(), "\"THROTTLED\"");
-        assert_eq!(AuditAction::ALL.len(), 44);
+        assert_eq!(AuditAction::ALL.len(), 48);
     }
 }

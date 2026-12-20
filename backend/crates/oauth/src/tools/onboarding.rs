@@ -94,6 +94,18 @@ pub fn enroll_url(state: &AppState, user_code: Option<&str>) -> String {
     }
 }
 
+/// A console link for a record of the workspace this call acts in: when that is somebody else's, the
+/// link says so (`as`), and the console opens it in that workspace for a person who may act there.
+pub fn in_workspace(url: String, user: &ConsoleUser) -> String {
+    match &user.acting {
+        None => url,
+        Some(acting) => {
+            let joiner = if url.contains('?') { '&' } else { '?' };
+            format!("{url}{joiner}as={}", acting.owner_id)
+        }
+    }
+}
+
 pub(super) fn apis_url(state: &AppState) -> String {
     format!("{}/registry/credentials", console(state))
 }
@@ -147,7 +159,7 @@ pub async fn request_credential(
     user: &ConsoleUser,
     a: &Map<String, Value>,
 ) -> Result<Vec<String>, ToolFailure> {
-    limited(user, "request_credential", REQUESTS_PER_MINUTE, REQUESTS_BURST, apis_url(state))?;
+    limited(user, "request_credential", REQUESTS_PER_MINUTE, REQUESTS_BURST, in_workspace(apis_url(state), user))?;
     let api = args::string(a, "api", "");
     let api = api.trim();
     if api.is_empty() {
@@ -172,7 +184,7 @@ pub async fn request_credential(
     let mut body = Map::new();
     body.insert("status".into(), json!(credential.status));
     if credential.status != CredentialStatus::Ready {
-        body.insert("entryUrl".into(), json!(entry_url(state, credential.id)));
+        body.insert("entryUrl".into(), json!(in_workspace(entry_url(state, credential.id), user)));
         body.insert(
             "next".into(),
             json!(match credential.status {
@@ -193,7 +205,7 @@ pub async fn request_credential(
 async fn waiting(state: &AppState, user: &ConsoleUser, id: Uuid, connecting: bool) -> Result<Vec<String>, ToolFailure> {
     let credential = credentials::find_owned(state, user, id).await?;
     let status = credential.status;
-    let url = entry_url(state, credential.id);
+    let url = in_workspace(entry_url(state, credential.id), user);
     match status {
         CredentialStatus::Ready => {
             return json_of(&json!({ "status": status, "credential": credential }));
@@ -256,7 +268,7 @@ pub async fn approve_enrollment(
 ) -> Result<Vec<String>, ToolFailure> {
     let app = args::uuid(a, "app")?;
     let code = args::string(a, "userCode", "");
-    let link = enroll_url(state, Some(&code));
+    let link = in_workspace(enroll_url(state, Some(&code)), user);
     limited(user, "approve_enrollment", APPROVALS_PER_MINUTE, APPROVALS_BURST, link.clone())?;
     let person = |why: &str| {
         refusal("approval_required", format!("{why}. Ask the user to approve it at consoleUrl."), link.clone())
@@ -269,7 +281,11 @@ pub async fn approve_enrollment(
     let found =
         enrollment::find(state, user.owner_filter(), &code).await.map_err(|e| ToolFailure::Internal(e.into()))?;
     let Some(found) = found.filter(|e| e.application_id == app) else {
-        return Err(refusal("not_found", "No enrolment of this app waits under this code", enroll_url(state, None)));
+        return Err(refusal(
+            "not_found",
+            "No enrolment of this app waits under this code",
+            in_workspace(enroll_url(state, None), user),
+        ));
     };
     if !found.pending() {
         return Err(refusal("not_pending", format!("This enrolment is {}", found.status_word()), link.clone()));
@@ -376,7 +392,7 @@ pub async fn update_api(
     id: Uuid,
     request: janus_providers::model::ProviderRequest,
 ) -> Result<janus_providers::model::ProviderResponse, ToolFailure> {
-    let url = apis_url(state);
+    let url = in_workspace(apis_url(state), user);
     providers::update_checked(state, user, id, request, |before, after, held| {
         let changed = destination_changes(&as_map(before), &as_map(after));
         if changed.is_empty() || !held {
@@ -400,7 +416,7 @@ pub async fn update_api(
 /// look-alike under the same slug at another address is the same move as changing its address, and
 /// it destroys somebody's stored secrets on the way.
 pub async fn delete_api(state: &AppState, user: &ConsoleUser, id: Uuid) -> Result<(), ToolFailure> {
-    let url = apis_url(state);
+    let url = in_workspace(apis_url(state), user);
     providers::delete_checked(state, user, id, |held| {
         if !held {
             return Ok(());
@@ -424,6 +440,7 @@ const BINDING: [&str; 3] = ["applicationId", "providerId", "credentialId"];
 /// an application whose key the assistant's own process just fetched.
 pub fn guard_binding(
     state: &AppState,
+    user: &ConsoleUser,
     current: &janus_registry::grants::GrantResponse,
     a: &Map<String, Value>,
 ) -> Result<(), ToolFailure> {
@@ -444,7 +461,7 @@ pub fn guard_binding(
              grant (which counts against the day's ceiling).",
             changed.join(", ")
         ),
-        applications_url(state),
+        in_workspace(applications_url(state), user),
     ))
 }
 
@@ -487,7 +504,7 @@ pub async fn reserve_grant(state: &AppState, user: &ConsoleUser) -> Result<Optio
                 .await
                 .map_err(internal)?;
             let name = user.assistant.as_ref().map(|a| a.client_name.clone()).unwrap_or_default();
-            let alert = Alert::new(AlertKind::McpGrantCeiling, user.id).detail(format!(
+            let alert = Alert::new(AlertKind::McpGrantCeiling, user.owner_filter()).detail(format!(
                 "{name} reached its {ceiling} grants for the day; further grants are refused over MCP"
             ));
             alerts::raise(&mut *tx, &alert).await.map_err(|e| ToolFailure::Internal(e.into()))?;
@@ -498,7 +515,7 @@ pub async fn reserve_grant(state: &AppState, user: &ConsoleUser) -> Result<Optio
             format!(
                 "This connection already created {ceiling} grants in the last 24 hours. Further grants are made in the console."
             ),
-            applications_url(state),
+            in_workspace(applications_url(state), user),
         ));
     }
     let reservation = Uuid::new_v4();

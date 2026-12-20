@@ -55,7 +55,7 @@ pub async fn request(state: &AppState, user: &ConsoleUser, ask: CredentialAsk) -
          AND request_expires_at <= $3)",
     )
     .bind(ask.provider_id)
-    .bind(user.id)
+    .bind(user.owner_filter())
     .bind(Utc::now())
     .fetch_one(&state.db)
     .await?;
@@ -68,7 +68,7 @@ pub async fn request(state: &AppState, user: &ConsoleUser, ask: CredentialAsk) -
     let active: bool =
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM credentials WHERE provider_id = $1 AND owner_id = $2)")
             .bind(provider.id)
-            .bind(user.id)
+            .bind(user.owner_filter())
             .fetch_one(&mut *tx)
             .await?;
     if active {
@@ -76,7 +76,7 @@ pub async fn request(state: &AppState, user: &ConsoleUser, ask: CredentialAsk) -
     }
     let strategy = provider.strategy().map_err(ApiError::bad_request)?;
     let name = name.unwrap_or_else(|| provider.slug.clone());
-    let mut credential = Credential::new(user.id, &provider, &name, strategy, ask.expires_at, ask.enabled);
+    let mut credential = Credential::new(user.owner_filter(), &provider, &name, strategy, ask.expires_at, ask.enabled);
     credential.apply_connection(&provider.connection());
     let at = now();
     credential.requested_at = Some(at);

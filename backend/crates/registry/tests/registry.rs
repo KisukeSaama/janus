@@ -206,6 +206,7 @@ impl Env {
             role: AccountRole::User,
             assistant: None,
             session_id: None,
+            acting: None,
         }
     }
 

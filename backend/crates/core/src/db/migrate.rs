@@ -252,9 +252,9 @@ mod tests {
     #[test]
     fn every_shipped_migration_is_embedded_in_order() {
         let all = embedded().unwrap();
-        assert_eq!(all.len(), 30);
+        assert_eq!(all.len(), 31);
         assert_eq!(all.first().unwrap().script, "V1__initial_schema.sql");
-        assert_eq!(all.last().unwrap().version, 30);
+        assert_eq!(all.last().unwrap().version, 31);
         assert!(all.windows(2).all(|w| w[0].version < w[1].version));
         assert_eq!(all[6].description, "accounts");
         assert_eq!(all[0].description, "initial schema");
@@ -308,6 +308,7 @@ mod tests {
             (28, 294150347),
             (29, -1048812612),
             (30, -1258749523),
+            (31, 584023465),
         ];
         let all = embedded().unwrap();
         // A later migration extends the list; it never changes what is already here.

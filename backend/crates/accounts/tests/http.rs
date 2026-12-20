@@ -137,6 +137,7 @@ impl World {
             role,
             assistant: None,
             session_id: None,
+            acting: None,
         }
     }
 

@@ -510,6 +510,7 @@ mod tests {
             role,
             assistant: None,
             session_id: None,
+            acting: None,
         }
     }
 
