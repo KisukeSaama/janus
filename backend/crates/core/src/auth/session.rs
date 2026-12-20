@@ -19,6 +19,9 @@ pub const COOKIE_NAME: &str = "JANUS_SESSION";
 struct Entry {
     user: ConsoleUser,
     last_access: Mutex<Instant>,
+    /// The owner this session acts for, chosen with `PUT /api/admin/session/acting-as`. Only the
+    /// choice is kept: what it allows is read again on every request.
+    acting_for: Mutex<Option<Uuid>>,
 }
 
 pub struct SessionStore {
@@ -39,7 +42,11 @@ impl SessionStore {
         let id = hex::encode_upper(bytes);
         let mut stored = user.clone();
         stored.session_id = None;
-        self.sessions.insert(id.clone(), Entry { user: stored, last_access: Mutex::new(Instant::now()) });
+        stored.acting = None;
+        self.sessions.insert(
+            id.clone(),
+            Entry { user: stored, last_access: Mutex::new(Instant::now()), acting_for: Mutex::new(None) },
+        );
         self.by_account.entry(user.id).or_default().insert(id.clone());
         id
     }
@@ -62,6 +69,22 @@ impl SessionStore {
             self.invalidate(id);
         }
         None
+    }
+
+    /// The owner session `id` acts for, if it acts for anybody.
+    pub fn acting_for(&self, id: &str) -> Option<Uuid> {
+        self.sessions.get(id).and_then(|e| *e.acting_for.lock().unwrap())
+    }
+
+    /// Makes session `id` act for `owner` (`None`: as its own person). False when no such session.
+    pub fn set_acting_for(&self, id: &str, owner: Option<Uuid>) -> bool {
+        match self.sessions.get(id) {
+            Some(entry) => {
+                *entry.acting_for.lock().unwrap() = owner;
+                true
+            }
+            None => false,
+        }
     }
 
     /// Ends one session.
@@ -160,6 +183,7 @@ mod tests {
             role: AccountRole::User,
             assistant: None,
             session_id: None,
+            acting: None,
         }
     }
 
@@ -170,6 +194,11 @@ mod tests {
         let b = store.create(&user(1));
         let c = store.create(&user(2));
         assert_eq!(store.get(&a).unwrap().session_id.as_deref(), Some(a.as_str()));
+        assert_eq!(store.acting_for(&a), None);
+        assert!(store.set_acting_for(&a, Some(Uuid::from_u128(9))));
+        assert_eq!(store.acting_for(&a), Some(Uuid::from_u128(9)));
+        assert_eq!(store.acting_for(&b), None);
+        assert!(!store.set_acting_for("nope", None));
         assert_eq!(store.end_others(Uuid::from_u128(1), Some(&a)), 1);
         assert!(store.get(&b).is_none());
         assert!(store.get(&a).is_some());

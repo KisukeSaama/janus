@@ -70,7 +70,7 @@ async fn create(
     let active: bool =
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM credentials WHERE provider_id = $1 AND owner_id = $2)")
             .bind(provider.id)
-            .bind(user.id)
+            .bind(user.owner_filter())
             .fetch_one(&mut *tx)
             .await?;
     if active {
@@ -82,7 +82,7 @@ async fn create(
     }
     let strategy = provider.strategy().map_err(ApiError::bad_request)?;
     let mut credential =
-        Credential::new(user.id, &provider, &provider.slug, strategy, request.expires_at, request.enabled);
+        Credential::new(user.owner_filter(), &provider, &provider.slug, strategy, request.expires_at, request.enabled);
     credential.apply_connection(&provider.connection());
     // An anonymous destination reserves its path and stores nothing at it.
     if request.carries_secret() {

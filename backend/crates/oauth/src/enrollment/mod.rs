@@ -698,7 +698,7 @@ async fn journal_refused(
         AuditAction::EnrollmentApproved,
         AuditOutcome::Denied,
     );
-    record.owner_id = Some(user.id);
+    record.owner_id = Some(user.owner_filter());
     record.actor_label = truncate(Some(user.username.clone()), 120);
     record.detail = truncate(user.audit_detail(Some(&format!("{} refused: {why}", enrollment.application_id))), 500);
     state.audit.write(&record).await

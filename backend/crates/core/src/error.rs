@@ -38,6 +38,8 @@ pub enum ErrorCode {
     AuthenticationThrottled,
     NotSignedIn,
     Forbidden,
+    DelegationEnded,
+    DelegationInsufficient,
     // The shape of the request.
     PathAmbiguous,
     PathInvalid,
@@ -83,11 +85,13 @@ pub enum ErrorCode {
 }
 
 impl ErrorCode {
-    pub const ALL: [ErrorCode; 40] = [
+    pub const ALL: [ErrorCode; 42] = [
         Self::AuthenticationRequired,
         Self::AuthenticationThrottled,
         Self::NotSignedIn,
         Self::Forbidden,
+        Self::DelegationEnded,
+        Self::DelegationInsufficient,
         Self::PathAmbiguous,
         Self::PathInvalid,
         Self::PayloadTooLarge,
@@ -133,6 +137,8 @@ impl ErrorCode {
             Self::AuthenticationThrottled => "authentication_throttled",
             Self::NotSignedIn => "not_signed_in",
             Self::Forbidden => "forbidden",
+            Self::DelegationEnded => "delegation_ended",
+            Self::DelegationInsufficient => "delegation_insufficient",
             Self::PathAmbiguous => "path_ambiguous",
             Self::PathInvalid => "path_invalid",
             Self::PayloadTooLarge => "payload_too_large",

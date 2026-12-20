@@ -24,6 +24,7 @@ fn person(id: Uuid, role: AccountRole) -> ConsoleUser {
         role,
         assistant: Some(ActingAssistant { connection_id: Uuid::nil(), client_name: "Claude Code".into() }),
         session_id: None,
+        acting: None,
     }
 }
 

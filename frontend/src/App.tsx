@@ -1,12 +1,12 @@
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
-import { keys, useSession } from './api';
+import { keys, resetWorkspace, useActAs, useSession, useWorkspaces, type Identity } from './api';
 import { Console } from './app/Console';
 import { parseStandalone, usePathname } from './app/routes';
 import { ToastProvider } from './components';
 import { SignInPage } from './features/standalone/SignInPage';
-import { isAuthError } from './lib/errors';
+import { isAuthError, isDelegationEnded } from './lib/errors';
 
 // Reached only from another program's link, so none of them is in the first bundle.
 const ConsentPage = lazy(() => import('./features/standalone/ConsentPage').then((m) => ({ default: m.ConsentPage })));
@@ -26,6 +26,9 @@ function createClient() {
   const handle = (error: unknown) => {
     // The cookie is the server's to invalidate; all the console can do is stop believing in it.
     if (isAuthError(error)) client.setQueryData(keys.session, null);
+    // The owner ended the delegation: the server has already returned this session to its own
+    // person, and nothing loaded from their workspace may stay on screen.
+    if (isDelegationEnded(error)) void resetWorkspace(client);
   };
   const client = new QueryClient({
     queryCache: new QueryCache({ onError: handle }),
@@ -68,15 +71,54 @@ function Gate() {
 
   if (session.isPending) return <main className="standalone" aria-busy="true" />;
   if (!session.data) return <SignInPage />;
+  return <SignedIn identity={session.data} pathname={pathname} />;
+}
+
+/**
+ * A link Janus hands out for a record of somebody's workspace says whose (`?as=`): opened by a
+ * person who may act there, the console switches to it first, then shows the page. The parameter
+ * is taken out of the address either way, and a workspace this person cannot open changes nothing.
+ */
+function useLinkedWorkspace(identity: Identity) {
+  const [wanted] = useState(() => new URLSearchParams(window.location.search).get('as'));
+  const current = identity.actingFor?.id ?? identity.id;
+  const pending = Boolean(wanted && wanted !== current);
+  const workspaces = useWorkspaces();
+  const actAs = useActAs();
+  const [settled, setSettled] = useState(!pending);
+
+  useEffect(() => {
+    if (!wanted) return;
+    const params = new URLSearchParams(window.location.search);
+    params.delete('as');
+    const query = params.toString();
+    window.history.replaceState(null, '', window.location.pathname + (query ? `?${query}` : ''));
+  }, [wanted]);
+
+  useEffect(() => {
+    if (settled || !wanted || workspaces.isPending || actAs.isPending) return;
+    const settle = () => setSettled(true);
+    if (wanted === identity.id) actAs.mutate(null, { onSettled: settle });
+    else if (workspaces.data?.some((w) => w.id === wanted)) actAs.mutate(wanted, { onSettled: settle });
+    else settle();
+  }, [settled, wanted, identity.id, workspaces.isPending, workspaces.data, actAs]);
+
+  return settled;
+}
+
+function SignedIn({ identity, pathname }: { identity: Identity; pathname: string }) {
+  const ready = useLinkedWorkspace(identity);
+  if (!ready) return <main className="standalone" aria-busy="true" />;
   const standalone = parseStandalone(pathname);
   if (standalone) {
     return (
       <Suspense fallback={<main className="standalone" aria-busy="true" />}>
-        {standalone.screen === 'consent' && <ConsentPage identity={session.data} />}
-        {standalone.screen === 'provide' && <ProvidePage identity={session.data} credentialId={standalone.credentialId} />}
-        {standalone.screen === 'enroll' && <EnrollPage identity={session.data} />}
+        {/* Consenting lets an assistant in as the person themselves, whatever workspace is open. */}
+        {standalone.screen === 'consent' && <ConsentPage identity={identity} />}
+        {standalone.screen === 'provide' && <ProvidePage identity={identity} credentialId={standalone.credentialId} />}
+        {standalone.screen === 'enroll' && <EnrollPage identity={identity} />}
       </Suspense>
     );
   }
-  return <Console identity={session.data} />;
+  return <Console identity={identity} />;
 }

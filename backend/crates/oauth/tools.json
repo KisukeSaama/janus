@@ -67,9 +67,32 @@
     {
       "name": "whoami",
       "title": "Who am I",
-      "description": "The Janus account this assistant acts as, its role (only SUPER_ADMIN and ADMIN may create, change or delete APIs; everyone manages their own apps and grants), and what this deployment allows. Call this first.",
+      "description": "The Janus account this assistant acts as, its role (only SUPER_ADMIN and ADMIN may create, change or delete APIs; everyone manages their own apps and grants), and what this deployment allows. When it acts for somebody who delegated access to this account, 'actingFor' names them and the level, and every other tool reads and changes their apps, credentials and grants instead. Call this first.",
       "readOnly": true,
+      "delegated": "always",
       "inputSchema": { "type": "object", "properties": {} }
+    },
+    {
+      "name": "list_delegations",
+      "title": "Accounts I can act for",
+      "description": "The other Janus accounts that delegated access to this one, each with its level: VIEWER reads, EDITOR also creates and changes (secrets included, which nobody reads back), MANAGER also deletes. Use act_as to work in one of them.",
+      "readOnly": true,
+      "delegated": "always",
+      "inputSchema": { "type": "object", "properties": {} }
+    },
+    {
+      "name": "act_as",
+      "title": "Act for another account",
+      "description": "Switch this connection to another account's workspace, one that list_delegations lists, or back to your own with 'self'. It lasts for every later call of this connection until switched again, and is journalled in that account's activity. Switch only when the user asked you to work on that account's services.",
+      "delegated": "always",
+      "inputSchema": {
+        "type": "object",
+        "required": ["account"],
+        "properties": {
+          "account": { "type": "string", "description": "The account's username or id, as list_delegations gives it, or 'self'." }
+        },
+        "additionalProperties": false
+      }
     },
     {
       "name": "list_apis",

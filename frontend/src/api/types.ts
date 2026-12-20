@@ -499,8 +499,27 @@ export type GrantInput = {
  */
 export type AccountRole = 'SUPER_ADMIN' | 'ADMIN' | 'USER';
 
-/** The signed-in person, as the console needs to know them. */
-export type Identity = { id: string; username: string; displayName: string; role: AccountRole };
+/**
+ * How far a delegate may go in somebody else's workspace. Each level holds the ones before it:
+ * a viewer reads, an editor also creates and changes (secrets included), a manager also deletes.
+ */
+export type DelegationLevel = 'VIEWER' | 'EDITOR' | 'MANAGER';
+
+export const DELEGATION_LEVELS: readonly DelegationLevel[] = ['VIEWER', 'EDITOR', 'MANAGER'];
+
+/** Another account's workspace, as somebody they let in sees it. */
+export type Workspace = { id: string; username: string; displayName: string; level: DelegationLevel };
+
+/**
+ * The signed-in person, as the console needs to know them. `actingFor` is set while this session
+ * works in somebody else's workspace: every record the console reads or writes is then theirs.
+ */
+export type Identity = { id: string; username: string; displayName: string; role: AccountRole; actingFor?: Workspace };
+
+/** Somebody this account let into its workspace. */
+export type Delegate = Workspace & { createdAt: string; updatedAt: string };
+
+export type Delegations = { granted: Delegate[]; received: Workspace[] };
 
 export type Account = {
   id: string;

@@ -28,6 +28,7 @@ impl AccountCredentials {
             role: self.role,
             assistant: None,
             session_id: None,
+            acting: None,
         }
     }
 }

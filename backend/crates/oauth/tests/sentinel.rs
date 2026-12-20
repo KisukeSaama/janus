@@ -45,8 +45,10 @@ const SENTINEL_STORED: &str = "SENTINEL-stored-bearer-7f3a9c";
 const SENTINEL_TYPED: &str = "sentinel-user:SENTINEL-typed-basic-41d2";
 /// Every tool this suite drives. Checked against `mcp/tools.json` with or without a database, and
 /// against what the suite really called when it runs.
-const COVERED: [&str; 21] = [
+const COVERED: [&str; 23] = [
     "whoami",
+    "list_delegations",
+    "act_as",
     "list_apis",
     "get_api",
     "create_api",
@@ -176,6 +178,7 @@ async fn suite() -> Option<Suite> {
         role: AccountRole::Admin,
         assistant: None,
         session_id: None,
+        acting: None,
     };
     let hash = state.passwords.hash(PASSWORD).await.unwrap();
     sqlx::query(
@@ -412,6 +415,30 @@ impl Suite {
         let mut body = json!({"name": slug, "slug": slug, "baseUrl": self.upstream, "authType": "BEARER", "allowPrivateDestination": true});
         body.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
         self.ok(who, "create_api", body).await
+    }
+}
+
+impl Suite {
+    /// An account named `username` that delegated access to ana at `level`. Its identifier.
+    async fn delegating_account(&self, username: &str, level: &str) -> Uuid {
+        let id = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO accounts (id, username, display_name, email, password_hash, role) \
+             VALUES ($1, $2, $2, $2 || '@example.com', '!', 'USER')",
+        )
+        .bind(id)
+        .bind(username)
+        .execute(&self.db.pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO delegations (owner_id, delegate_id, level) VALUES ($1, $2, $3)")
+            .bind(id)
+            .bind(self.owner.id)
+            .bind(level)
+            .execute(&self.db.pool)
+            .await
+            .unwrap();
+        id
     }
 }
 
@@ -811,6 +838,33 @@ async fn no_mcp_answer_ever_carries_a_secret() {
     assert!(said.starts_with("The tool failed inside Janus; correlation id "), "{said}");
     assert!(!said.contains("application_origins"), "{said}");
 
+    // ── Acting for somebody who delegated access ──
+    let bob = s.delegating_account("bob", "EDITOR").await;
+    let mine = s.ok(&a, "list_delegations", json!({})).await;
+    assert_eq!(mine["accounts"][0]["username"], "bob", "{mine}");
+    assert_eq!(mine["accounts"][0]["level"], "EDITOR", "{mine}");
+    assert_eq!(mine["actingFor"], Value::Null, "{mine}");
+    let refused = s.call(&a, "act_as", json!({"account": "nobody"})).await;
+    assert_eq!(refused["result"]["isError"], true, "{refused}");
+    let me = s.ok(&a, "act_as", json!({"account": "bob"})).await;
+    assert_eq!(me["actingFor"]["username"], "bob", "{me}");
+    assert_eq!(me["managesApiCatalogue"], false, "an administrator's role does not travel: {me}");
+    assert_eq!(s.ok(&a, "list_apps", json!({})).await["apps"], json!([]), "bob's workspace, not ana's");
+    let made = s.ok(&a, "create_app", json!({"name": "bobs-orders"})).await;
+    let owner: Uuid = sqlx::query_scalar("SELECT owner_id FROM applications WHERE id = $1")
+        .bind(Uuid::parse_str(&id(&made["application"])).unwrap())
+        .fetch_one(&s.db.pool)
+        .await
+        .unwrap();
+    assert_eq!(owner, bob, "what a delegate creates belongs to the owner");
+    // An editor does not delete.
+    let deleting = s.call(&a, "delete_app", json!({"id": id(&made["application"])})).await;
+    assert_eq!(deleting["result"]["isError"], true, "{deleting}");
+    assert!(deleting["result"]["content"][0]["text"].as_str().unwrap().contains("(EDITOR) does not allow this"));
+    let back = s.ok(&a, "act_as", json!({"account": "self"})).await;
+    assert!(back.get("actingFor").is_none(), "{back}");
+    assert!(!s.ok(&a, "list_apps", json!({})).await["apps"].to_string().contains("bobs-orders"));
+
     // ── The verdict ──
     let answered = s.answered.lock().unwrap().join("\n");
     let mut secrets = s.secrets.lock().unwrap().clone();
@@ -872,6 +926,39 @@ async fn an_assistant_approves_nothing_beside_an_approved_enrolment() {
     let refusal =
         s.refused(&a, "approve_enrollment", json!({"app": app, "userCode": third}), "approval_required").await;
     assert!(refusal["message"].as_str().unwrap().contains("already approved"), "{refusal}");
+    let Suite { db, .. } = s;
+    db.drop().await;
+}
+
+/// A delegation that ends while an assistant acts under it: every tool is refused, saying so, and
+/// nothing falls back to the person's own workspace; a viewer reads and changes nothing.
+#[tokio::test]
+async fn an_assistant_acting_for_somebody_stops_when_the_delegation_does() {
+    let Some(s) = suite().await else { return };
+    let a = s.connect("Claude Code", &[]).await;
+    let carla = s.delegating_account("carla", "VIEWER").await;
+    s.ok(&a, "act_as", json!({"account": carla.to_string()})).await;
+    assert_eq!(s.ok(&a, "list_apps", json!({})).await["apps"], json!([]));
+    let creating = s.call(&a, "create_app", json!({"name": "nope"})).await;
+    assert_eq!(creating["result"]["isError"], true, "{creating}");
+    assert!(creating["result"]["content"][0]["text"].as_str().unwrap().contains("(VIEWER)"), "{creating}");
+
+    sqlx::query("DELETE FROM delegations WHERE owner_id = $1").bind(carla).execute(&s.db.pool).await.unwrap();
+    let listing = s.call(&a, "list_apps", json!({})).await;
+    assert_eq!(listing["result"]["isError"], true, "{listing}");
+    assert!(listing["result"]["content"][0]["text"].as_str().unwrap().contains("has ended"), "{listing}");
+    let who = s.ok(&a, "whoami", json!({})).await;
+    assert_eq!(who["actingFor"]["ended"], true, "{who}");
+    s.ok(&a, "act_as", json!({"account": "self"})).await;
+    s.ok(&a, "list_apps", json!({})).await;
+    let assumed: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_events WHERE owner_id = $1 AND action = 'DELEGATION_ASSUMED' AND actor_label = 'ana'",
+    )
+    .bind(carla)
+    .fetch_one(&s.db.pool)
+    .await
+    .unwrap();
+    assert_eq!(assumed, 1, "switching in is journalled in the owner's activity");
     let Suite { db, .. } = s;
     db.drop().await;
 }

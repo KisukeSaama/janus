@@ -103,14 +103,41 @@ describe('Console', () => {
   it('shows an administrator every Settings tab, and anyone else only their own', async () => {
     at('/settings/accounts');
     const { unmount } = renderWithProviders(<Console identity={ADMIN} />);
-    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Accounts', 'Assistants', 'Deployment']);
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Accounts', 'Delegated access', 'Assistants', 'Deployment']);
     unmount();
 
     at('/settings/accounts');
     renderWithProviders(<Console identity={USER} />);
-    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Assistants']);
-    await waitFor(() => expect(window.location.pathname).toBe('/settings/assistants'));
-    expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute('href', '/settings/assistants');
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Delegated access', 'Assistants']);
+    await waitFor(() => expect(window.location.pathname).toBe('/settings/delegations'));
+    expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute('href', '/settings/delegations');
+  });
+
+  it('says whose workspace it shows while acting for somebody, and leaves the person’s own powers behind', async () => {
+    at('/apis');
+    const user = userEvent.setup();
+    const acting = { ...ADMIN, actingFor: { id: 'owner-1', username: 'grace', displayName: 'Grace Hopper', level: 'EDITOR' as const } };
+    fetchMock.mockImplementation((input: string, init?: RequestInit) => {
+      const path = String(input).split('?')[0];
+      if (path.endsWith('/session/acting-as') && init?.method === 'DELETE') return Promise.resolve(answer(200, ADMIN));
+      if (path.endsWith('/session/delegations')) return Promise.resolve(answer(200, [acting.actingFor]));
+      if (path.endsWith('/providers') || path.endsWith('/audit-events')) return Promise.resolve(answer(200, page([])));
+      if (path.endsWith('/notifications')) return Promise.resolve(answer(200, { items: [], unread: 0 }));
+      return Promise.resolve(answer(200, []));
+    });
+    renderWithProviders(<Console identity={acting} />);
+
+    expect(screen.getByText(/You are acting for Grace Hopper \(Editor\)/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Workspace: Grace Hopper. Switch workspace' })).toBeInTheDocument();
+    // Settings is the person's own business, and nothing an administrator may do travels with them.
+    expect(screen.queryByRole('link', { name: 'Settings' })).toBeNull();
+    expect(await screen.findByText('No API yet. An administrator adds them; they then appear here.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add an API' })).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Back to my workspace' }));
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some(([path, init]) => String(path).endsWith('/session/acting-as') && init?.method === 'DELETE')).toBe(true),
+    );
   });
 
   it('opens the navigation from the top bar’s menu button, and closes it on arrival', async () => {

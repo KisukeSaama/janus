@@ -18,7 +18,7 @@ backend/
     oauth/     janus-oauth      token exchange, account connections, enrolment, MCP (tools.json)
     gateway/   janus-gateway    the gateway, its stores and GraphQL
     server/    janus-server     bin `janus`: wires modules, jobs, embedded console
-  migrations/  V1__... to V30__...: the schema, embedded by core
+  migrations/  V1__... to V31__...: the schema, embedded by core
   scripts/     cargo.sh, test-db.sh, clean.sh
   Dockerfile   the image (build context: the repository root)
 ```
@@ -132,7 +132,9 @@ pub struct ConsoleUser { pub id: Uuid, pub username: String, pub display_name: S
                          pub role: AccountRole, pub assistant: Option<ActingAssistant>, pub session_id: Option<String> }
 // Extractor: `user: ConsoleUser` -> 401 not_signed_in when absent; `Option<ConsoleUser>` never fails.
 user.require_role(&[AccountRole::SuperAdmin])?;  user.require_administrator()?;  user.require_super_admin()?;
-user.owner_filter() -> Uuid            // AccessScope.ownerFilter(): always the caller's own id, whatever the role
+user.owner_filter() -> Uuid            // whose records: the caller's own id, or the owner they act for
+user.effective_role()                  // User while acting for somebody; administers()/require_role use it
+user.require_level(DelegationLevel::Editor)?   // for code the delegated route table does not cover (MCP tools)
 user.administers() -> bool
 user.audit_detail(stated) -> Option<String>   // appends "(via MCP: <client>)" when an assistant acts
 pub enum AccountRole { SuperAdmin, Admin, User }   // "SUPER_ADMIN" ... in JSON and in the DB
@@ -257,9 +259,12 @@ Outermost first (`http::app`):
      3. CSRF (`XSRF-TOKEN` cookie, readable by scripts, checked against the `X-XSRF-TOKEN` header). Requests with `Authorization` are exempt. A failure is 403 when signed in, 401 otherwise.
      4. Sign-in throttle: 429 `authentication_throttled`.
      5. HTTP Basic, using the verified-password cache.
-     6. Route table.
-     7. Handler.
-     8. When an `Authorization` header was present, the throttle and audit are updated after the handler.
+     6. Delegation: the workspace the session chose (`PUT /api/admin/session/acting-as`) or the
+        `X-Janus-Act-As` header of a Basic request, resolved against `delegations` and held to
+        `delegation::permits` (403 `delegation_ended` / `delegation_insufficient`).
+     7. Route table, on the effective role.
+     8. Handler.
+     9. When an `Authorization` header was present, the throttle and audit are updated after the handler.
 
      A refusal is 401 `not_signed_in`, with `WWW-Authenticate: Basic` only when there is no `Sec-Fetch-Mode` header, or 403 `forbidden`. The route table is `SecurityConfig`'s, first match wins, and denies by default:
 
@@ -286,7 +291,7 @@ Outermost first (`http::app`):
 
 ## Database and migrations
 
-`crates/core` embeds `backend/migrations` (`V1__...` to `V30__...`) at compile time. The files were moved there from the Java tree byte for byte: deployed databases recorded Flyway's checksum of each one, and `applied_migrations_keep_their_checksums` (in `db/migrate.rs`) pins those values, so an accidental edit or a change of line endings fails a unit test instead of logging a mismatch on every start.
+`crates/core` embeds `backend/migrations` (`V1__...` to `V31__...`) at compile time. The files were moved there from the Java tree byte for byte: deployed databases recorded Flyway's checksum of each one, and `applied_migrations_keep_their_checksums` (in `db/migrate.rs`) pins those values, so an accidental edit or a change of line endings fails a unit test instead of logging a mismatch on every start.
 
 `db::migrate::run` behaves as Flyway did:
 
@@ -299,7 +304,7 @@ Outermost first (`http::app`):
   - a non-empty schema with no history table (Flyway's `baselineOnMigrate=false` behaviour)
 - Covered by `crates/core/tests/migrations.rs`: fresh database, a history from real Flyway, a partly migrated database, a failed row and a schema without history.
 
-A new migration means adding `V31__....sql` next to the others, and its checksum to `applied_migrations_keep_their_checksums`. Never edit an applied one.
+A new migration means adding `V32__....sql` next to the others, and its checksum to `applied_migrations_keep_their_checksums`. Never edit an applied one.
 
 ## Startup and shutdown
 
@@ -368,6 +373,12 @@ These have no Java counterpart; they let an assistant onboard a service over MCP
 27. **The journal's filters are written into the statement only when named, and those statements are not kept prepared** (`journal::from_where`), so each is planned for the service or API actually named. `q` is a substring match over the owner's span and is not indexed: its cost grows with the span, which is why it is bounded to 100 characters and why the console should send it with `from`.
 28. **`lastCallAt` is added by the console's list routes, not by `applications::list` / `grants::list`**, which the MCP tools answer from: what an assistant reads did not change.
 29. **`GET /api/admin/enrollments` lists what waits without anything that could approve it**: no code, no hash, not even the enrolment's identifier. The person still types the code their service printed.
+
+### Delegated access (V31)
+
+30. **A delegate acts in the owner's workspace by changing whose id `owner_filter()` returns**, not by a new scope threaded through every query. Every module already scoped by it, so the one change makes reads and writes land in the owner's records, and a record created there is the owner's (`Credential::new(user.owner_filter(), …)`; the few writes that used `user.id` as an owner now say `owner_filter()`). `user.id` stays the actor: audit records name the delegate in the owner's journal, an MCP connection and an OAuth consent stay the person's own.
+31. **What a level allows is one deny-by-default table by method and path** (`core::auth::delegation::permits`), applied by the admin chain before the route table. Workspace records (applications, credentials, grants, enrolments, notifications): `GET` for a viewer, `POST`/`PUT` for an editor, `DELETE` for a manager; a few reads (catalogue, journal, settings, agent file) for anyone; nothing else, so a route added later is unreachable while acting until it is named there. MCP tools take their level from their catalogue flags (`readOnly` → viewer, `destructive` → manager, otherwise editor; `"delegated": "always"` for `whoami`, `list_delegations`, `act_as`).
+32. **Only the choice of workspace is remembered** (in the session, or `mcp_connections.acting_for`); the level is read on every request. A delegation that no longer stands comes back as `Acting { level: None }` rather than nothing, so a request can never fall back to the delegate's own workspace by accident: the console session is reset and the request refused, an assistant's tools refuse until it switches.
 
 ## Fast iteration (read this before building)
 

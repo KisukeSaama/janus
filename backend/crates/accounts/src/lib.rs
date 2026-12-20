@@ -1,4 +1,4 @@
-//! Accounts (CRUD, transfer of records), settings, and the agent file (JANUS.md).
+//! Accounts (CRUD, transfer of records), delegated access, settings, and the agent file (JANUS.md).
 //!
 //! Ported from `io.janus.accounts` (`AccountAdminController`, `AccountService`, `RegistryTransfer`),
 //! `io.janus.settings` and `io.janus.agents`. Sessions, sign-in, the bootstrap account and the
@@ -7,10 +7,11 @@
 
 pub mod accounts;
 pub mod agents;
+pub mod delegations;
 pub mod settings;
 
 use axum::Router;
-use axum::routing::{get, post, put};
+use axum::routing::{delete, get, post, put};
 use janus_core::module::ModuleContext;
 use janus_core::state::AppState;
 
@@ -22,6 +23,9 @@ pub fn routes() -> Router<AppState> {
         .route("/api/admin/accounts/{id}/transfer", post(accounts::transfer))
         .route("/api/admin/settings", get(settings::current).put(settings::update))
         .route("/api/admin/agent-file", get(agents::render_handler))
+        .route("/api/admin/delegations", get(delegations::list).post(delegations::grant))
+        .route("/api/admin/delegations/{id}", put(delegations::update).delete(delegations::revoke))
+        .route("/api/admin/delegations/received/{id}", delete(delegations::leave))
 }
 
 /// Nothing to set up: the module keeps no state of its own and holds no derived data.

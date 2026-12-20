@@ -31,6 +31,23 @@ export const common: Messages<typeof en> = {
     ADMIN: 'Administrateur',
     USER: 'Utilisateur',
   },
+  delegation: {
+    VIEWER: 'Lecteur',
+    EDITOR: 'Éditeur',
+    MANAGER: 'Gestionnaire',
+  },
+  workspace: {
+    label: 'Espace',
+    actingFor: 'En tant que',
+    own: 'Votre propre espace',
+    switch: 'Changer d’espace',
+    current: 'Espace : {name}. Changer d’espace',
+    switched: 'Vous êtes dans l’espace de {name}.',
+    banner: 'Vous agissez pour {name} ({level}). Tout ce que vous voyez et modifiez ici lui appartient, et son activité vous nomme.',
+    back: 'Revenir à mon espace',
+    ended: 'Votre accès à cet espace a pris fin. Vous êtes de retour dans le vôtre.',
+    insufficient: 'Votre accès à cet espace ne permet pas cette action.',
+  },
   action: {
     save: 'Enregistrer',
     cancel: 'Annuler',

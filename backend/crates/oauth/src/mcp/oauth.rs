@@ -682,11 +682,12 @@ struct ConnectionRow {
     last_used_at: Option<DateTime<Utc>>,
     capabilities: Vec<String>,
     url_elicitation: bool,
+    acting_for: Option<Uuid>,
 }
 
 const CONNECTION_COLUMNS: &str = "n.id, n.client_id, c.client_name, n.account_id, n.access_expires_at, \
-     n.refresh_expires_at, n.authorized_at, n.last_used_at, n.capabilities, n.url_elicitation \
-     FROM mcp_connections n JOIN mcp_clients c ON c.id = n.client_id";
+     n.refresh_expires_at, n.authorized_at, n.last_used_at, n.capabilities, n.url_elicitation, \
+     n.acting_for FROM mcp_connections n JOIN mcp_clients c ON c.id = n.client_id";
 
 async fn connection_by(state: &AppState, column: &str, hash: &str) -> Result<Option<ConnectionRow>, sqlx::Error> {
     sqlx::query_as::<_, ConnectionRow>(&format!("SELECT {CONNECTION_COLUMNS} WHERE n.{column} = $1"))
@@ -798,13 +799,29 @@ pub async fn authenticate(state: &AppState, access_token: &str) -> Result<Option
             .execute(&state.db)
             .await?;
     }
-    Ok(Some(ConsoleUser::for_assistant(
+    let mut user = ConsoleUser::for_assistant(
         account.id,
         account.username,
         account.display_name,
         account.role,
         ActingAssistant { connection_id: connection.id, client_name: connection.client_name },
-    )))
+    );
+    // The workspace the assistant chose with act_as, held to what the delegation allows today. One
+    // that ended stays named, so the tools refuse rather than act in the person's own workspace.
+    if let Some(owner) = connection.acting_for {
+        user.acting = Some(janus_core::auth::delegation::resolve(&state.db, account.id, owner).await?);
+    }
+    Ok(Some(user))
+}
+
+/// Makes connection `id` act for `owner` from its next call (`None`: as its own person).
+pub async fn set_acting_for(state: &AppState, id: Uuid, owner: Option<Uuid>) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE mcp_connections SET acting_for = $2 WHERE id = $1")
+        .bind(id)
+        .bind(owner)
+        .execute(&state.db)
+        .await?;
+    Ok(())
 }
 
 /* ── The console's view ────────────────────────────────────────────── */
@@ -831,7 +848,8 @@ pub async fn list(state: &AppState, user: &ConsoleUser) -> Result<Vec<Connection
     let rows = sqlx::query_as::<_, ConnectionRow>(&format!(
         "SELECT {CONNECTION_COLUMNS} WHERE n.account_id = $1 ORDER BY n.authorized_at DESC"
     ))
-    .bind(user.owner_filter())
+    // A connection is its person's own, never a workspace's.
+    .bind(user.id)
     .fetch_all(&state.db)
     .await?;
     Ok(rows
@@ -893,7 +911,7 @@ pub async fn disconnect(state: &AppState, user: &ConsoleUser, id: Uuid) -> Resul
         "SELECT {CONNECTION_COLUMNS} WHERE n.id = $1 AND n.account_id = $2"
     ))
     .bind(id)
-    .bind(user.owner_filter())
+    .bind(user.id)
     .fetch_optional(&state.db)
     .await?
     .ok_or_else(|| ApiError::not_found("Connection not found"))?;

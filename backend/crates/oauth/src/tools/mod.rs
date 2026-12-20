@@ -10,10 +10,11 @@
 mod args;
 pub mod onboarding;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use axum::http::StatusCode;
-use janus_core::auth::ConsoleUser;
+use janus_core::audit::AuditAction;
+use janus_core::auth::{ConsoleUser, DelegationLevel, delegation, delegation_refusal};
 use janus_core::error::{ApiError, ErrorCode};
 use janus_core::state::AppState;
 use janus_providers::Providers;
@@ -127,6 +128,8 @@ const CATALOGUE: &str = include_str!("../../tools.json");
 /// Every tool a handler exists for.
 const HANDLERS: &[&str] = &[
     "whoami",
+    "list_delegations",
+    "act_as",
     "list_apis",
     "get_api",
     "create_api",
@@ -152,6 +155,10 @@ const HANDLERS: &[&str] = &[
 /// The tool catalogue (`mcp/tools.json`) and its handlers.
 pub struct Tools {
     definitions: Vec<Value>,
+    /// What each tool needs of a delegation, while acting for somebody: a reading tool a viewer, a
+    /// destructive one a manager, any other an editor; `None` for the few that work whatever the
+    /// delegation (`"delegated": "always"`), which are how an assistant finds and leaves one.
+    levels: HashMap<String, Option<DelegationLevel>>,
 }
 
 impl Tools {
@@ -172,7 +179,8 @@ impl Tools {
             anyhow::bail!("mcp/tools.json declares {names:?} but handlers exist for {HANDLERS:?}");
         }
         let definitions = tools.iter().map(|t| definition(t, &shapes)).collect::<anyhow::Result<_>>()?;
-        Ok(Self { definitions })
+        let levels = tools.iter().map(|t| (t["name"].as_str().unwrap_or("").to_string(), needs(t))).collect();
+        Ok(Self { definitions, levels })
     }
 
     pub fn definitions(&self) -> &[Value] {
@@ -193,8 +201,28 @@ impl Tools {
     ) -> Result<Vec<String>, ToolFailure> {
         let args = arguments;
         let s = state;
+        if let Some(acting) = &user.acting
+            && let Some(Some(need)) = self.levels.get(name)
+            && !acting.allows(*need)
+        {
+            let refusal = delegation_refusal(acting);
+            return Err(ToolFailure::Message(format!(
+                "{}. Call list_delegations to see what you may do, or act_as with 'self' to return to your own account.",
+                refusal.detail().unwrap_or_default()
+            )));
+        }
         match name {
             "whoami" => json_of(&whoami(state, user)),
+            "list_delegations" => {
+                let accounts: Vec<Value> = delegation::received(&s.db, user.id)
+                    .await
+                    .map_err(|e| ToolFailure::Internal(e.into()))?
+                    .into_iter()
+                    .map(|a| json!({"id": a.owner_id, "username": a.username, "displayName": a.display_name, "level": a.level}))
+                    .collect();
+                json_of(&json!({"you": user.username, "actingFor": acting_for(user), "accounts": accounts}))
+            }
+            "act_as" => act_as(s, user, &args::string(args, "account", "")).await,
             "list_apis" => {
                 let query = args::string(args, "query", "");
                 let page = args::integer(args, "page", 0)? as i32;
@@ -269,7 +297,7 @@ impl Tools {
                     .into_iter()
                     .find(|g| g.id == id)
                     .ok_or_else(|| refuse("Grant not found"))?;
-                onboarding::guard_binding(s, &current, args)?;
+                onboarding::guard_binding(s, user, &current, args)?;
                 json_of(&grants::update_scope(s, user, id, patch(&current, args, GRANT)?).await?)
             }
             "delete_grant" => {
@@ -307,6 +335,69 @@ impl Tools {
     }
 }
 
+/// What a tool asks of a delegation, read from its catalogue entry.
+fn needs(tool: &Value) -> Option<DelegationLevel> {
+    if tool.get("delegated").and_then(Value::as_str) == Some("always") {
+        return None;
+    }
+    let flag = |k: &str| tool.get(k).and_then(Value::as_bool).unwrap_or(false);
+    Some(if flag("destructive") {
+        DelegationLevel::Manager
+    } else if flag("readOnly") {
+        DelegationLevel::Viewer
+    } else {
+        DelegationLevel::Editor
+    })
+}
+
+fn acting_for(user: &ConsoleUser) -> Value {
+    match &user.acting {
+        None => Value::Null,
+        Some(a) => json!({
+            "id": a.owner_id,
+            "username": a.username,
+            "displayName": a.display_name,
+            "level": a.level,
+            "ended": a.ended(),
+        }),
+    }
+}
+
+/// Switches the connection's workspace. Checked like the console's switch: only to a delegation
+/// that stands now, journalled in the owner's activity.
+async fn act_as(state: &AppState, user: &ConsoleUser, account: &str) -> Result<Vec<String>, ToolFailure> {
+    let internal = |e: sqlx::Error| ToolFailure::Internal(e.into());
+    let Some(assistant) = &user.assistant else { return Err(refuse("act_as is for an assistant's connection")) };
+    let account = account.trim();
+    if account.is_empty() {
+        return Err(refuse("Pass the account to act for, or 'self'"));
+    }
+    let mut switched = user.clone();
+    let owner = delegation::owner_named(&state.db, account).await.map_err(internal)?;
+    if account.eq_ignore_ascii_case("self") || owner == Some(user.id) {
+        crate::mcp::oauth::set_acting_for(state, assistant.connection_id, None).await.map_err(internal)?;
+        switched.acting = None;
+        return json_of(&whoami(state, &switched));
+    }
+    let acting = match owner {
+        Some(owner) => Some(delegation::resolve(&state.db, user.id, owner).await.map_err(internal)?),
+        None => None,
+    }
+    .filter(|a| !a.ended())
+    .ok_or_else(|| {
+        refuse(format!("You have no delegated access to {account}; list_delegations lists what you have"))
+    })?;
+    crate::mcp::oauth::set_acting_for(state, assistant.connection_id, Some(acting.owner_id)).await.map_err(internal)?;
+    let level = acting.level.map(DelegationLevel::as_str).unwrap_or_default();
+    switched.acting = Some(acting);
+    state
+        .audit
+        .record_admin(Some(&switched), AuditAction::DelegationAssumed, None, Some(level))
+        .await
+        .map_err(internal)?;
+    json_of(&whoami(state, &switched))
+}
+
 /// `McpTools.whoami`.
 fn whoami(state: &AppState, user: &ConsoleUser) -> Value {
     let mut body = Map::new();
@@ -318,6 +409,9 @@ fn whoami(state: &AppState, user: &ConsoleUser) -> Value {
     body.insert("privateDestinations".into(), json!(capabilities.private_destinations));
     if let Some(assistant) = &user.assistant {
         body.insert("assistant".into(), json!(assistant.client_name));
+    }
+    if user.acting.is_some() {
+        body.insert("actingFor".into(), acting_for(user));
     }
     Value::Object(body)
 }

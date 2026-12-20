@@ -1,6 +1,7 @@
 /** Sign-in and the three pages reached from outside the console: an assistant asking to act as somebody, asking for a secret, and a service asking for its key. */
 export const standalone = {
   signedInAs: 'Signed in as {name}',
+  signedInFor: 'Signed in as {name}, acting for {owner}',
   switch: 'Not you? Sign out',
   openConsole: 'Open the console',
   loading: 'Loading the request',

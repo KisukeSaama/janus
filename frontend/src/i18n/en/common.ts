@@ -32,6 +32,23 @@ export const common = {
     ADMIN: 'Administrator',
     USER: 'User',
   },
+  delegation: {
+    VIEWER: 'Viewer',
+    EDITOR: 'Editor',
+    MANAGER: 'Manager',
+  },
+  workspace: {
+    label: 'Workspace',
+    actingFor: 'Acting for',
+    own: 'Your own workspace',
+    switch: 'Switch workspace',
+    current: 'Workspace: {name}. Switch workspace',
+    switched: 'You are now in {name}’s workspace.',
+    banner: 'You are acting for {name} ({level}). Everything you see and change here is theirs, and their activity names you.',
+    back: 'Back to my workspace',
+    ended: 'Your access to this workspace has ended. You are back in your own.',
+    insufficient: 'Your access to this workspace does not allow this.',
+  },
   action: {
     save: 'Save',
     cancel: 'Cancel',

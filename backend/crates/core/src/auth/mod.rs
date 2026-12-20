@@ -20,6 +20,7 @@ pub mod applications;
 pub mod bearer;
 pub mod bootstrap;
 pub mod csrf;
+pub mod delegation;
 pub mod password;
 pub mod policy;
 pub mod routes;
@@ -34,7 +35,8 @@ use axum::http::request::Parts;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::error::ApiError;
+use crate::error::{ApiError, ErrorCode};
+pub use delegation::{Acting, DelegationLevel};
 
 /// The account the V7 migration inserts, given its password on first start.
 pub const BOOTSTRAP_ID: Uuid = Uuid::from_u128(1);
@@ -114,6 +116,8 @@ pub struct ConsoleUser {
     pub assistant: Option<ActingAssistant>,
     /// The console session this request is on; `None` for HTTP Basic and bearer tokens.
     pub session_id: Option<String>,
+    /// Set when this person acts for somebody who delegated access to them ([`delegation`]).
+    pub acting: Option<Acting>,
 }
 
 impl ConsoleUser {
@@ -125,21 +129,39 @@ impl ConsoleUser {
         role: AccountRole,
         assistant: ActingAssistant,
     ) -> Self {
-        Self { id, username, display_name, role, assistant: Some(assistant), session_id: None }
+        Self { id, username, display_name, role, assistant: Some(assistant), session_id: None, acting: None }
     }
 
-    /// `AccessScope.ownerFilter()`: personal records are always the caller's own.
+    /// `AccessScope.ownerFilter()`: whose records this request reads and writes. The caller's own,
+    /// or, while they act for somebody, that person's.
     pub fn owner_filter(&self) -> Uuid {
-        self.id
+        self.acting.as_ref().map_or(self.id, |a| a.owner_id)
+    }
+
+    /// The role that applies to this request. Acting for somebody is acting as a member of their
+    /// workspace: whatever the person's own role, it does not travel there.
+    pub fn effective_role(&self) -> AccountRole {
+        if self.acting.is_some() { AccountRole::User } else { self.role }
     }
 
     pub fn administers(&self) -> bool {
-        self.role.administers()
+        self.effective_role().administers()
     }
 
     /// 403 `forbidden` unless the caller holds one of `roles`.
     pub fn require_role(&self, roles: &[AccountRole]) -> Result<(), ApiError> {
-        if roles.contains(&self.role) { Ok(()) } else { Err(ApiError::forbidden()) }
+        if roles.contains(&self.effective_role()) { Ok(()) } else { Err(ApiError::forbidden()) }
+    }
+
+    /// Refuses what the delegation this request acts under does not allow; anything, for a caller
+    /// acting as themselves. The console's routes are held to this by the admin chain's delegated
+    /// table; the MCP tools call it themselves.
+    pub fn require_level(&self, need: DelegationLevel) -> Result<(), ApiError> {
+        match &self.acting {
+            None => Ok(()),
+            Some(acting) if acting.allows(need) => Ok(()),
+            Some(acting) => Err(delegation_refusal(acting)),
+        }
     }
 
     /// 403 unless SUPER_ADMIN or ADMIN.
@@ -162,6 +184,23 @@ impl ConsoleUser {
                 Some(s) => format!("{s} (via MCP: {})", a.client_name),
             }),
         }
+    }
+}
+
+/// 403 `delegation_ended` or `delegation_insufficient`, saying whose workspace and which level.
+pub fn delegation_refusal(acting: &Acting) -> ApiError {
+    let who = if acting.display_name.is_empty() { "this account" } else { acting.display_name.as_str() };
+    match acting.level {
+        None => ApiError::new(
+            axum::http::StatusCode::FORBIDDEN,
+            ErrorCode::DelegationEnded,
+            format!("Your delegated access to {who} has ended"),
+        ),
+        Some(level) => ApiError::new(
+            axum::http::StatusCode::FORBIDDEN,
+            ErrorCode::DelegationInsufficient,
+            format!("Your delegated access to {who} ({level}) does not allow this"),
+        ),
     }
 }
 

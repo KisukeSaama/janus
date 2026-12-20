@@ -14,6 +14,7 @@ import { SetupPage } from '../features/setup/SetupPage';
 
 import { navigate, parseRoute, paths, redirectFor, usePathname, type Route } from './routes';
 import { Shell } from './Shell';
+import { asMember } from './types';
 
 // Read rarely, and long: neither belongs in the first bundle.
 const DocsPage = lazy(() => import('../features/docs/DocsPage').then((m) => ({ default: m.DocsPage })));
@@ -36,7 +37,10 @@ export function Console({ identity }: { identity: Identity }) {
   return (
     <PageHeaderSlotProvider slot={<NotificationsMenu />}>
       <Shell identity={identity} route={route}>
-        <Suspense fallback={<PageFallback />}>{render(route, identity)}</Suspense>
+        {/* Keyed on the workspace, so switching starts every page from nothing. */}
+        <Suspense key={identity.actingFor?.id ?? identity.id} fallback={<PageFallback />}>
+          {render(route, asMember(identity))}
+        </Suspense>
       </Shell>
     </PageHeaderSlotProvider>
   );
