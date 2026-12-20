@@ -87,7 +87,7 @@ Max size 20px outside KPI figures. No italics. No uppercase (optional exception:
 - Content: padding 32px, max-width 1280px, 16px between cards, 24px between sections.
 - List page order, fixed: title, KPIs (max 4), toolbar (search, filters, primary action), table.
 - One primary action per screen, top right or toolbar end.
-- Sidebar: `--surface`, right border, logo top, profile + logout bottom. Item: 18px icon + 13px label, 36px high. Active: `--accent-soft` bg, 600 weight, 3px accent bar left.
+- Sidebar: `--surface`, right border, logo top, workspace switcher under it (only for someone another account let in; warning-tinted while acting for them, with a warning note above every page and the way back), profile + logout bottom. Item: 18px icon + 13px label, 36px high. Active: `--accent-soft` bg, 600 weight, 3px accent bar left.
 - More than 8 top-level modules: replace sidebar with top nav (icon above label, accent underline on active).
 
 ## Components
@@ -153,7 +153,7 @@ terms and done on the page of one of them.
 | Rotate or approve a **key**; pause, rename or delete a service; set its origins | The service's page |
 | Let a service call an API, limit, pause or remove that **access** | The service's page ("APIs it can call") or the API's page ("Services allowed"): the same panel |
 | Read calls, search them, export them; read who changed what | Activity: Calls, Journal |
-| Accounts, assistants (MCP), key rotation age, cached answers | Settings: Accounts, Assistants, Deployment |
+| Accounts, delegated access, assistants (MCP), key rotation age, cached answers | Settings: Accounts, Delegated access, Assistants, Deployment |
 | What a caller sends; wiring a repository or an assistant | Documentation, AI coding |
 
 Navigation: Overview, Services, APIs, Activity, Settings, Documentation. The notifications bell sits

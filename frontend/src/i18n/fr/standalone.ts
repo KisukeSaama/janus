@@ -4,6 +4,7 @@ import type { standalone as en } from '../en/standalone';
 /** Sign-in and the three pages reached from outside the console: an assistant asking to act as somebody, asking for a secret, and a service asking for its key. */
 export const standalone: Messages<typeof en> = {
   signedInAs: 'Vous êtes {name}',
+  signedInFor: 'Vous êtes {name}, en tant que {owner}',
   switch: 'Ce n’est pas vous ? Se déconnecter',
   openConsole: 'Ouvrir la console',
   loading: 'Chargement de la demande',

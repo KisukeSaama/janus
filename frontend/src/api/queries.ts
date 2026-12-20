@@ -12,6 +12,9 @@ import type {
   AuditSummary,
   Credential,
   CredentialInput,
+  Delegate,
+  DelegationLevel,
+  Delegations,
   Enrollment,
   Grant,
   GrantInput,
@@ -32,6 +35,7 @@ import type {
   ProviderPing,
   ProviderInput,
   Traffic,
+  Workspace,
 } from './types';
 
 /**
@@ -65,6 +69,10 @@ export const keys = {
   oauthCallback: ['oauth-callback'] as const,
   session: ['session'] as const,
   accounts: ['accounts'] as const,
+  /** Who this person let in, and who let them in. Their own business, whatever workspace is open. */
+  delegations: ['delegations'] as const,
+  /** The workspaces this person may switch to. */
+  workspaces: ['workspaces'] as const,
   /**
    * The coding agent's file, per calling service. The server writes it from the records every other
    * key here names, so any write to those makes every copy of it stale; see `invalidate`.
@@ -541,6 +549,85 @@ export function useSignOut() {
       client.setQueryData(keys.session, null);
       client.removeQueries({ predicate: (query) => query.queryKey[0] !== keys.session[0] });
     },
+  });
+}
+
+/* ── Delegated access: other people's workspaces ───────────────────────── */
+
+/**
+ * Switches this session to somebody's workspace, or back to one's own with `null`.
+ *
+ * Everything loaded so far belongs to the workspace being left, so it goes, exactly as at sign-out:
+ * in-flight reads are cancelled first, the new identity lands, then every other cache is dropped and
+ * the pages read the new workspace from scratch.
+ */
+export function useActAs() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (ownerId: string | null) =>
+      ownerId ? put<Identity>('/session/acting-as', { ownerId }) : api<Identity>('/session/acting-as', { method: 'DELETE' }),
+    onSuccess: async (identity) => {
+      await resetWorkspace(client, identity);
+    },
+  });
+}
+
+/** Replaces every record the console holds with those of the workspace `identity` names. */
+export async function resetWorkspace(client: QueryClient, identity?: Identity | null) {
+  await client.cancelQueries();
+  if (identity !== undefined) client.setQueryData(keys.session, identity);
+  client.removeQueries({ predicate: (query) => query.queryKey[0] !== keys.session[0] });
+  if (identity === undefined) await client.invalidateQueries({ queryKey: keys.session });
+}
+
+/** The workspaces this person may switch to; empty for most people. */
+export function useWorkspaces() {
+  return useQuery({
+    queryKey: keys.workspaces,
+    queryFn: () => api<Workspace[]>('/session/delegations'),
+    staleTime: RECORD_STALE_MS,
+  });
+}
+
+export function useDelegations(enabled = true) {
+  return useQuery({
+    queryKey: keys.delegations,
+    queryFn: () => api<Delegations>('/delegations'),
+    staleTime: RECORD_STALE_MS,
+    enabled,
+  });
+}
+
+export function useGrantDelegation() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { username: string; level: DelegationLevel }) => post<Delegate>('/delegations', input),
+    onSuccess: () => invalidate(client, keys.delegations),
+  });
+}
+
+export function useUpdateDelegation() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, level }: { id: string; level: DelegationLevel }) => put<Delegate>(`/delegations/${id}`, { level }),
+    onSuccess: () => invalidate(client, keys.delegations),
+  });
+}
+
+export function useRevokeDelegation() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => del(`/delegations/${id}`),
+    onSuccess: () => invalidate(client, keys.delegations),
+  });
+}
+
+/** Leaves somebody's workspace for good: only they can let this person back in. */
+export function useLeaveDelegation() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (ownerId: string) => del(`/delegations/received/${ownerId}`),
+    onSuccess: () => invalidate(client, keys.delegations, keys.workspaces),
   });
 }
 

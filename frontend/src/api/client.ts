@@ -19,7 +19,16 @@ export const AUTH_REQUIRED = 'AUTH_REQUIRED';
  * Failures Janus itself recognises carry a code so the console can render them in the reader's
  * language. Anything the backend explains in prose is passed through untranslated.
  */
-export type ErrorCode = 'OFFLINE' | 'THROTTLED' | 'AUTH_REQUIRED';
+export type ErrorCode = 'OFFLINE' | 'THROTTLED' | 'AUTH_REQUIRED' | 'DELEGATION_ENDED' | 'DELEGATION_INSUFFICIENT';
+
+/**
+ * The refusals the console acts on by their code (`X-Janus-Error`): a delegation that ended returns
+ * the console to the person's own workspace; one that does not reach this far is explained.
+ */
+const ACTIONABLE: Record<string, ErrorCode> = {
+  delegation_ended: 'DELEGATION_ENDED',
+  delegation_insufficient: 'DELEGATION_INSUFFICIENT',
+};
 
 export class ApiError extends Error {
   constructor(
@@ -107,7 +116,7 @@ async function failure(response: Response): Promise<ApiError> {
     describe(problem, response.status),
     response.status,
     problem?.errors,
-    response.status === 429 ? 'THROTTLED' : undefined,
+    response.status === 429 ? 'THROTTLED' : ACTIONABLE[response.headers.get('x-janus-error') ?? ''],
   );
 }
 

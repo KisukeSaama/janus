@@ -92,15 +92,15 @@ const body = (call: unknown[] | undefined) => JSON.parse(String((call?.[1] as Re
 const row = async (name: string) => within((await screen.findByText(name)).closest('tr')!);
 
 describe('Settings: tabs', () => {
-  it('shows an administrator the three tabs and anyone else only Assistants', async () => {
+  it('shows an administrator every tab and anyone else only their own', async () => {
     const { unmount } = open('accounts');
-    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Accounts', 'Assistants', 'Deployment']);
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Accounts', 'Delegated access', 'Assistants', 'Deployment']);
     unmount();
     fetchMock.mockClear();
 
     open('accounts', USER);
-    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Assistants']);
-    await waitFor(() => expect(window.location.pathname).toBe('/settings/assistants'));
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Delegated access', 'Assistants']);
+    await waitFor(() => expect(window.location.pathname).toBe('/settings/delegations'));
     expect(fetchMock.mock.calls.some(([path]) => String(path).endsWith('/accounts'))).toBe(false);
   });
 });

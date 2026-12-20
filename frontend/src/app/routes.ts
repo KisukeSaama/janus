@@ -5,7 +5,7 @@ import { useMemo, useSyncExternalStore } from 'react';
  * shape of every address. No routing library.
  */
 
-export const SETTINGS_TABS = ['accounts', 'assistants', 'deployment'] as const;
+export const SETTINGS_TABS = ['accounts', 'delegations', 'assistants', 'deployment'] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
 
 export type Route =
@@ -193,7 +193,12 @@ export function useRoute(): Route | null {
   return parseRoute(usePathname());
 }
 
-/** The Settings tabs an account may open: Accounts and Deployment are an administrator's. */
-export function settingsTabsFor(role: 'SUPER_ADMIN' | 'ADMIN' | 'USER'): SettingsTab[] {
-  return role === 'USER' ? ['assistants'] : [...SETTINGS_TABS];
+/**
+ * The Settings tabs an account may open: Accounts and Deployment are an administrator's. None while
+ * acting for somebody: who may enter a workspace and which assistants act for a person are each
+ * person's own decisions, made from their own workspace.
+ */
+export function settingsTabsFor(identity: { role: 'SUPER_ADMIN' | 'ADMIN' | 'USER'; actingFor?: unknown }): SettingsTab[] {
+  if (identity.actingFor) return [];
+  return identity.role === 'USER' ? ['delegations', 'assistants'] : [...SETTINGS_TABS];
 }

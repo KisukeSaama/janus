@@ -25,6 +25,7 @@ Janus was first written in Java with Spring Boot. The Rust service replaced it w
 - Repeated authentication failures from one client are throttled on both surfaces, and every rejection is audited.
 - Every client is also capped on volume, whatever the outcome: 1200 console requests a minute per address, 6000 gateway requests, and the token exchange on the console's tighter allowance, refused with 429 and a `Retry-After` before authentication is attempted. Both ceilings sit far above what legitimate use costs, because an address is shared — an office behind one NAT, a cluster behind one egress — and a false 429 is felt by everybody there at once; they exist to stop a runaway loop or a scripted flood, not to shape traffic, which is what the per-grant policy is for. In the self-hosted Compose file nginx enforces a rate and a connection ceiling in front of that, and the two are deliberately redundant — any route that reaches the backend without passing the reverse proxy still meets a limit. Behind Traefik, the pipeline's deployment, the backend's own ceilings are the only ones. Refusals here are never audited and never logged per request (a `janus.ratelimit.rejected` trace line at most): a row per rejected call would turn a flood into a second flood against the database.
 - Who a client *is*, for all of the above, is decided the way Tomcat's `RemoteIpValve` decided it for the Java service: only when the connecting peer is a hop listed in `JANUS_TRUSTED_PROXIES`, `X-Forwarded-For` is walked from the near end and the first address that is not such a hop is kept. A caller cannot pick its own throttling identity by sending the header itself, which would otherwise buy it unlimited password and API-key guesses. Two things follow. **A reverse proxy on a public address must be named in `JANUS_TRUSTED_PROXIES`** — the default lists loopback and the private ranges, where a containerised nginx or Traefik lives. And **the backend's own port must not be reachable except through that proxy**, because a caller connecting from a trusted range is believed when it names its predecessor. Neither deployment publishes the port. `compose.prod.yml` keeps Janus on an `internal` network that only nginx shares; the pipeline's `deploy/compose.yml` cannot, because Traefik reaches it over the shared `traefik` network, so every other container on that network sits in a trusted range too — narrow `JANUS_TRUSTED_PROXIES` to Traefik's address where that matters (the file says how). The development file deliberately publishes it, alongside its exposed database and OpenBao.
+- **Delegated access** lets one account act in another's workspace, the way a streamer lets an editor into their dashboard. The owner names a person and a level under **Settings → Delegated access**: `VIEWER` reads, `EDITOR` also creates and changes services, credentials (their values included, which nobody reads back) and grants and approves enrolments, `MANAGER` also deletes. The delegate switches to that workspace from the menu at the top of the sidebar; from then on every record they read or write is the owner's, and the owner's activity names them for each change. Nothing is copied and ownership never moves. While acting, the delegate's own role does not travel — an administrator acting for a colleague manages no accounts and no catalogue from there — and accounts, delegations, settings and assistants' connections are out of reach whatever the level. What a level allows is one table in `janus_core::auth::delegation`, by method and path, applied before any handler and denying any route it does not name. The level is read on every request, so revoking or leaving takes effect at once: the next request in that workspace is refused with `delegation_ended`, never carried out in the delegate's own instead. A script signed in with HTTP Basic names the workspace on each request with `X-Janus-Act-As: <login or id>`.
 - Credential values are accepted only on credential create/update and written to a server-derived OpenBao KV v2 path. API responses expose only an `openbao://` reference.
 - A client id is not a secret, and an API that wants one on the request itself says so on the destination rather than on every caller. Twitch refuses a Helix call without `Client-Id` whatever token it carries, so the catalogue entry names that header and Janus fills it with the left half of the stored `client_id:client_secret`, read from OpenBao at call time. A calling service that had to send it would be holding a piece of the authentication contract, and rotating the OAuth client would mean chasing every service that hard-coded half of it. Free-form constant headers were considered and left out: the first thing one would carry is an API key, in plaintext, in Postgres.
 - One deployment holds one environment. Janus runs as a separate instance per environment, each with its own database and OpenBao, so no record carries an environment discriminator and no request can be pointed at the wrong side by getting a field wrong.
@@ -44,7 +45,7 @@ backend/
     core/         configuration, the request pipeline (correlation, client address, security headers,
                   URI guard, per-client rate limit, the admin and gateway chains), console sign-in,
                   API-key authentication, audit writer, OpenBao KV v2 client, migration runner, jobs
-    accounts/     console accounts, settings, the agent file download
+    accounts/     console accounts, delegated access, settings, the agent file download
     registry/     applications and their one-time API keys, credentials, grants
     providers/    fixed destinations and SSRF validation
     audit/        the journal's read side and retention, expiry notifications
@@ -155,7 +156,7 @@ Announcements are read in the console at `GET /api/admin/notifications`, which c
 
 Create all records through the console or the administration API. The create-application response is the only response that contains its API key.
 
-The console shows two objects, **Services** (what calls) and **APIs** (what is called), and says the rest in their terms: an API holds its *secret*, a service holds its *key* and the list of APIs it may call (an *access*, the grant of the schema). Its screens are Overview (what needs somebody), Services, APIs, Activity (calls and the administration journal), Settings (Accounts, Assistants, Deployment) and Documentation; "Connect a service" (`/setup`) creates an API, a service and the access between them in one pass. The map is at the end of [DESIGN.md](DESIGN.md).
+The console shows two objects, **Services** (what calls) and **APIs** (what is called), and says the rest in their terms: an API holds its *secret*, a service holds its *key* and the list of APIs it may call (an *access*, the grant of the schema). Its screens are Overview (what needs somebody), Services, APIs, Activity (calls and the administration journal), Settings (Accounts, Delegated access, Assistants, Deployment) and Documentation; "Connect a service" (`/setup`) creates an API, a service and the access between them in one pass. The map is at the end of [DESIGN.md](DESIGN.md).
 
 The console carries the caller's side of this at `/docs`: what a client service sends, what it may call, what each refusal means, and the same request in cURL, PHP, JavaScript, Python, and Java. Its examples are built from the services and APIs this deployment actually holds, so hand a developer that address rather than a copy of these snippets.
 
@@ -350,6 +351,15 @@ can in the console — and its changes are journalled under their name, marked `
 Tokens are opaque, stored hashed, bound to the `/mcp` resource, and stop working when the account
 is disabled or its password changes. **Reference → AI coding** lists and revokes them.
 
+An assistant acts in its person's own workspace until told otherwise. `list_delegations` lists the
+accounts that delegated access to that person, and `act_as` switches the connection to one of them
+(or back with `self`); the choice is stored on the connection and checked against the delegation on
+every call. Each tool then needs the level its catalogue entry implies — a reading tool `VIEWER`, a
+destructive one `MANAGER`, any other `EDITOR` — the switch is journalled in the owner's activity, and
+console links it hands out carry `?as=<owner>` so the console opens the right workspace. A delegation
+that ends while an assistant acts under it makes every tool refuse, saying so, until it calls
+`act_as` again.
+
 Two things never pass through an assistant: secrets and API keys. No tool returns either, and a test
 drives every tool and every refusal against a vault full of sentinel values to prove it
 (`backend/crates/oauth/tests/sentinel.rs`). The assistant can still onboard a service end to end,
@@ -483,6 +493,8 @@ Everything Janus refuses is `application/problem+json`, in one shape, whichever 
 |---|---|---|
 | `authentication_required` | 401 | No usable application credential was presented |
 | `authentication_throttled` | 429 | Too many failed attempts from this client; obey `Retry-After` |
+| `delegation_ended` | 403 | Console only. The request acted for another account whose delegation no longer stands (revoked, left, owner disabled); a session is returned to its own workspace |
+| `delegation_insufficient` | 403 | Console only. The delegation this request acts under does not reach this far: a viewer writing, an editor deleting |
 | `provider_unavailable` | 404 | No enabled provider under that slug — unknown and disabled are deliberately the same answer |
 | `grant_missing` | 403 | This application has no active grant for that provider |
 | `credential_disabled` | 403 | The grant exists; the credential behind it was switched off |

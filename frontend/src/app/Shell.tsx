@@ -8,6 +8,7 @@ import { useI18n, type MessageKey } from '../i18n';
 import { Brand } from './Brand';
 import { Preferences } from './Preferences';
 import { paths, settingsTabsFor, usePathname, type Route } from './routes';
+import { ActingBanner, WorkspaceSwitcher } from './Workspace';
 
 type NavEntry = { id: string; label: MessageKey; icon: LucideIcon; to: string; pages: Route['page'][] };
 
@@ -41,8 +42,10 @@ export function Shell({ identity, route, children }: { identity: Identity; route
   const [openAt, setOpenAt] = useState<string | null>(null);
   const menuOpen = openAt === pathname;
 
+  const tabs = settingsTabsFor(identity);
   const bottom: NavEntry[] = [
-    { id: 'settings', label: 'common.nav.settings', icon: Settings, to: paths.settings(settingsTabsFor(identity.role)[0]), pages: ['settings'] },
+    // Nothing in Settings belongs to a workspace someone else lent: it is hidden while acting.
+    ...(tabs.length ? [{ id: 'settings', label: 'common.nav.settings' as const, icon: Settings, to: paths.settings(tabs[0]), pages: ['settings' as const] }] : []),
     { id: 'docs', label: 'common.nav.docs', icon: BookOpen, to: paths.docs, pages: ['docs', 'docsAi'] },
   ];
 
@@ -70,6 +73,7 @@ export function Shell({ identity, route, children }: { identity: Identity; route
         <div className="sidebar-logo">
           <Brand />
         </div>
+        <WorkspaceSwitcher identity={identity} />
         <nav className="nav" aria-label={t('common.nav.label')}>
           {MAIN.map(item)}
         </nav>
@@ -101,6 +105,7 @@ export function Shell({ identity, route, children }: { identity: Identity; route
       </aside>
 
       <main className="content" id="content">
+        <ActingBanner identity={identity} />
         {children}
       </main>
     </div>

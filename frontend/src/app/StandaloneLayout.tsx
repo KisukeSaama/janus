@@ -38,7 +38,11 @@ export function StandaloneLayout({ identity, children }: { identity?: Identity; 
 
       {identity && (
         <p className="standalone-foot t-meta">
-          <span>{t('standalone.signedInAs', { name: identity.displayName })}</span>
+          <span>
+            {identity.actingFor
+              ? t('standalone.signedInFor', { name: identity.displayName, owner: identity.actingFor.displayName })
+              : t('standalone.signedInAs', { name: identity.displayName })}
+          </span>
           <button type="button" className="link" disabled={signOut.isPending} onClick={() => void signOut.mutateAsync().catch(() => undefined)}>
             {t('standalone.switch')}
           </button>
