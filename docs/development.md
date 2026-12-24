@@ -1,6 +1,6 @@
 # Development
 
-Requirements: Docker with Compose. Copy `.env.example` to `.env` and replace every placeholder with a long random value. The `.env` file is ignored by Git.
+Requirements: Docker with Compose, which is all the Compose stack below needs. Running the console's checks or its Vite server outside a container also needs [Bun](https://bun.sh) 1.5 (`frontend/bunfig.toml` makes every script and tool run on it, even where Node is installed). Copy `.env.example` to `.env` and replace every placeholder with a long random value. The `.env` file is ignored by Git.
 
 ```powershell
 Copy-Item .env.example .env

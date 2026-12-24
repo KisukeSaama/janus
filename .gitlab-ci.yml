@@ -9,6 +9,7 @@ image: docker:29
 #   JANUS_POSTGRES_PASSWORD
 #   JANUS_ADMIN_PASSWORD
 #   JANUS_OPENBAO_TOKEN
+#   JANUS_OPENBAO_SEAL_KEY (32 random bytes in base64: openssl rand -base64 32)
 # Optional variables:
 #   JANUS_ADMIN_EMAIL (defaults to admin@localhost)
 #   JANUS_PRIVATE_DESTINATIONS_ENABLED (defaults to false) lets an API be registered as living on
