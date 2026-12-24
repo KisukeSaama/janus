@@ -5,7 +5,9 @@ import reactRefresh from 'eslint-plugin-react-refresh';
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['dist', 'coverage', 'node_modules'] },
+  // .bun-cache is where CI points BUN_INSTALL_CACHE_DIR (.gitlab-ci.yml): every package lands there
+  // whole, eslint.config.js files included, which ESLint would otherwise lint and try to load.
+  { ignores: ['dist', 'coverage', 'node_modules', '.bun-cache'] },
   {
     files: ['**/*.{ts,tsx}'],
     extends: [js.configs.recommended, ...tseslint.configs.recommended],

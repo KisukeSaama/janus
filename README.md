@@ -253,10 +253,12 @@ backend/scripts/cargo.sh fmt --all -- --check
 backend/scripts/cargo.sh clippy --workspace --all-targets -- -D warnings
 backend/scripts/cargo.sh test --workspace
 backend/scripts/test-db.sh stop
-cd frontend && npm ci && npm run lint && npm run test && npm run build
+cd frontend && bun install --frozen-lockfile && bun run lint && bun run test && bun run build
 ```
 
-`cargo.sh` runs the Rust toolchain in a container, so you need nothing installed but Docker.
+`cargo.sh` runs the Rust toolchain in a container, so the backend needs nothing installed but
+Docker. The console's line needs [Bun](https://bun.sh) 1.5, or run it in a container:
+`docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/frontend":/w -w /w oven/bun:1.5.0-alpine sh -c '…'`.
 Schema changes go in a new `backend/migrations/V<n>__<name>.sql`; never edit one that has been
 applied. Details are in [development.md](docs/development.md).
 

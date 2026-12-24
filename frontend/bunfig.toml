@@ -1,0 +1,5 @@
+# Scripts and the tools they call (vite, tsc, eslint, vitest) run on Bun even on a machine where
+# Node is installed too: without this, a `#!/usr/bin/env node` shebang picks Node whenever there is
+# one on the PATH.
+[run]
+bun = true

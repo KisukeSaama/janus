@@ -52,9 +52,9 @@ services:
       openbao: {condition: service_healthy}
   frontend:
     logging: *logging
-    image: node:24-alpine
+    image: oven/bun:1.5.0-alpine
     working_dir: /app
-    command: sh -c "npm ci && npm run dev -- --mode docker"
+    command: sh -c "bun install --frozen-lockfile && bun run dev -- --mode docker"
     volumes: ["./frontend:/app", "frontend_node_modules:/app/node_modules"]
     ports: ["5173:5173"]
     depends_on: [janus]

@@ -1,6 +1,6 @@
 # Development
 
-Requirements: Docker with Compose. Copy `.env.example` to `.env` and replace every placeholder with a long random value. The `.env` file is ignored by Git.
+Requirements: Docker with Compose, which is all the Compose stack below needs. Running the console's checks or its Vite server outside a container also needs [Bun](https://bun.sh) 1.5 (`frontend/bunfig.toml` makes every script and tool run on it, even where Node is installed). Copy `.env.example` to `.env` and replace every placeholder with a long random value. The `.env` file is ignored by Git.
 
 ```powershell
 Copy-Item .env.example .env
@@ -16,7 +16,7 @@ Development ports are intentionally exposed for debugging:
 
 The OpenBao container runs only in dev mode in `compose.dev.yml`. Its data is ephemeral. PostgreSQL uses a named development volume.
 
-The `janus` service there is the release image, so `up --build` takes a few minutes the first time. For a faster loop, build and run the binary with `backend/scripts/cargo.sh`, which runs cargo inside `rust:1.99-bookworm` so no toolchain is needed on the host, and point the Vite server (`cd frontend && npm ci && npm run dev`) at it. `backend/ARCHITECTURE.md` has the exact commands, including a throwaway database (`backend/scripts/test-db.sh`).
+The `janus` service there is the release image, so `up --build` takes a few minutes the first time. For a faster loop, build and run the binary with `backend/scripts/cargo.sh`, which runs cargo inside `rust:1.99-bookworm` so no toolchain is needed on the host, and point the Vite server (`cd frontend && bun install && bun run dev`) at it. `backend/ARCHITECTURE.md` has the exact commands, including a throwaway database (`backend/scripts/test-db.sh`).
 
 ```bash
 backend/scripts/cargo.sh check
@@ -59,7 +59,7 @@ backend/scripts/cargo.sh fmt --all -- --check
 backend/scripts/cargo.sh clippy --workspace --all-targets -- -D warnings
 backend/scripts/cargo.sh test --workspace   # picks the test database up automatically
 backend/scripts/test-db.sh stop
-cd frontend && npm ci && npm run lint && npm run test && npm run build
+cd frontend && bun install --frozen-lockfile && bun run lint && bun run test && bun run build
 docker build -f backend/Dockerfile .        # the image, from the repository root
 ```
 

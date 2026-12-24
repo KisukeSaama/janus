@@ -7,13 +7,13 @@
 # from outside backend/. The migrations (backend/migrations) and the MCP tool catalogue
 # (backend/crates/oauth/tools.json) come in with backend/.
 
-FROM node:24-alpine AS console
+FROM oven/bun:1.5.0-alpine AS console
 WORKDIR /app
-COPY frontend/package*.json ./
-RUN --mount=type=cache,id=janus-npm,target=/root/.npm \
-    npm ci --no-audit --no-fund
+COPY frontend/package.json frontend/bun.lock ./
+RUN --mount=type=cache,id=janus-bun,target=/root/.bun/install/cache \
+    bun install --frozen-lockfile
 COPY frontend/ .
-RUN npm run build
+RUN bun run build
 
 FROM rust:1.99-bookworm AS server
 # The host also runs GitLab and RAM is what it is short of: the same ceiling as scripts/cargo.sh.

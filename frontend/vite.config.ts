@@ -28,6 +28,11 @@ export default defineConfig(({ mode }) => {
       globals: true,
       setupFiles: './src/test/setup.ts',
       css: false,
+      // Same reasoning as asyncUtilTimeout in src/test/setup.ts, for a whole test: the longest walk
+      // through a flow (the setup wizard types about seventy characters, one render each) takes
+      // about a second unloaded and passed the default five under a loaded runner. Fifteen seconds
+      // is that fivefold slowdown on the slowest test, plus margin; a hang still fails.
+      testTimeout: 15_000,
       include: ['src/**/*.test.{ts,tsx}'],
       coverage: {
         provider: 'v8',
