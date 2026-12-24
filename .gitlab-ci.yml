@@ -285,21 +285,21 @@ test_backend:
 test_frontend:
   stage: test
   tags: [devops]
-  image: node:24-alpine
+  image: oven/bun:1.5.0-alpine
+  variables:
+    BUN_INSTALL_CACHE_DIR: $CI_PROJECT_DIR/frontend/.bun-cache
   cache:
-    key: janus-npm
+    key: janus-bun
     paths:
-      - frontend/.npm
-  before_script:
-    - npm config set cache "$CI_PROJECT_DIR/frontend/.npm"
+      - frontend/.bun-cache
   script:
     - cd frontend
-    - npm ci --no-audit --no-fund
-    - npm run lint
-    # With coverage, so the floor in vite.config.ts is actually enforced somewhere. `npm test`
+    - bun install --frozen-lockfile
+    - bun run lint
+    # With coverage, so the floor in vite.config.ts is actually enforced somewhere. `bun run test`
     # stays the fast one for whoever is running it in a loop while writing a component.
-    - npm run test:coverage
-    - npm run build
+    - bun run test:coverage
+    - bun run build
   rules:
     - if: '$CI_COMMIT_BRANCH == "develop"'
     - if: '$CI_COMMIT_TAG =~ /^v.*/'
@@ -333,13 +333,13 @@ scan_dependencies:
     # buried under an artifact collector complaining it has no files to upload.
     - touch critical-backend.txt critical-frontend.txt
     - trivy fs --scanners vuln --severity HIGH,CRITICAL --exit-code 0 backend/Cargo.lock
-    - trivy fs --scanners vuln --severity HIGH,CRITICAL --exit-code 0 frontend/package-lock.json
+    - trivy fs --scanners vuln --severity HIGH,CRITICAL --exit-code 0 frontend/bun.lock
     - >-
       trivy fs --scanners vuln --severity CRITICAL --exit-code 1
       --format table --output critical-backend.txt backend/Cargo.lock
     - >-
       trivy fs --scanners vuln --severity CRITICAL --exit-code 1
-      --format table --output critical-frontend.txt frontend/package-lock.json
+      --format table --output critical-frontend.txt frontend/bun.lock
   artifacts:
     when: always
     paths:

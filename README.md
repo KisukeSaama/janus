@@ -253,7 +253,7 @@ backend/scripts/cargo.sh fmt --all -- --check
 backend/scripts/cargo.sh clippy --workspace --all-targets -- -D warnings
 backend/scripts/cargo.sh test --workspace
 backend/scripts/test-db.sh stop
-cd frontend && npm ci && npm run lint && npm run test && npm run build
+cd frontend && bun install --frozen-lockfile && bun run lint && bun run test && bun run build
 ```
 
 `cargo.sh` runs the Rust toolchain in a container, so you need nothing installed but Docker.

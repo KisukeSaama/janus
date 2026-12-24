@@ -17,4 +17,4 @@ frontend/coverage
 .cargo
 .sccache
 .trivycache
-frontend/.npm
+frontend/.bun-cache
